@@ -1,0 +1,11 @@
+# Not published: retail's master and test folders (game data), backups and scratch work.
+/reference/
+/work/
+# The world files and tables live in their own repository (Metal-Arms-Light-Map-Recovery-Data-Files);
+# unpasm downloads them at runtime. Local copies here are for --data tests only.
+/src/Recovered Data/Worlds/
+/src/Recovered Data/Tables/
+/dist/Recovered Data/Worlds/
+/dist/Recovered Data/Tables/
+/dist/Recovered Data/download.txt
+/src/..workt.exe

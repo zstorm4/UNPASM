@@ -1,0 +1,9 @@
+The Small include library unpasm decompiles scripts against, and that it writes beside them
+(SMA/small_include) for pasm to compile with. Copied 11/06/26 from the Metal Arms Script Editor
+(its small_include folder, 10/20/26), whose decompiler SmallDecompile.cs ports
+and whose tests compiled its decompiled scripts against these files. The game's own include files
+were never in its source tree; the copies under E:\PASM are older community versions.
+
+Changed here: MAScriptTypes.inc declares Timer_HideIcon(hETimer). The editor's (made for the GameCube
+scripts) declares no parameter, but the Xbox scripts push one (xewk_time, ...), and pasm's compiler
+miscompiles a call that passes more arguments than the declaration has.

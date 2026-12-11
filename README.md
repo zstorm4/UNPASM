@@ -1,0 +1,173 @@
+# unpasm
+
+unpasm turns Metal Arms' Xbox master file (`mettlearms_xb.mst`) back into the source files that
+**pasm**, the studio's asset compiler, builds that master from. Point pasm at unpasm's output and it
+can compile the game's assets again, lightmaps included.
+
+What you get in this folder:
+
+```
+dist\unpasm.exe            the tool
+dist\Recovered Data\       what unpasm reads besides the master (keep it beside the exe; its world
+                           files are downloaded on the first run, see below)
+src\                       the source and build.ps1
+```
+
+Nothing needs installing. unpasm is a .NET Framework 4 program; every Windows 10 / 11 PC runs it.
+It needs the internet once, on its first run, to download the recovered lightmap data (below).
+
+## Using it
+
+1. Drag your `.mst` file onto `unpasm.exe`. (Or double-click `unpasm.exe` and type or drag the path
+   in when it asks.)
+2. It asks for the output folder. Press Enter to take the default, a folder named
+   `<master name>_local` beside the master, or type another.
+3. It runs five steps and says what each wrote:
+
+   | Step | Writes | Time (12 cores) |
+   |---|---|---|
+   | 1 Textures | `TGA\...\*.tga` and `.aid` (and empty `LightMaps\` and `VIS\` folders for pasm's bakes) | 15 s |
+   | 2 Object meshes | `APE\*.ape` and `.aid` | about 8 min on 12 cores (one process a core) |
+   | 3 Worlds | `<world>.wld` and `.aid` at the top, reports in `Worlds\<world>\` | about 5 min |
+   | 4 Other assets | `CAM CSV FPR RDX WVB SFB GT FNT SMA` | 1 min |
+   | 5 Animations | `MTX\*.mtx` and `.aid` | about 5 min on 12 cores |
+
+4. The window stays open until you press Enter. The full report of every step is in
+   `_unpasm_log.txt` in the output folder.
+
+The output folder is laid out as pasm's local folder. unpasm replaces files of the same name and
+deletes nothing else.
+
+From a command prompt:
+
+```
+unpasm [<master .mst>] [<output folder>] [options]
+
+  --art <folder>     the designers' art folder, if you have it (see below)
+  --anims <kind>     auto (default), exact or functional (see "Animations and your CPU")
+  --steps <list>     only some steps: textures,meshes,worlds,assets,anims
+  --retail-lightmaps also decode retail's own baked lightmaps, into <output folder>_retail_lightmaps
+  --data <folder>    another "Recovered Data" folder than the one beside unpasm.exe (nothing is downloaded)
+  --offline          do not check GitHub for newer recovered data: use the copy already downloaded
+  --update-data      download the recovered data again even when the copy here is the newest
+  --yes              ask nothing: the default output folder; a folder that is not empty is accepted
+  --cpucheck         only say whether this CPU does the arithmetic retail's build PC did
+```
+
+If you name the output folder on the command line, unpasm asks nothing and does not wait at the end.
+
+## The Recovered Data folder
+
+A compiled master no longer holds everything pasm read. Most of what is missing matters only to
+pasm's lightmapper: lights that existed only for the bake, the sky and ambient settings, which
+surfaces did not cast shadows, the art's colours under vertex lighting, the order of triangles.
+`Recovered Data` holds that for the retail Xbox master, one file per world, plus four small tables
+and the script include library. `Recovered Data\README.txt` describes every part and the file format,
+with an example of every kind of line.
+
+The world files (`Worlds\`) and the tables (`Tables\`) live in their own repository, shared with other
+projects: [Metal-Arms-Light-Map-Recovery-Data-Files](https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files).
+On every run unpasm asks GitHub for that repository's newest commit; when it is newer than the copy
+it has, it downloads it into `Recovered Data` (the commit it holds is in `Recovered Data\download.txt`).
+Offline, it uses the copy it already has. `--offline` skips the check; `--data <folder>` uses a folder
+of your own instead. The files there are the clean published copy: the project's own copy also holds
+the work notes (why each line is there); unpasm reads no note, so both give the same output.
+
+A world's file is used only when it matches that world's bytes in your master (a hash). For a world
+without a matching file, unpasm writes what the master alone gives and tells you; pasm will compile
+it, but its baked lighting will be far from retail's.
+
+## What pasm needs
+
+unpasm only writes files. To compile them you need pasm itself (it is not part of this folder).
+
+- **Local folder.** In pasm's Settings dialog set the local folder (and the library and library-lock
+  folders) to unpasm's output folder, the master file name to `mettlearms`, and the Xbox master
+  folder to where the new `mettlearms_xb.mst` should go. pasm keeps these in `pasm.ini` (in the
+  Windows folder, or `%LOCALAPPDATA%\VirtualStore\Windows` without admin rights) and in a
+  `default.cfg` in its config folder; with no `pasm.ini` it opens the Settings dialog by itself.
+- **Disable library support** must be on (compile from the local folder only), **Xbox format** on,
+  the other platforms off.
+- **A whole master takes about two hours** to compile; the lightmap bakes are most of that.
+- **An empty master folder gives a whole new master.** With an existing master, pasm compiles only
+  the files that are new or newer than their entry in it.
+- unpasm's reports (`*.txt`, in the top folder and in `Worlds\`, `MTX\`, `SMA\`) can stay: pasm's scan skips the
+  file types in its `IGNORE FILE EXT` setting, which includes `*.txt` by default.
+- **`LightMaps\` and `VIS\` start empty**, and pasm fills them with its own bakes. unpasm does not put retail's
+  lightmaps there, although the master holds them: with retail's 2,004 lightmaps in `LightMaps\` the 2003 pasm
+  crashed four minutes into a whole build, and with the folder empty the same build went through (12/02/2026).
+  pasm writes its bakes there under the same names. To look at retail's lightmaps, run with `--retail-lightmaps`:
+  they are decoded into `<output folder>_retail_lightmaps`, beside the output, never inside it. Do not copy them in.
+- **Use the 2003 `pasm.exe`** if you have the choice. The later `pasm3.exe` lays out some lightmap
+  charts wrongly (faces at exactly 45 degrees), and the recovered data was tuned against the 2003 build.
+
+## Animations and your CPU
+
+pasm compresses animations with two CPU instructions (`rcpss`, `rsqrtss`) whose results differ
+between CPU makes. Retail was built on an Intel CPU. So the same animation source compiles to
+slightly different keys on an AMD CPU than on an Intel one.
+
+Before the animation step unpasm runs both instructions over every possible mantissa and compares
+them with Intel's tables. Then, by default (`--anims auto`):
+
+- **CPU does Intel's arithmetic:** each animation is written as an *exact* source where pasm then
+  stores retail's own keys (or plays within 0.1 degrees of them); otherwise as whichever kind plays
+  closer to retail.
+- **CPU does not:** each animation is written as a *functional* source: built so that pasm on this
+  PC produces an animation that plays like retail's, though not byte for byte.
+
+Camera animations are always made for the PC unpasm runs on. So **run unpasm on the PC that will
+run pasm.** `--anims exact` or `--anims functional` force one kind (for example to prepare sources
+on an AMD PC for an Intel one). `unpasm --cpucheck` only prints the check's result.
+`MTX\_anims.txt` in the output lists every animation and how close it comes.
+
+## The art folder option
+
+If you have the designers' art folder (their TGA tree and `.max` scenes), `--art <folder>` lets
+unpasm use it:
+
+- **Textures go to the art's folders** instead of the shipped layout's.
+- **Each texture's top-left texel is taken from the art's TGA** when the art's image is the same
+  image. (Compression in the master does not keep that texel exactly.)
+- **Bump maps are written as the art's height maps.** The master holds only the normal map pasm made
+  from each; without the art, unpasm works a height map back out of the normal map, fitted so that pasm's
+  compile of it (its normals, mips and DXT1) gives the master's texels back as closely as it can.
+- **A world whose data file has no stored colours takes its vertex colours from the art's `.max`
+  scene**, if there is one.
+
+**This can change the lightmaps pasm bakes, and unpasm tells you where.** pasm's lightmapper reads
+exactly one texel of a transparency mask, the top-left one, to decide how much light passes and in
+what colour, and it looks for the mask only in certain folders. The recovered lights were fitted
+with the master-only textures. So with `--art`, unpasm compares, for every file, what the
+lightmapper will read against what it reads in the master-only output, and lists each file that
+differs, on screen and in `_art_lightmap_warnings.txt` in the output folder:
+
+- a texture whose top-left texel from the art lets a different amount of light through;
+- a texture the art's folders move into, or out of, the folders the lightmapper searches (a mask it
+  cannot find blocks light like a solid wall);
+- a world whose vertex-lit surfaces took art colours from a `.max` scene.
+
+One case unpasm settles by itself: where the art's texel would block light that the master's lets
+through, the master's is kept (the master's is what retail's lightmaps show), and `_texel0.txt`
+notes it as "kept".
+
+Without `--art`, none of this applies: the output is the master plus `Recovered Data` alone.
+
+## Known limits
+
+- One retail lightmap detail is not reproduced from the master and recovered data alone: the size of
+  Repair 1's door stand-in (`NOTES.md`). (Ruins 1's glass, the other one until 12/02, now comes from the
+  recovered data.)
+- Five assets the worlds use are not in the retail master at all (three textures, two meshes).
+  unpasm writes stand-ins for the two meshes where the game's data says what is drawn there.
+- The bar for the rebuilt lightmaps is "looks the same", not byte-identical.
+
+## Building from source
+
+```
+powershell -ExecutionPolicy Bypass -File src\build.ps1
+```
+
+uses the C# compiler that comes with Windows and writes `dist\unpasm.exe` and `dist\Recovered Data\`
+(its README and the script include library; the world files and tables are downloaded at runtime).
+`CUTS.md` lists what the development tool had that this one leaves out.

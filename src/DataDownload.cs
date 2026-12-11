@@ -43,9 +43,14 @@ namespace Unpasm {
 			try {
 				sNewest = _NewestCommit();
 			} catch( Exception e ) {
+				// (GitHub answers 404 for a private repository too: unpasm reads it without signing in)
+				HttpWebResponse r = e is WebException ? ((WebException)e).Response as HttpWebResponse : null;
+				string sWhy = r != null && r.StatusCode == HttpStatusCode.NotFound
+					? "https://github.com/" + REPOSITORY + " not found, or not public"
+					: "GitHub not reached: " + e.Message;
 				return bHaveData
-					? string.Format( "GitHub not reached ({0}): using the copy already here{1}.", e.Message, sHave == "" ? "" : " (commit " + _Short( sHave ) + ")" )
-					: string.Format( "GitHub not reached ({0}), and there is no copy here yet.", e.Message );
+					? string.Format( "{0}; using the copy already here{1}.", sWhy, sHave == "" ? "" : " (commit " + _Short( sHave ) + ")" )
+					: string.Format( "{0}, and there is no copy here yet.", sWhy );
 			}
 			if( !bForce && bHaveData && sHave.Equals( sNewest, StringComparison.OrdinalIgnoreCase ) ) {
 				return string.Format( "up to date (commit {0}).", _Short( sNewest ) );

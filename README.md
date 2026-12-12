@@ -4,14 +4,17 @@ unpasm turns Metal Arms' Xbox master file (`mettlearms_xb.mst`) back into the so
 **pasm**, the studio's asset compiler, builds that master from. Point pasm at unpasm's output and it
 can compile the game's assets again, lightmaps included.
 
-What you get in this folder:
+Download it from the repository's **Releases** page (https://github.com/zstorm4/UNPASM/releases):
 
 ```
-dist\unpasm.exe            the tool
-dist\Recovered Data\       what unpasm reads besides the master (keep it beside the exe; its world
-                           files are downloaded on the first run, see below)
-src\                       the source and build.ps1
+unpasm-<date>.zip          unpasm.exe, lmtools.exe and Recovered Data\ in one folder: unzip and run
+unpasm.exe                 the tool on its own (it needs the Recovered Data\ folder from the zip beside it)
+lmtools.exe                the project's own workbench (see "Two programs" below); you do not need it
 ```
+
+`Recovered Data\` holds the script include library and a README; its world files and tables are downloaded on the
+first run (below). This repository holds the source of both programs (`src\`, with `build.ps1`); building writes
+them to `dist\`, which is not kept in the repository.
 
 Nothing needs installing. unpasm is a .NET Framework 4 program; every Windows 10 / 11 PC runs it.
 It needs the internet once, on its first run, to download the recovered lightmap data (below).
@@ -46,6 +49,7 @@ unpasm [<master .mst>] [<output folder>] [options]
   --art <folder>     the designers' art folder, if you have it (see below)
   --anims <kind>     auto (default), exact or functional (see "Animations and your CPU")
   --steps <list>     only some steps: textures,meshes,worlds,assets,anims
+  --layout <name>    pasm (default) or blender (see "Laid out for Blender")
   --retail-lightmaps also decode retail's own baked lightmaps, into <output folder>_retail_lightmaps
   --data <folder>    another "Recovered Data" folder than the one beside unpasm.exe (nothing is downloaded)
   --offline          do not check GitHub for newer recovered data: use the copy already downloaded
@@ -153,6 +157,16 @@ notes it as "kept".
 
 Without `--art`, none of this applies: the output is the master plus `Recovered Data` alone.
 
+## Laid out for Blender
+
+`--layout blender` writes the textures into the folder tree of a Blender project instead of pasm's local
+folder: `Recovered Data\Tables\blenderlayout.csv` names the folder of each texture (`Textures\Levels\Ruins`,
+`Textures\Robots`, ...). A file it does not name goes where unpasm writes it without any layout: a texture to
+`TGA\`, a mesh to `APE\`, a world to `Worlds\<world>\`, another asset to its type's folder (`CAM\`, `CSV\`, ...).
+That output is for Blender, not for pasm (pasm's lightmapper looks for transparency masks in fixed folders).
+`blenderlayout.csv` comes with the recovered data's tables; without it, `--layout blender` stops and says which
+file is missing. `--layout pasm` (the default) is the layout described everywhere else here.
+
 ## Known limits
 
 - One retail lightmap detail is not reproduced from the master and recovered data alone: the size of
@@ -162,12 +176,28 @@ Without `--art`, none of this applies: the output is the master plus `Recovered 
   unpasm writes stand-ins for the two meshes where the game's data says what is drawn there.
 - The bar for the rebuilt lightmaps is "looks the same", not byte-identical.
 
+## Two programs, one source
+
+The source in `src\` builds two programs:
+
+- **unpasm** (`unpasm.exe`): this tool, the master back into pasm's local folder. `src\core\` + `src\unpasm\`.
+- **lmtools** (`lmtools.exe`): the project's development tool, every command it has: the same extraction steps
+  (as separate commands with more options), the lightmap simulator and light fitter the recovered data was made
+  with, and the checks that compare a rebuilt master with retail. `src\core\` + `src\lmtools\`, compiled with
+  `LMTOOLS` defined. It reads its data beside `lmtools.exe` as the development tool did (`Recovered\<world>.txt`,
+  `pasmlayout.csv`, `lmpass.csv`, `lmtexel.csv`, `standins.csv`, `small_include\`), not from `Recovered Data`.
+  `lmtools` with no arguments lists its main commands.
+
+`src\core\` is shared: what only lmtools needs is behind `#if LMTOOLS` there (`CUTS.md`), and the few parts each
+program still has its own copy of are listed in `src\DUPLICATES.md`.
+
 ## Building from source
 
 ```
-powershell -ExecutionPolicy Bypass -File src\build.ps1
+powershell -ExecutionPolicy Bypass -File src\build.ps1 [-OutDir <folder>]
 ```
 
-uses the C# compiler that comes with Windows and writes `dist\unpasm.exe` and `dist\Recovered Data\`
-(its README and the script include library; the world files and tables are downloaded at runtime).
-`CUTS.md` lists what the development tool had that this one leaves out.
+uses the C# compiler that comes with Windows and builds both programs in one run: `dist\unpasm.exe`,
+`dist\lmtools.exe` and `dist\Recovered Data\` (its README and the script include library; the world files and
+tables are downloaded at runtime). `-OutDir <folder>` writes them there instead of `dist\` (for a test build).
+`CUTS.md` lists what lmtools has that unpasm leaves out.

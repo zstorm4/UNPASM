@@ -1,0 +1,1060 @@
+// NvStrip.cs - NVIDIA's NvTriStrip as pasm links it (Lib/NvTriStrip: Swingin' Ape's copy of the library), ported line
+// for line so the order it hands triangles back in can be reproduced: pasm's Xbox meshes run every display list of
+// 12 or more triangles through GenerateStrips( indices, cache 24, min strip 12, no stitching ) (MLMaterial.cpp
+// BuildPrimitiveGroups(), MLMesh_PC.cpp).  Only the face order matters here, so strips come back as their faces (in
+// strip order, degenerates left out) and the list as its faces...
+//
+// Modification History:
+// 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_NOFIRSTUSE, UNPASM_FUBUDGET, UNPASM_NOVBSEED, the
+//                      diagnostic prints (UNPASM_WINDINGDIAG, UNPASM_FUDIAG) and Generate behind LMTOOLS.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Unpasm {
+
+	// An input order for a display list that NvTriStrip turns into the compiled one: the compiled list's faces (corners
+	// as stored) and strips' faces (corners as sets; a strip doesn't keep the art's rotation), searched for from the
+	// compiled order by moving and rotating the faces at the first place the output differs...
+	static class StripOrder {
+		public static int Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft;
+		// (set by the decompiler: the first-use order is wanted for meshes, not for world volumes, whose data files number
+		// triangles in the decompiled order and set the lightmapped order with their own lines)
+		public static bool FirstUseWanted = true;
+		public static string LastPrefix = "";
+
+		// How many drawn triangles (strips and list, corners in drawn order, rotation aside) the input's NvTriStrip
+		// output has that the compiled faces don't, plus the reverse: 0 when every face is drawn the way it should be,
+		// whatever the order...
+		static int _WindingOff( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> P ) {
+			Dictionary<string, int> Want = new Dictionary<string, int>();
+			foreach( int[] f in ListFaces.Concat( StripFaces ) ) { string k = _Rot( f[0], f[1], f[2] ); int n; Want[k] = (Want.TryGetValue( k, out n ) ? n : 0) + 1; }
+			List<string> GS, GL;
+			_RunDrawnRot( P, out GS, out GL );
+			int nOff = 0;
+			foreach( string k in GS.Concat( GL ) ) { int n; if( Want.TryGetValue( k, out n ) && n > 0 ) Want[k] = n - 1; else nOff++; }
+			return nOff + Want.Values.Sum();
+		}
+
+		static void _RunDrawnRot( List<int[]> P, out List<string> GotStrip, out List<string> GotList ) {
+			Dictionary<int, int> First = new Dictionary<int, int>();
+			int[] anIn = new int[P.Count * 3];
+			for( int t = 0; t < P.Count; t++ ) {
+				for( int k = 0; k < 3; k++ ) {
+					int n;
+					if( !First.TryGetValue( P[t][k], out n ) ) { n = t * 3 + k; First[P[t][k]] = n; }
+					anIn[t * 3 + k] = n;
+				}
+			}
+			int[] ToVB = new int[P.Count * 3];
+			foreach( var kv in First ) ToVB[kv.Value] = kv.Key;
+			List<List<int[]>> S;
+			List<int[]> L;
+			NvStrip.GenerateDrawn( anIn, 24, 12, out S, out L );
+			GotList = L.Select( f => _Rot( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
+			GotStrip = S.SelectMany( s => s ).Select( f => _Rot( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
+		}
+
+		// For an input whose order isn't the compiled one: the faces NvTriStrip would draw the other way round (a strip
+		// flips a face wound against its neighbours: grmppreda00) are reversed going in, one at a time and kept where that
+		// leaves fewer faces drawn wrong, so they come out drawn as compiled.  abFree: the faces that may be reversed
+		// (those without collision, which pasm makes from the input's winding).  Returns the input changed, or null when
+		// nothing was drawn wrong or it couldn't be put right...
+		public static List<int[]> FixWinding( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> Input, bool[] abFree ) {
+			int nOff = _WindingOff( ListFaces, StripFaces, Input );
+			if( nOff == 0 ) return null;
+			List<int[]> Cur = Input.Select( f => (int[])f.Clone() ).ToList();
+			HashSet<string> Want = new HashSet<string>( ListFaces.Concat( StripFaces ).Select( f => _Rot( f[0], f[1], f[2] ) ) );
+			for( int nPass = 0; nPass < 4 && nOff > 0; nPass++ ) {
+				bool bChanged = false;
+				// (the faces to try: those drawn compiled that this input's output doesn't draw, as they go in now, and
+				// those whose reverse is compiled: a back-to-back pair)
+				List<string> GS, GL;
+				_RunDrawnRot( Cur, out GS, out GL );
+				List<string> Missing = ListFaces.Concat( StripFaces ).Select( g => _Rot( g[0], g[1], g[2] ) ).ToList();
+				foreach( string k in GS.Concat( GL ) ) Missing.Remove( k );
+				HashSet<string> MissingSet = new HashSet<string>( Missing );
+				for( int i = 0; i < Cur.Count && nOff > 0; i++ ) {
+					if( !abFree[i] ) continue;
+					int[] f = Cur[i];
+					if( !MissingSet.Contains( _Rot( f[0], f[1], f[2] ) ) && !Want.Contains( _Rot( f[0], f[2], f[1] ) ) ) continue;
+					Cur[i] = new[] { f[0], f[2], f[1] };
+					int nNew = _WindingOff( ListFaces, StripFaces, Cur );
+					if( nNew < nOff ) {
+						nOff = nNew;
+						bChanged = true;
+					} else {
+						Cur[i] = f;
+					}
+				}
+				if( !bChanged ) break;
+#if LMTOOLS
+			}
+			if( Environment.GetEnvironmentVariable( "UNPASM_WINDINGDIAG" ) != null ) {
+				int nCand = Enumerable.Range( 0, Input.Count ).Count( i => abFree[i] && Want.Contains( _Rot( Input[i][0], Input[i][2], Input[i][1] ) ) );
+				int nCandAll = Enumerable.Range( 0, Input.Count ).Count( i => Want.Contains( _Rot( Input[i][0], Input[i][2], Input[i][1] ) ) );
+				Console.WriteLine( "  winding: {0} tris: {1} drawn wrong at first, {2} after; faces whose reverse is compiled {3}, of them out of collision {4}", Input.Count, _WindingOff( ListFaces, StripFaces, Input ), nOff, nCandAll, nCand );
+				List<string> GS, GL;
+				_RunDrawnRot( Input, out GS, out GL );
+				List<string> W = ListFaces.Concat( StripFaces ).Select( f => _Rot( f[0], f[1], f[2] ) ).ToList(), G = GS.Concat( GL ).ToList();
+				List<string> OnlyW = W.ToList(), OnlyG = new List<string>();
+				foreach( string k in G ) if( !OnlyW.Remove( k ) ) OnlyG.Add( k );
+				Console.WriteLine( "    compiled only: {0}; drawn only: {1}; candidates: {2}", string.Join( " ", OnlyW ), string.Join( " ", OnlyG ),
+					string.Join( " ", Enumerable.Range( 0, Input.Count ).Where( i => Want.Contains( _Rot( Input[i][0], Input[i][2], Input[i][1] ) ) ).Select( i => i + ":" + string.Join( ",", Input[i] ) + (abFree[i] ? "" : "(coll)") ) ) );
+#endif
+			}
+			if( nOff == 0 ) {
+				WindingFixed++;
+				return Cur;
+			}
+			WindingLeft++;
+			return null;
+		}
+
+		// The faces (indices into Input) to take out of a display list so that what's left, through NvTriStrip, draws
+		// every face as compiled: those it draws the other way round, taken out until none is (a list of fewer than 12
+		// triangles isn't stripped, so the faces taken out draw as they go in).  Null when none can be found...
+		public static List<int> FacesApart( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> Input ) {
+			List<int> Apart = new List<int>();
+			for( int nPass = 0; nPass < 4; nPass++ ) {
+				List<int> Keep = Enumerable.Range( 0, Input.Count ).Where( i => !Apart.Contains( i ) ).ToList();
+				List<int[]> P = Keep.Select( i => Input[i] ).ToList();
+				// (the compiled faces left: as the input's faces are, but drawn as compiled)
+				List<string> Want = ListFaces.Concat( StripFaces ).Select( g => _Rot( g[0], g[1], g[2] ) ).ToList();
+				foreach( int i in Apart ) Want.Remove( _Rot( Input[i][0], Input[i][1], Input[i][2] ) );
+				List<string> GS, GL;
+				_RunDrawnRot( P, out GS, out GL );
+				List<string> Missing = Want.ToList();
+				foreach( string k in GS.Concat( GL ) ) Missing.Remove( k );
+				if( Missing.Count == 0 ) return Apart.Count > 0 && Apart.Count < 12 ? Apart : null;
+				// The input faces drawn wrong: compiled as they go in, but not drawn so...
+				HashSet<string> MissingSet = new HashSet<string>( Missing );
+				List<int> Wrong = Keep.Where( i => MissingSet.Contains( _Rot( Input[i][0], Input[i][1], Input[i][2] ) ) ).ToList();
+				if( Wrong.Count == 0 ) return null;
+				Apart.AddRange( Wrong );
+			}
+			return null;
+		}
+
+		static List<int[]> _VBSeed( List<int[]> Faces ) {
+			// Sorted by corners, newest first; rotated so the corners new to the list so far come in index order, and
+			// otherwise as they were...
+			List<int[]> Sorted = Faces.OrderBy( f => f.Max() ).ThenBy( f => f[0] + f[1] + f[2] - f.Max() - f.Min() ).ThenBy( f => f.Min() ).ToList();
+			HashSet<int> Seen = new HashSet<int>();
+			List<int[]> Out = new List<int[]>();
+			foreach( int[] f in Sorted ) {
+				int[] best = f;
+				for( int r = 0; r < 3; r++ ) {
+					int[] g = { f[r], f[(r + 1) % 3], f[(r + 2) % 3] };
+					List<int> New = g.Where( i => !Seen.Contains( i ) ).ToList();
+					bool bAscending = true;
+					for( int k = 1; k < New.Count; k++ ) if( New[k] < New[k - 1] ) bAscending = false;
+					if( bAscending ) { best = g; break; }
+				}
+				Out.Add( best );
+				foreach( int i in best ) Seen.Add( i );
+			}
+			return Out;
+		}
+
+		static void _Run( List<int[]> P, out List<string> GotStrip, out List<string> GotList ) {
+			Dictionary<int, int> First = new Dictionary<int, int>();
+			int[] anIn = new int[P.Count * 3];
+			for( int t = 0; t < P.Count; t++ ) {
+				for( int k = 0; k < 3; k++ ) {
+					int n;
+					if( !First.TryGetValue( P[t][k], out n ) ) { n = t * 3 + k; First[P[t][k]] = n; }
+					anIn[t * 3 + k] = n;
+				}
+			}
+			int[] ToVB = new int[P.Count * 3];
+			foreach( var kv in First ) ToVB[kv.Value] = kv.Key;
+			List<List<int[]>> S;
+			List<int[]> L;
+			NvStrip.GenerateDrawn( anIn, 24, 12, out S, out L );
+			GotList = L.Select( f => _Exact( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
+			GotStrip = S.SelectMany( s => s ).Select( f => _Rot( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
+		}
+		static string _Exact( int a, int b, int c ) { return a + "," + b + "," + c; }
+		// (a drawn triangle: corners in order from the least, so the same for each rotation but not the reverse)
+		static string _Rot( int a, int b, int c ) {
+			if( b < a && b < c ) return _Exact( b, c, a );
+			if( c < a && c < b ) return _Exact( c, a, b );
+			return _Exact( a, b, c );
+		}
+		static string _Set( int a, int b, int c ) {
+			int t;
+			if( a > b ) { t = a; a = b; b = t; }
+			if( b > c ) { t = b; b = c; c = t; }
+			if( a > b ) { t = a; a = b; b = t; }
+			return a + "," + b + "," + c;
+		}
+
+		// The input faces (VB indices, each some rotation of a compiled face) in their order, or null when not found
+		// within the budget (evaluations)...
+		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null ) {
+			List<string> WantList = ListFaces.Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
+			List<string> WantStrip = StripFaces.Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
+			List<string> WantStripSet = StripFaces.Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
+			int nTotal = WantList.Count + WantStrip.Count;
+			// Score: where the output first differs (strips, then list), then how many places match...
+			Func<List<int[]>, long> Score = P => {
+				List<string> GS, GL;
+				_Run( P, out GS, out GL );
+				int nPrefix = 0, nMatch = 0;
+				bool bBroken = false;
+				for( int i = 0; i < WantStrip.Count; i++ ) {
+					bool b = i < GS.Count && GS[i] == WantStrip[i];
+					if( b ) nMatch++;
+					if( !b ) bBroken = true;
+					if( !bBroken ) nPrefix++;
+				}
+				if( GS.Count != WantStrip.Count ) bBroken = true;
+				for( int i = 0; i < WantList.Count; i++ ) {
+					bool b = i < GL.Count && GL[i] == WantList[i];
+					if( b ) nMatch++;
+					if( !b ) bBroken = true;
+					if( !bBroken ) nPrefix++;
+				}
+				return (long)nPrefix * 100000 + nMatch;
+			};
+			long nPerfect = (long)nTotal * 100000 + nTotal;
+			// The order must also first use the VB's vertices in index order, as pasm numbered them (the
+			// compiled VB's order is the art's first use): the strips alone leave it open, and pasm's vertex lighting takes
+			// each merged vertex element's place from the first corner it meets (ElementMap.cpp AddVertex: goss_nozz's rim
+			// band lit from its lower edge instead of its upper).  Measured as how many first uses are at their index (a
+			// vertex at retail's place in the VB), then how far they run in order; never below the order the strips alone
+			// gave, since a change is kept only when this doesn't drop...
+#if LMTOOLS
+			bool bFU = FirstUseWanted && Environment.GetEnvironmentVariable( "UNPASM_NOFIRSTUSE" ) == null;		// (UNPASM_NOFIRSTUSE=1: the strips alone, as before 12/09)
+#else
+			bool bFU = FirstUseWanted;
+#endif
+			// (only the vertices this list brought into its VB: the top run of indices it uses with none missing; those
+			// below it came in with a list pasm put in the VB before this one, and may be used anywhere here)
+			HashSet<int> AllV = new HashSet<int>( ListFaces.Concat( StripFaces ).SelectMany( f => f ) );
+			int nLo = AllV.Count > 0 ? AllV.Max() : 0;
+			while( AllV.Contains( nLo - 1 ) ) nLo--;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) {
+				List<int> S0 = new List<int>(); HashSet<int> Seen0 = new HashSet<int>();
+				foreach( int[] f in ListFaces.Concat( StripFaces ) ) foreach( int v in f ) if( Seen0.Add( v ) ) S0.Add( v );
+				Console.WriteLine( "  fudiag: {0} vertices {1}..{2}, own run from {3}; compiled first uses: {4}", AllV.Count, AllV.Min(), AllV.Max(), nLo, string.Join( " ", S0 ) );
+			}		// (UNPASM_NOFIRSTUSE=1: the strips alone, as before 12/09)
+#endif
+			Func<List<int[]>, long> FirstUse = P => {
+				List<int> S = new List<int>();
+				HashSet<int> Seen = new HashSet<int>();
+				foreach( int[] f in P ) foreach( int v in f ) if( Seen.Add( v ) && v >= nLo ) S.Add( v );
+				List<int> Sorted = S.OrderBy( v => v ).ToList();
+				int nFUPrefix = 0, nFUMatch = 0;
+				bool bOff = false;
+				for( int i = 0; i < S.Count; i++ ) {
+					if( S[i] == Sorted[i] ) nFUMatch++; else bOff = true;
+					if( !bOff ) nFUPrefix++;
+				}
+				return (long)nFUMatch * 1000000 + nFUPrefix;
+			};
+			Func<List<int[]>, int> FirstOff = P => {
+				// (the face that should first use the vertex at the first place the first uses go out of index order)
+				List<int> S = new List<int>();
+				List<int> At = new List<int>();
+				HashSet<int> Seen = new HashSet<int>();
+				for( int t = 0; t < P.Count; t++ ) foreach( int v in P[t] ) if( Seen.Add( v ) && v >= nLo ) { S.Add( v ); At.Add( t ); }
+				List<int> Sorted = S.OrderBy( v => v ).ToList();
+				for( int i = 0; i < S.Count; i++ ) {
+					if( S[i] != Sorted[i] ) return At[S.IndexOf( Sorted[i] )];
+				}
+				return -1;
+			};
+			// (from the order unpasm writes when nothing's searched: the list, then the strips; or the input given, which
+			// can have faces the other way round from how they're drawn: the art's, which the stripper flips)
+			List<int[]> Cur = (Input ?? ListFaces.Concat( StripFaces ).ToList()).Select( f => (int[])f.Clone() ).ToList();
+			long nCur = Score( Cur );
+			long nFUPerfect = 0;
+			if( bFU ) {
+				int nVerts = AllV.Count( v => v >= nLo );
+				nFUPerfect = (long)nVerts * 1000000 + nVerts;
+			}
+			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) ) {
+				Already++;
+				Solved++;
+				return Cur;
+			}
+			// Then the order the VB's indices tell: pasm numbered the VB's vertices as the art's triangles first used them,
+			// so sorted by their newest vertex (then the next), each rotated so its corners that are new come in index
+			// order, the faces are likely in the art's order...
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_NOVBSEED" ) == null ) {
+#else
+			{
+#endif
+				List<int[]> Seed = _VBSeed( Cur );
+				long nSeed2 = Score( Seed );
+				if( nSeed2 == nPerfect && (!bFU || FirstUse( Seed ) == nFUPerfect) ) {
+					FromVB++;
+					Solved++;
+					return Seed;
+				}
+				if( nSeed2 > nCur || (bFU && nSeed2 == nCur && FirstUse( Seed ) > FirstUse( Cur )) ) {
+					Cur = Seed;
+					nCur = nSeed2;
+				}
+			}
+			Random Rng = new Random( nSeed );
+			long nFUCur = bFU ? FirstUse( Cur ) : 0;
+			long nRepairAt = -1;
+			Func<List<int[]>, List<int[]>> Repair = P => {
+				List<int> S = new List<int>(), At = new List<int>();
+				HashSet<int> Seen = new HashSet<int>();
+				for( int t = 0; t < P.Count; t++ ) foreach( int v in P[t] ) if( Seen.Add( v ) && v >= nLo ) { S.Add( v ); At.Add( t ); }
+				List<int> Sorted = S.OrderBy( v => v ).ToList();
+				int i0 = -1;
+				for( int i = 0; i < S.Count; i++ ) if( S[i] != Sorted[i] ) { i0 = i; break; }
+				if( i0 < 0 ) return null;
+				int m = Sorted[i0], p = At[i0];
+				long nFU0 = FirstUse( P );
+				List<int[]> Best = null;
+				long nBest = nFU0;
+				for( int q = 0; q < P.Count; q++ ) {
+					if( Array.IndexOf( P[q], m ) < 0 ) continue;
+					for( int nPos = p; nPos >= Math.Max( 0, p - 3 ); nPos-- ) {
+						for( int r = 0; r < 3; r++ ) {
+							List<int[]> N = P.Select( f => (int[])f.Clone() ).ToList();
+							int[] f0 = N[q]; N.RemoveAt( q );
+							int[] g = { f0[r], f0[(r + 1) % 3], f0[(r + 2) % 3] };
+							N.Insert( nPos <= q ? nPos : nPos - 1, g );
+							long nFUN = FirstUse( N );
+							if( nFUN <= nBest ) continue;
+							if( Score( N ) != nPerfect ) continue;
+							Best = N; nBest = nFUN;
+						}
+					}
+				}
+				return Best;
+			};
+#if LMTOOLS
+			int nFUBudget;
+			if( !int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FUBUDGET" ), out nFUBudget ) ) nFUBudget = Math.Max( 1000, Math.Min( 8000, 1000000 / Math.Max( 1, Cur.Count ) ) );
+#else
+			int nFUBudget = Math.Max( 1000, Math.Min( 8000, 1000000 / Math.Max( 1, Cur.Count ) ) );
+#endif
+			int nStripDoneAt = nCur == nPerfect ? 0 : -1;
+			for( int nTry = 0; nTry < nBudget || (bFU && nStripDoneAt >= 0 && nTry < nStripDoneAt + nFUBudget); nTry++ ) {
+				// The face wanted at the first difference, and where it is in the input...
+				int nPrefix = (int)(nCur / 100000);
+				string sWant = nPrefix < WantStrip.Count ? WantStripSet[nPrefix] : (nPrefix - WantStrip.Count < WantList.Count ? WantList[nPrefix - WantStrip.Count] : null);
+				int nWant = -1;
+				if( sWant != null ) {
+					for( int i = 0; i < Cur.Count; i++ ) {
+						string s = nPrefix < WantStrip.Count ? _Set( Cur[i][0], Cur[i][1], Cur[i][2] ) : null;
+						if( s == null ) {
+							// (a list face: any rotation of it)
+							int[] f = Cur[i];
+							if( _Exact( f[0], f[1], f[2] ) == sWant || _Exact( f[1], f[2], f[0] ) == sWant || _Exact( f[2], f[0], f[1] ) == sWant ) { nWant = i; break; }
+						} else if( s == sWant ) { nWant = i; break; }
+					}
+				}
+				if( bFU && nCur == nPerfect ) {
+					// (first a direct repair: the face that should bring in the next vertex in index order, moved to where the
+					// wrong one comes in, rotated so its new corners come in order; kept if the strips stay right)
+					if( nRepairAt != nFUCur ) {
+						nRepairAt = nFUCur;
+						List<int[]> R = Repair( Cur );
+						if( R != null ) { Cur = R; nFUCur = FirstUse( Cur ); if( nFUCur == nFUPerfect ) { Solved++; FUSolved++; return Cur; } continue; }
+					}
+					nWant = FirstOff( Cur );
+				}
+				List<int[]> Next = Cur.Select( f => (int[])f.Clone() ).ToList();
+				int nMove = Rng.Next( 6 );
+				int a = (nWant >= 0 && nMove < 4) ? nWant : Rng.Next( Next.Count );
+				if( nMove == 0 || nMove == 4 ) {
+					int j = Rng.Next( Next.Count );
+					int[] f = Next[a]; Next.RemoveAt( a ); Next.Insert( j, f );
+				} else if( nMove == 1 ) {
+					int j = Rng.Next( Math.Max( 1, a + 1 ) );
+					int[] f = Next[a]; Next.RemoveAt( a ); Next.Insert( j, f );
+				} else if( nMove == 2 || nMove == 5 ) {
+					int[] f = Next[a]; Next[a] = new[] { f[1], f[2], f[0] };
+				} else {
+					int j = Rng.Next( Next.Count );
+					int[] f = Next[a]; Next[a] = Next[j]; Next[j] = f;
+				}
+				long nNext = Score( Next );
+				if( bFU ) {
+					if( nNext > nCur || (nNext == nCur && nCur == nPerfect && FirstUse( Next ) >= nFUCur) || (nNext == nCur && nCur != nPerfect) ) {
+						Cur = Next;
+						nCur = nNext;
+						nFUCur = FirstUse( Cur );
+						if( nCur == nPerfect && nStripDoneAt < 0 ) nStripDoneAt = nTry;
+						if( nCur == nPerfect && nFUCur == nFUPerfect ) {
+							Solved++;
+							FUSolved++;
+							return Cur;
+						}
+					}
+					continue;
+				}
+				if( nNext >= nCur ) {
+					Cur = Next;
+					nCur = nNext;
+					if( nCur == nPerfect ) {
+						Solved++;
+						return Cur;
+					}
+				}
+			}
+			if( bFU && nCur == nPerfect ) {
+				// (the strips right, the first uses as near index order as found)
+				Solved++;
+				FULeft++;
+				LastPrefix = string.Format( "first uses {0} at their place, {1} in order, of {2}", nFUCur / 1000000, nFUCur % 1000000, nFUPerfect % 1000000 );
+				return Cur;
+			}
+			Unsolved++;
+			LastPrefix = string.Format( "{0} of {1}", nCur / 100000, nTotal );
+			return null;
+		}
+	}
+
+	class NvStrip {
+		class Face {
+			public bool Degenerate;
+			public int V0, V1, V2;
+			public int StripId = -1, TestStripId = -1, ExperimentId = -1;
+			public Face( int v0, int v1, int v2, bool bDegenerate ) { V0 = v0; V1 = v1; V2 = v2; Degenerate = bDegenerate; }
+		}
+
+		class Edge {
+			public Face Face0, Face1;
+			public int V0, V1;
+			public Edge NextV0, NextV1;
+			public Edge( int v0, int v1 ) { V0 = v0; V1 = v1; }
+		}
+
+		class StripInfo {
+			public Face StartFace;
+			public Edge StartEdge;
+			public bool ToV1;
+			public List<Face> Faces = new List<Face>();
+			public int StripId, ExperimentId;
+			public bool Visited;
+			public int NumDegenerates;
+			public StripInfo( Face f, Edge e, bool toV1, int nStripId, int nExperimentId ) { StartFace = f; StartEdge = e; ToV1 = toV1; StripId = nStripId; ExperimentId = nExperimentId; }
+
+			public bool IsExperiment { get { return ExperimentId >= 0; } }
+			public bool IsInStrip( Face f ) {
+				if( f == null ) return false;
+				return ExperimentId >= 0 ? f.TestStripId == StripId : f.StripId == StripId;
+			}
+			public bool IsMarked( Face f ) { return f.StripId >= 0 || (IsExperiment && f.ExperimentId == ExperimentId); }
+			public void MarkTriangle( Face f ) {
+				if( IsExperiment ) {
+					f.ExperimentId = ExperimentId;
+					f.TestStripId = StripId;
+				} else {
+					f.ExperimentId = -1;
+					f.StripId = StripId;
+				}
+			}
+			public bool SharesEdge( Face f, Edge[] edges ) {
+				Edge e = FindEdgeInfo( edges, f.V0, f.V1 );
+				if( IsInStrip( e.Face0 ) || IsInStrip( e.Face1 ) ) return true;
+				e = FindEdgeInfo( edges, f.V1, f.V2 );
+				if( IsInStrip( e.Face0 ) || IsInStrip( e.Face1 ) ) return true;
+				e = FindEdgeInfo( edges, f.V2, f.V0 );
+				if( IsInStrip( e.Face0 ) || IsInStrip( e.Face1 ) ) return true;
+				return false;
+			}
+			static bool Unique( List<Face> faces, Face f ) {
+				bool b0 = false, b1 = false, b2 = false;
+				for( int i = 0; i < faces.Count; i++ ) {
+					if( !b0 && (faces[i].V0 == f.V0 || faces[i].V1 == f.V0 || faces[i].V2 == f.V0) ) b0 = true;
+					if( !b1 && (faces[i].V0 == f.V1 || faces[i].V1 == f.V1 || faces[i].V2 == f.V1) ) b1 = true;
+					if( !b2 && (faces[i].V0 == f.V2 || faces[i].V1 == f.V2 || faces[i].V2 == f.V2) ) b2 = true;
+					if( b0 && b1 && b2 ) return false;
+				}
+				return true;
+			}
+			public void Build( Edge[] edges ) {
+				List<int> scratch = new List<int>();
+				List<Face> forward = new List<Face>(), backward = new List<Face>();
+				forward.Add( StartFace );
+				MarkTriangle( StartFace );
+				int v0 = ToV1 ? StartEdge.V0 : StartEdge.V1;
+				int v1 = ToV1 ? StartEdge.V1 : StartEdge.V0;
+				scratch.Add( v0 );
+				scratch.Add( v1 );
+				int v2 = GetNextIndex( scratch, StartFace );
+				scratch.Add( v2 );
+				int nv0 = v1, nv1 = v2;
+				Face next = FindOtherFace( edges, nv0, nv1, StartFace );
+				while( next != null && !IsMarked( next ) ) {
+					int testnv0 = nv1;
+					int testnv1 = GetNextIndex( scratch, next );
+					Face nextNext = FindOtherFace( edges, testnv0, testnv1, next );
+					if( nextNext == null || IsMarked( nextNext ) ) {
+						Face testNext = FindOtherFace( edges, nv0, testnv1, next );
+						if( testNext != null && !IsMarked( testNext ) ) {
+							Face temp = new Face( nv0, nv1, nv0, true );
+							forward.Add( temp );
+							MarkTriangle( temp );
+							scratch.Add( nv0 );
+							testnv0 = nv0;
+							++NumDegenerates;
+						}
+					}
+					forward.Add( next );
+					MarkTriangle( next );
+					scratch.Add( testnv1 );
+					nv0 = testnv0;
+					nv1 = testnv1;
+					next = FindOtherFace( edges, nv0, nv1, next );
+				}
+				List<Face> tempAll = new List<Face>( forward );
+				scratch.Clear();
+				scratch.Add( v2 );
+				scratch.Add( v1 );
+				scratch.Add( v0 );
+				nv0 = v1;
+				nv1 = v0;
+				next = FindOtherFace( edges, nv0, nv1, StartFace );
+				while( next != null && !IsMarked( next ) ) {
+					if( !Unique( tempAll, next ) ) break;
+					int testnv0 = nv1;
+					int testnv1 = GetNextIndex( scratch, next );
+					Face nextNext = FindOtherFace( edges, testnv0, testnv1, next );
+					if( nextNext == null || IsMarked( nextNext ) ) {
+						Face testNext = FindOtherFace( edges, nv0, testnv1, next );
+						if( testNext != null && !IsMarked( testNext ) ) {
+							Face temp = new Face( nv0, nv1, nv0, true );
+							backward.Add( temp );
+							MarkTriangle( temp );
+							scratch.Add( nv0 );
+							testnv0 = nv0;
+							++NumDegenerates;
+						}
+					}
+					backward.Add( next );
+					tempAll.Add( next );
+					MarkTriangle( next );
+					scratch.Add( testnv1 );
+					nv0 = testnv0;
+					nv1 = testnv1;
+					next = FindOtherFace( edges, nv0, nv1, next );
+				}
+				for( int i = backward.Count - 1; i >= 0; i-- ) Faces.Add( backward[i] );
+				Faces.AddRange( forward );
+			}
+		}
+
+		class Cache {
+			int[] Entries;
+			public Cache( int n ) { Entries = Enumerable.Repeat( -1, n ).ToArray(); }
+			public bool InCache( int e ) { for( int i = 0; i < Entries.Length; i++ ) if( Entries[i] == e ) return true; return false; }
+			public void AddEntry( int e ) { for( int i = Entries.Length - 2; i >= 0; i-- ) Entries[i + 1] = Entries[i]; Entries[0] = e; }
+#if LMTOOLS
+		}
+
+		// The faces of each strip (in order, degenerates out) and of the list, as GenerateStrips() would hand them back...
+		public static void Generate( int[] anIndices, int nCacheSize, int nMinStrip, out List<List<int[]>> Strips, out List<int[]> ListFaces ) {
+			NvStrip s = new NvStrip();
+			s.Stripify( anIndices, nCacheSize, nMinStrip );
+			Strips = s.OutStrips.Select( st => st.Faces.Where( f => !f.Degenerate && !IsDegenerate( f ) ).Select( f => new[] { f.V0, f.V1, f.V2 } ).ToList() ).ToList();
+			ListFaces = s.OutFaces.Where( f => !f.Degenerate ).Select( f => new[] { f.V0, f.V1, f.V2 } ).ToList();
+#endif
+		}
+
+		// The same, but each strip's triangles as they're drawn: CreateStrips() (no stitching) turns a strip's faces into
+		// indices (a first index tapped twice when the first face's winding needs it), and a strip draws its triangle t
+		// with corners 1 and 0 swapped for odd t; a face whose winding disagrees with its neighbours comes out flipped...
+		public static void GenerateDrawn( int[] anIndices, int nCacheSize, int nMinStrip, out List<List<int[]>> DrawnStrips, out List<int[]> ListFaces ) {
+			NvStrip s = new NvStrip();
+			s.Stripify( anIndices, nCacheSize, nMinStrip );
+			ListFaces = s.OutFaces.Where( f => !f.Degenerate ).Select( f => new[] { f.V0, f.V1, f.V2 } ).ToList();
+			DrawnStrips = new List<List<int[]>>();
+			foreach( StripInfo st in s.OutStrips ) {
+				List<int> I = CreateStrip( st );
+				List<int[]> D = new List<int[]>();
+				for( int t = 0; t + 2 < I.Count; t++ ) {
+					int i0 = I[t], i1 = I[t + 1], i2 = I[t + 2];
+					if( i0 == i1 || i1 == i2 || i0 == i2 ) continue;
+					D.Add( (t & 1) == 0 ? new[] { i0, i1, i2 } : new[] { i1, i0, i2 } );
+				}
+				DrawnStrips.Add( D );
+			}
+		}
+
+		// One strip's indices (NvStripifier::CreateStrips(), bStitchStrips false)...
+		static List<int> CreateStrip( StripInfo strip ) {
+			List<int> I = new List<int>();
+			int n = strip.Faces.Count;
+			Face first = new Face( strip.Faces[0].V0, strip.Faces[0].V1, strip.Faces[0].V2, false );
+			if( n > 1 ) {
+				int nUnique = GetUniqueVertexInB( strip.Faces[1], first );
+				if( nUnique == first.V1 ) { int t = first.V0; first.V0 = first.V1; first.V1 = t; }
+				else if( nUnique == first.V2 ) { int t = first.V0; first.V0 = first.V2; first.V2 = t; }
+				if( n > 2 ) {
+					if( IsDegenerate( strip.Faces[1] ) ) {
+						int pivot = strip.Faces[1].V1;
+						if( first.V1 == pivot ) { int t = first.V1; first.V1 = first.V2; first.V2 = t; }
+					} else {
+						int s0, s1;
+						GetSharedVertices( strip.Faces[2], first, out s0, out s1 );
+						if( s0 == first.V1 && s1 == -1 ) { int t = first.V1; first.V1 = first.V2; first.V2 = t; }
+					}
+				}
+			}
+			if( !IsCW( strip.Faces[0], first.V0, first.V1 ) ) I.Add( first.V0 );
+			I.Add( first.V0 );
+			I.Add( first.V1 );
+			I.Add( first.V2 );
+			Face last = first;
+			for( int j = 1; j < n; j++ ) {
+				int nUnique = GetUniqueVertexInB( last, strip.Faces[j] );
+				if( nUnique != -1 ) {
+					I.Add( nUnique );
+					last = new Face( last.V1, last.V2, nUnique, false );
+				} else {
+					I.Add( strip.Faces[j].V2 );
+					last = new Face( strip.Faces[j].V0, strip.Faces[j].V1, strip.Faces[j].V2, false );
+				}
+			}
+			return I;
+		}
+
+		int CacheSize, MinStripLength;
+		float MeshJump;
+		bool FirstTimeResetPoint;
+		List<StripInfo> OutStrips = new List<StripInfo>();
+		List<Face> OutFaces = new List<Face>();
+
+		void Stripify( int[] anIndices, int nCacheSize, int nMinStrip ) {
+			MeshJump = 0.0f;
+			FirstTimeResetPoint = true;
+			int numSamples = 10;
+			CacheSize = Math.Max( 1, nCacheSize - 6 );
+			MinStripLength = nMinStrip;
+			int nMax = anIndices.Length > 0 ? anIndices.Max() : 0;
+			List<Face> faces;
+			Edge[] edges;
+			BuildStripifyInfo( anIndices, nMax, out faces, out edges );
+			if( faces.Count != 0 ) {
+				List<StripInfo> allStrips = new List<StripInfo>();
+				FindAllStrips( allStrips, faces, edges, numSamples );
+				SplitUpStripsAndOptimize( allStrips, edges );
+			}
+		}
+
+		static Edge FindEdgeInfo( Edge[] edges, int v0, int v1 ) {
+			Edge e = edges[v0];
+			while( e != null ) {
+				if( e.V0 == v0 ) {
+					if( e.V1 == v1 ) return e;
+					e = e.NextV0;
+				} else {
+					if( e.V0 == v1 ) return e;
+					e = e.NextV1;
+				}
+			}
+			return null;
+		}
+
+		static Face FindOtherFace( Edge[] edges, int v0, int v1, Face f ) {
+			Edge e = FindEdgeInfo( edges, v0, v1 );
+			if( e == null && v0 == v1 ) return null;
+			if( e == null ) return null;
+			return e.Face0 == f ? e.Face1 : e.Face0;
+		}
+
+		static bool IsDegenerate( Face f ) { return f.V0 == f.V1 || f.V0 == f.V2 || f.V1 == f.V2; }
+		static bool IsDegenerate( int v0, int v1, int v2 ) { return v0 == v1 || v0 == v2 || v1 == v2; }
+
+		static void BuildStripifyInfo( int[] anIndices, int nMax, out List<Face> faces, out Edge[] edges ) {
+			faces = new List<Face>();
+			edges = new Edge[nMax + 1];
+			int numTris = anIndices.Length / 3, index = 0;
+			for( int i = 0; i < numTris; i++ ) {
+				int v0 = anIndices[index++], v1 = anIndices[index++], v2 = anIndices[index++];
+				if( IsDegenerate( v0, v1, v2 ) ) continue;
+				Face f = new Face( v0, v1, v2, false );
+				int[,] E = { { v0, v1 }, { v1, v2 }, { v2, v0 } };
+				for( int k = 0; k < 3; k++ ) {
+					int a = E[k, 0], b = E[k, 1];
+					Edge e = FindEdgeInfo( edges, a, b );
+					if( e == null ) {
+						e = new Edge( a, b );
+						e.NextV0 = edges[a];
+						e.NextV1 = edges[b];
+						edges[a] = e;
+						edges[b] = e;
+						e.Face0 = f;
+					} else if( e.Face1 == null ) {
+						e.Face1 = f;
+					}
+				}
+				faces.Add( f );
+			}
+		}
+
+		static int FindStartPoint( List<Face> faces, Edge[] edges ) {
+			int bestCtr = -1, bestIndex = -1;
+			for( int i = 0; i < faces.Count; i++ ) {
+				int ctr = 0;
+				if( FindOtherFace( edges, faces[i].V0, faces[i].V1, faces[i] ) == null ) ctr++;
+				if( FindOtherFace( edges, faces[i].V1, faces[i].V2, faces[i] ) == null ) ctr++;
+				if( FindOtherFace( edges, faces[i].V2, faces[i].V0, faces[i] ) == null ) ctr++;
+				if( ctr > bestCtr ) {
+					bestCtr = ctr;
+					bestIndex = i;
+				}
+			}
+			return bestCtr == 0 ? -1 : bestIndex;
+		}
+
+		Face FindGoodResetPoint( List<Face> faces, Edge[] edges ) {
+			Face result = null;
+			int numFaces = faces.Count, startPoint;
+			if( FirstTimeResetPoint ) {
+				startPoint = FindStartPoint( faces, edges );
+				FirstTimeResetPoint = false;
+			} else {
+				startPoint = (int)(((float)numFaces - 1) * MeshJump);
+			}
+			if( startPoint == -1 ) startPoint = (int)(((float)numFaces - 1) * MeshJump);
+			int i = startPoint;
+			do {
+				if( faces[i].StripId < 0 ) {
+					result = faces[i];
+					break;
+				}
+				if( ++i >= numFaces ) i = 0;
+			} while( i != startPoint );
+			MeshJump += 0.1f;
+			if( MeshJump > 1.0f ) MeshJump = 0.05f;
+			return result;
+		}
+
+		static int GetUniqueVertexInB( Face a, Face b ) {
+			if( b.V0 != a.V0 && b.V0 != a.V1 && b.V0 != a.V2 ) return b.V0;
+			if( b.V1 != a.V0 && b.V1 != a.V1 && b.V1 != a.V2 ) return b.V1;
+			if( b.V2 != a.V0 && b.V2 != a.V1 && b.V2 != a.V2 ) return b.V2;
+			return -1;
+		}
+
+		static int GetNextIndex( List<int> indices, Face f ) {
+			int n = indices.Count;
+			int v0 = indices[n - 2], v1 = indices[n - 1];
+			if( f.V0 != v0 && f.V0 != v1 ) return f.V0;
+			if( f.V1 != v0 && f.V1 != v1 ) return f.V1;
+			if( f.V2 != v0 && f.V2 != v1 ) return f.V2;
+			if( f.V0 == f.V1 || f.V0 == f.V2 ) return f.V0;
+			else if( f.V1 == f.V0 || f.V1 == f.V2 ) return f.V1;
+			else if( f.V2 == f.V0 || f.V2 == f.V1 ) return f.V2;
+			return -1;
+		}
+
+		static bool FindTraversal( Edge[] edges, StripInfo strip, out Face startFace, out Edge startEdge, out bool toV1 ) {
+			int v = strip.ToV1 ? strip.StartEdge.V1 : strip.StartEdge.V0;
+			Face untouched = null;
+			Edge e = edges[v];
+			while( e != null ) {
+				Face f0 = e.Face0, f1 = e.Face1;
+				if( (f0 != null && !strip.IsInStrip( f0 )) && f1 != null && !strip.IsMarked( f1 ) ) {
+					untouched = f1;
+					break;
+				}
+				if( (f1 != null && !strip.IsInStrip( f1 )) && f0 != null && !strip.IsMarked( f0 ) ) {
+					untouched = f0;
+					break;
+				}
+				e = (e.V0 == v ? e.NextV0 : e.NextV1);
+			}
+			startFace = untouched;
+			startEdge = e;
+			toV1 = false;
+			if( e != null ) {
+				if( strip.SharesEdge( startFace, edges ) ) toV1 = (e.V0 == v);
+				else toV1 = (e.V1 == v);
+			}
+			return startFace != null;
+		}
+
+		static float AvgStripSize( List<StripInfo> strips ) {
+			int sizeAccum = 0;
+			foreach( StripInfo s in strips ) {
+				sizeAccum += s.Faces.Count;
+				sizeAccum -= s.NumDegenerates;
+			}
+			return (float)sizeAccum / (float)strips.Count;
+		}
+
+		void FindAllStrips( List<StripInfo> allStrips, List<Face> faces, Edge[] edges, int numSamples ) {
+			int experimentId = 0, stripId = 0;
+			bool done = false;
+			while( !done ) {
+				List<StripInfo>[] experiments = new List<StripInfo>[numSamples * 6];
+				for( int k = 0; k < experiments.Length; k++ ) experiments[k] = new List<StripInfo>();
+				int experimentIndex = 0;
+				HashSet<Face> resetPoints = new HashSet<Face>();
+				for( int i = 0; i < numSamples; i++ ) {
+					Face next = FindGoodResetPoint( faces, edges );
+					if( next == null ) {
+						done = true;
+						break;
+					} else if( resetPoints.Contains( next ) ) {
+						continue;
+					}
+					resetPoints.Add( next );
+					Edge e01 = FindEdgeInfo( edges, next.V0, next.V1 );
+					experiments[experimentIndex++].Add( new StripInfo( next, e01, true, stripId++, experimentId++ ) );
+					experiments[experimentIndex++].Add( new StripInfo( next, e01, false, stripId++, experimentId++ ) );
+					Edge e12 = FindEdgeInfo( edges, next.V1, next.V2 );
+					experiments[experimentIndex++].Add( new StripInfo( next, e12, true, stripId++, experimentId++ ) );
+					experiments[experimentIndex++].Add( new StripInfo( next, e12, false, stripId++, experimentId++ ) );
+					Edge e20 = FindEdgeInfo( edges, next.V2, next.V0 );
+					experiments[experimentIndex++].Add( new StripInfo( next, e20, true, stripId++, experimentId++ ) );
+					experiments[experimentIndex++].Add( new StripInfo( next, e20, false, stripId++, experimentId++ ) );
+				}
+				int numExperiments = experimentIndex;
+				for( int i = 0; i < numExperiments; i++ ) {
+					experiments[i][0].Build( edges );
+					int expId = experiments[i][0].ExperimentId;
+					StripInfo iter = experiments[i][0];
+					Face sf;
+					Edge se;
+					bool sv;
+					while( FindTraversal( edges, iter, out sf, out se, out sv ) ) {
+						iter = new StripInfo( sf, se, sv, stripId++, expId );
+						iter.Build( edges );
+						experiments[i].Add( iter );
+					}
+				}
+				int bestIndex = 0;
+				double bestValue = 0;
+				for( int i = 0; i < numExperiments; i++ ) {
+					float value = AvgStripSize( experiments[i] ) * 1.0f + ((float)experiments[i].Count * 0.0f);
+					if( value > bestValue ) {
+						bestValue = value;
+						bestIndex = i;
+					}
+				}
+				if( numExperiments > 0 ) {
+					foreach( StripInfo st in experiments[bestIndex] ) {
+						st.ExperimentId = -1;
+						allStrips.Add( st );
+						foreach( Face f in st.Faces ) st.MarkTriangle( f );
+					}
+				}
+			}
+		}
+
+		static int NumNeighbors( Face f, Edge[] edges ) {
+			int n = 0;
+			if( FindOtherFace( edges, f.V0, f.V1, f ) != null ) n++;
+			if( FindOtherFace( edges, f.V1, f.V2, f ) != null ) n++;
+			if( FindOtherFace( edges, f.V2, f.V0, f ) != null ) n++;
+			return n;
+		}
+
+		static void UpdateCacheStrip( Cache c, StripInfo s ) {
+			foreach( Face f in s.Faces ) {
+				if( !c.InCache( f.V0 ) ) c.AddEntry( f.V0 );
+				if( !c.InCache( f.V1 ) ) c.AddEntry( f.V1 );
+				if( !c.InCache( f.V2 ) ) c.AddEntry( f.V2 );
+			}
+		}
+
+		static float CalcNumHitsStrip( Cache c, StripInfo s ) {
+			int hits = 0, n = 0;
+			foreach( Face f in s.Faces ) {
+				if( c.InCache( f.V0 ) ) ++hits;
+				if( c.InCache( f.V1 ) ) ++hits;
+				if( c.InCache( f.V2 ) ) ++hits;
+				n++;
+			}
+			return (float)hits / (float)n;
+		}
+
+		static int CalcNumHitsFace( Cache c, Face f ) {
+			int hits = 0;
+			if( c.InCache( f.V0 ) ) hits++;
+			if( c.InCache( f.V1 ) ) hits++;
+			if( c.InCache( f.V2 ) ) hits++;
+			return hits;
+		}
+
+		static bool IsCW( Face f, int v0, int v1 ) {
+			if( f.V0 == v0 ) return f.V1 == v1;
+			else if( f.V1 == v0 ) return f.V2 == v1;
+			else return f.V0 == v1;
+		}
+
+		static void GetSharedVertices( Face a, Face b, out int vertex0, out int vertex1 ) {
+			vertex0 = -1;
+			vertex1 = -1;
+			foreach( int fv in new[] { b.V0, b.V1, b.V2 } ) {
+				if( fv == a.V0 || fv == a.V1 || fv == a.V2 ) {
+					if( vertex0 == -1 ) vertex0 = fv;
+					else {
+						vertex1 = fv;
+						return;
+					}
+				}
+			}
+		}
+
+		void RemoveSmallStrips( List<StripInfo> allStrips, List<StripInfo> bigStrips, List<Face> faceList ) {
+			faceList.Clear();
+			bigStrips.Clear();
+			List<Face> temp = new List<Face>();
+			foreach( StripInfo s in allStrips ) {
+				if( s.Faces.Count < MinStripLength ) temp.AddRange( s.Faces );
+				else bigStrips.Add( s );
+			}
+			bool[] visited = new bool[temp.Count];
+			Cache c = new Cache( CacheSize );
+			while( true ) {
+				int bestNumHits = -1, bestIndex = 0;
+				for( int i = 0; i < temp.Count; i++ ) {
+					if( visited[i] ) continue;
+					int hits = CalcNumHitsFace( c, temp[i] );
+					if( hits > bestNumHits ) {
+						bestNumHits = hits;
+						bestIndex = i;
+					}
+				}
+				if( bestNumHits == -1 ) break;
+				visited[bestIndex] = true;
+				Face f = temp[bestIndex];
+				if( !c.InCache( f.V0 ) ) c.AddEntry( f.V0 );
+				if( !c.InCache( f.V1 ) ) c.AddEntry( f.V1 );
+				if( !c.InCache( f.V2 ) ) c.AddEntry( f.V2 );
+				faceList.Add( f );
+			}
+		}
+
+		void SplitUpStripsAndOptimize( List<StripInfo> allStrips, Edge[] edges ) {
+			int threshold = CacheSize;
+			List<StripInfo> tempStrips = new List<StripInfo>();
+			for( int i = 0; i < allStrips.Count; i++ ) {
+				List<Face> F = allStrips[i].Faces;
+				int actual = F.Count( f => !IsDegenerate( f ) );
+				if( actual > threshold ) {
+					int numTimes = actual / threshold, numLeftover = actual % threshold;
+					int degenerateCount = 0, j;
+					for( j = 0; j < numTimes; j++ ) {
+						StripInfo cur = new StripInfo( null, null, false, 0, -1 );
+						int faceCtr = j * threshold + degenerateCount;
+						bool bFirstTime = true;
+						while( faceCtr < threshold + (j * threshold) + degenerateCount ) {
+							if( IsDegenerate( F[faceCtr] ) ) {
+								degenerateCount++;
+								if( (((faceCtr + 1) != threshold + (j * threshold) + degenerateCount) || ((j == numTimes - 1) && (numLeftover < 4) && (numLeftover > 0))) && !bFirstTime ) {
+									cur.Faces.Add( F[faceCtr++] );
+								} else {
+									++faceCtr;
+								}
+							} else {
+								cur.Faces.Add( F[faceCtr++] );
+								bFirstTime = false;
+							}
+						}
+						if( j == numTimes - 1 ) {
+							if( numLeftover < 4 && numLeftover > 0 ) {
+								int ctr = 0;
+								while( ctr < numLeftover ) {
+									if( !IsDegenerate( F[faceCtr] ) ) {
+										cur.Faces.Add( F[faceCtr++] );
+										++ctr;
+									} else {
+										cur.Faces.Add( F[faceCtr++] );
+										++degenerateCount;
+									}
+								}
+								numLeftover = 0;
+							}
+						}
+						tempStrips.Add( cur );
+					}
+					int leftOff = j * threshold + degenerateCount;
+					if( numLeftover != 0 ) {
+						StripInfo cur = new StripInfo( null, null, false, 0, -1 );
+						int ctr = 0;
+						bool bFirstTime = true;
+						while( ctr < numLeftover ) {
+							if( !IsDegenerate( F[leftOff] ) ) {
+								ctr++;
+								bFirstTime = false;
+								cur.Faces.Add( F[leftOff++] );
+							} else if( !bFirstTime ) {
+								cur.Faces.Add( F[leftOff++] );
+							} else {
+								leftOff++;
+							}
+						}
+						tempStrips.Add( cur );
+					}
+				} else {
+					StripInfo cur = new StripInfo( null, null, false, 0, -1 );
+					cur.Faces.AddRange( F );
+					tempStrips.Add( cur );
+				}
+			}
+			List<StripInfo> tempStrips2 = new List<StripInfo>();
+			RemoveSmallStrips( tempStrips, tempStrips2, OutFaces );
+			OutStrips.Clear();
+			if( tempStrips2.Count != 0 ) {
+				Cache c = new Cache( CacheSize );
+				int firstIndex = 0;
+				float minCost = 10000.0f;
+				for( int i = 0; i < tempStrips2.Count; i++ ) {
+					int numNeighbors = 0;
+					foreach( Face f in tempStrips2[i].Faces ) numNeighbors += NumNeighbors( f, edges );
+					float currCost = (float)numNeighbors / (float)tempStrips2[i].Faces.Count;
+					if( currCost < minCost ) {
+						minCost = currCost;
+						firstIndex = i;
+					}
+				}
+				UpdateCacheStrip( c, tempStrips2[firstIndex] );
+				OutStrips.Add( tempStrips2[firstIndex] );
+				tempStrips2[firstIndex].Visited = true;
+				bool bWantsCW = (tempStrips2[firstIndex].Faces.Count % 2) == 0;
+				while( true ) {
+					float bestNumHits = -1.0f;
+					int bestIndex = 0;
+					for( int i = 0; i < tempStrips2.Count; i++ ) {
+						if( tempStrips2[i].Visited ) continue;
+						float numHits = CalcNumHitsStrip( c, tempStrips2[i] );
+						if( numHits > bestNumHits ) {
+							bestNumHits = numHits;
+							bestIndex = i;
+						} else if( numHits >= bestNumHits ) {
+							StripInfo strip = tempStrips2[i];
+							int n = strip.Faces.Count;
+							Face first = new Face( strip.Faces[0].V0, strip.Faces[0].V1, strip.Faces[0].V2, false );
+							if( n > 1 ) {
+								int nUnique = GetUniqueVertexInB( strip.Faces[1], first );
+								if( nUnique == first.V1 ) { int t = first.V0; first.V0 = first.V1; first.V1 = t; }
+								else if( nUnique == first.V2 ) { int t = first.V0; first.V0 = first.V2; first.V2 = t; }
+								if( n > 2 ) {
+									int s0, s1;
+									GetSharedVertices( strip.Faces[2], first, out s0, out s1 );
+									if( s0 == first.V1 && s1 == -1 ) { int t = first.V1; first.V1 = first.V2; first.V2 = t; }
+								}
+							}
+							if( bWantsCW == IsCW( strip.Faces[0], first.V0, first.V1 ) ) bestIndex = i;
+						}
+					}
+					if( bestNumHits == -1.0f ) break;
+					tempStrips2[bestIndex].Visited = true;
+					UpdateCacheStrip( c, tempStrips2[bestIndex] );
+					OutStrips.Add( tempStrips2[bestIndex] );
+					bWantsCW = (tempStrips2[bestIndex].Faces.Count % 2 == 0) ? bWantsCW : !bWantsCW;
+				}
+			}
+		}
+	}
+}

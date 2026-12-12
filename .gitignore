@@ -9,3 +9,5 @@
 /dist/Recovered Data/Tables/
 /dist/Recovered Data/download.txt
 /src/..workt.exe
+# Build output: the programs are published under Releases, not kept in the repository.
+/dist/

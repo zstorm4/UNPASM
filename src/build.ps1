@@ -1,20 +1,33 @@
 ##################################################################################################
-# build.ps1 - builds the shipping unpasm with the .NET Framework's own C# compiler (no SDK needed):
-#   ..\dist\unpasm.exe and ..\dist\Recovered Data\ (README.txt and Script Includes\ from "Recovered Data" here; its
-#   Worlds\ and Tables\ are downloaded by unpasm.exe at runtime from their GitHub repository: DataDownload.cs).
+# build.ps1 - builds both programs from this one tree with the .NET Framework's own C# compiler (no SDK needed):
+#   unpasm.exe   core\ + unpasm\                    the master back into pasm's local folder (the five steps)
+#   lmtools.exe  core\ + lmtools\, LMTOOLS defined  every command of the development unpasm: the extraction
+#                                                   steps, the lightmap simulator and fitter, the checks
+# into ..\dist (or -OutDir <folder>, so that a test build never overwrites dist), with dist\Recovered Data\ (README.txt
+# and Script Includes\ from "Recovered Data" here; its Worlds\ and Tables\ are downloaded by unpasm.exe at runtime from
+# their GitHub repository: DataDownload.cs).  lmtools reads its data beside lmtools.exe, as the development tool did:
+# Recovered\, pasmlayout.csv, lmpass.csv, lmtexel.csv, standins.csv, small_include\ (core\DataFiles.cs).
+#
+#   powershell -ExecutionPolicy Bypass -File src\build.ps1 [-OutDir <folder>]
 ##################################################################################################
+param( [string]$OutDir )
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Dist = Join-Path (Split-Path -Parent $Here) 'dist'
+$Dist = if ($OutDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath( $OutDir ) } else { Join-Path (Split-Path -Parent $Here) 'dist' }
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $Csc)) { throw "No C# compiler at $Csc" }
 New-Item -ItemType Directory -Force $Dist | Out-Null
-$Sources = Get-ChildItem $Here -Filter *.cs | ForEach-Object { $_.FullName }
-& $Csc /nologo /optimize+ /unsafe /platform:x64 /target:exe /nowarn:0675 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $Dist 'unpasm.exe')" $Sources
-if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
+$Core = Get-ChildItem (Join-Path $Here 'core') -Filter *.cs | ForEach-Object { $_.FullName }
+$Main = Get-ChildItem (Join-Path $Here 'unpasm') -Filter *.cs | ForEach-Object { $_.FullName }
+$LmTools = Get-ChildItem (Join-Path $Here 'lmtools') -Filter *.cs | ForEach-Object { $_.FullName }
+$Flags = @( '/nologo', '/optimize+', '/unsafe', '/platform:x64', '/target:exe', '/nowarn:0675', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll' )
+& $Csc @Flags "/out:$(Join-Path $Dist 'unpasm.exe')" $Core $Main
+if ($LASTEXITCODE -ne 0) { throw "csc failed on unpasm.exe ($LASTEXITCODE)" }
+& $Csc @Flags '/define:LMTOOLS' "/out:$(Join-Path $Dist 'lmtools.exe')" $Core $LmTools
+if ($LASTEXITCODE -ne 0) { throw "csc failed on lmtools.exe ($LASTEXITCODE)" }
 $Data = Join-Path $Dist 'Recovered Data'
 if (Test-Path $Data) { Remove-Item -Recurse -Force $Data }
 New-Item -ItemType Directory -Force $Data | Out-Null
 Copy-Item (Join-Path $Here 'Recovered Data\README.txt') $Data
 Copy-Item -Recurse (Join-Path $Here 'Recovered Data\Script Includes') $Data
-Write-Host "built $Dist\unpasm.exe and $Data"
+Write-Host "built $Dist\unpasm.exe, $Dist\lmtools.exe and $Data"

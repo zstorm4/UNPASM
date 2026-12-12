@@ -346,3 +346,43 @@ were off by more than 1% (particle emitters, debris boxes, music and kill volume
 the row lengths. Baked in pasm for all 58 levels: lightmaps identical; every shape within 0.05% of retail (pasm's own
 square root), every level material and mesh flip rate equal to retail's. 142 .ape and 56 .wld change (no .aid).
 Backups: work\unpasm_before_fliprate1211.exe, the sources in Output\inv\q2\fliprate_1211.
+
+## 12/11/2026: one source, two programs (unpasm and lmtools)
+
+The development unpasm (`D:\unpasm-source\Code\unpasm`, 12/11 11:47, exe md5 51f4c41c...) and this tool are one tree now
+(`src\core\`, `src\unpasm\`, `src\lmtools\`; README "Two programs, one source"; CUTS.md; `src\DUPLICATES.md`). `src\build.ps1`
+builds `unpasm.exe` (core + unpasm) and `lmtools.exe` (core + lmtools, `/define:LMTOOLS`) in one run, `-OutDir` for test builds.
+
+- The 17 files the two had in different versions were merged by `work\split\automerge.py`: the development file is the base, each
+  shipping difference an `#if LMTOOLS` (development) `#else` (shipping) block, a shipping cut an `#if LMTOOLS` block; then tidied by
+  hand (whole methods per block in `OutLayout.cs`, `Assets.cs`). `work\split\cstok.py` preprocesses each source both ways and
+  compares it as code with the development and the shipping files: equal but for what is listed next.
+- One copy now of: the data-file reader (`Recovery.cs`; lmtools' `LightFit.cs` keeps `LmRecovery.Run` / `Store` as the other half of
+  a partial class; `LmApply.ParseLights` / `Orient` / `_New` and `LightRefine.Line` / `Write` are `LightsFile`'s), `ApeTris.cs`
+  (was `Program.ApeTris`), `DataFiles.cs` (the table loaders, the data paths: lmtools keeps the development paths beside the exe and
+  its environment variables), `LmUncut.ApplyFrom` (lmtools' `worlds` calls it in place of the inline copy). The step front ends
+  stay twice (`src\DUPLICATES.md`).
+- lmtools' usage says lmtools. unpasm has `--layout pasm|blender` (`Tables\blenderlayout.csv`, the development `--layoutcsv` rules);
+  `DataFiles.Missing()` does not need that table, and `--layout blender` without it stops and names it.
+- Backups: `work\split\before\` (the docs, and `before\src\` the whole tree as it was). Proof scripts and outputs: `work\split\p1\`
+  (unpasm), `p2\` (lmtools), `p3\` (blender). Final builds: `work\split\b3\`. `dist\` is untouched (not deployed).
+
+Proofs (all against `retailxbox.mst`; outputs compared byte for byte, `work\cmpdirs.py`; logs with `work\split\tools\cmplog.py`):
+
+1. **unpasm = the shipping unpasm** (`dist\unpasm.exe` of 12/11, copied to `work\split\ref_shipping.exe`): all five steps, `--yes --data`
+   a copy of `src\Recovered Data` with Worlds\ and Tables\ from the data repository. 6,852 of 6,852 files identical; `_unpasm_log.txt`
+   (11,063 lines) and the console the same but for times, durations and the output folder's name. (`work\split\p1\`)
+2. **lmtools = the development unpasm** (`Code\unpasm\unpasm.exe` copied with its tables, `small_include\` and `Recovered\` to
+   `work\split\p2\bin\`; lmtools beside it; `UNPASM_LOCAL=-` so neither looks for a pasm Local). `textures`, `meshes --flat`,
+   `worlds --recover` (58), `assets` (every type, mtx too): 10,860 of 10,860 files identical; stdout identical but for the two
+   stand-in lines of `meshes` (printed by the child processes as they finish: order only) and the output folder's name in `assets`.
+   `list tga`, `worldinfo`, `lmsettings`, `instkinds` and `lmlevels` (retail vs a copy of `Output\inv\q2\snap_q2.mst`), `lmcompare`
+   and `vrcolors` (we10multi10, we03multi03, wewchold_01), `vrdiff` (stdout and report), `triat`, `apelights` (two worlds), `lmmap`
+   (6 images), `lmapply` and `lmrefine -ratio 0.7` on we10multi10: 38 of 39 files identical; the one left is `lmrefine`'s stdout,
+   whose `times:` line (seconds) is the only difference; its lights file is identical. (`work\split\p2\`)
+3. **`--layout blender`**: unpasm's textures step with it vs the development `textures --layoutcsv blenderlayout.csv`: 2,203 of 2,203
+   files identical (the development tool also writes retail's 2,004 lightmaps with their .aid; unpasm does not). Of the table's
+   4,723 rows, 1,999 name a texture of the master and it lands in that row's folder; 446 repeat such a name with another folder and
+   the first row's wins (as the development tool); 2,278 name a texture the master does not have. The master's 5 textures the
+   table does not name go to `TGA\`, as in the development tool. Without the table: "--layout blender: no ...\Tables\blenderlayout.csv",
+   exit 1, nothing written. (`work\split\p3\`)

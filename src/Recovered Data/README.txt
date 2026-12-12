@@ -16,7 +16,7 @@ beside unpasm.exe (or name another with --data <folder>). unpasm downloads World
 https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files at runtime (see unpasm's README).
 
   Worlds\<world>.txt   one file for each of the 58 worlds: 44 campaign worlds and 14 multiplayer worlds (we01-we15)
-  Tables\              four small tables the steps read (at the end of this file)
+  Tables\              the small tables the steps read (at the end of this file)
   Script Includes\     the script include library (at the end of this file)
   README.txt           this file
 
@@ -357,6 +357,12 @@ Tables\
                    texel pasm's lightmapper reads from a mask (its colour tints the light passing through).
   standins.csv     "<placed mesh>,<mesh the game draws> [...]": meshes a world places that the master lacks,
                    written as the mesh the game draws there, so the bake has them.
+  blenderlayout.csv  "<file name>,<folder>", as pasmlayout.csv: the textures' folders in a Blender project's tree
+                   (Textures\..., one row a texture). Read only with --layout blender, in place of pasmlayout.csv:
+                   each texture it names goes to its folder; every other file goes where unpasm writes it with no
+                   layout (a texture to TGA\, a mesh to APE\, a world to Worlds\<world>\, another asset to its
+                   type's folder: CAM\, CSV\, ...). Such an output is not laid out for pasm. Without this file,
+                   --layout blender stops with an error that names it; nothing else needs it.
 
 
 Script Includes\

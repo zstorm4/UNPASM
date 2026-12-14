@@ -206,14 +206,17 @@ namespace Unpasm {
 			float m00 = m[nAt], m01 = m[nAt + 1], m02 = m[nAt + 2];
 			float m10 = m[nAt + 3], m11 = m[nAt + 4], m12 = m[nAt + 5];
 			float m20 = m[nAt + 6], m21 = m[nAt + 7], m22 = m[nAt + 8];
-			float fT = (float)((double)m00 + m11 + m22), fS;
-			if( fT <= 0.0f ) {
+			// pasm.exe 0x463ce0: the trace sums m11 + m22 first and is tested at double precision;
+			// case 0 reuses that sum rounded to a float.
+			double dT = ((double)m11 + m22) + m00; float fS;
+			float fSum12 = (float)((double)m11 + m22);
+			if( !(dT > 0.0) ) {
 				int i = 0;
 				if( m11 > m00 ) { i = 1; }
 				if( m22 > (i == 0 ? m00 : m11) ) { i = 2; }
 				switch( i ) {
 				case 0:
-					fS = (float)(0.5 * InvSqrt( (float)((double)m00 - ((double)m11 + m22) + 1.0) ));
+					fS = (float)(0.5 * InvSqrt( (float)((double)m00 - (double)fSum12 + 1.0) ));
 					q[0] = Div( 0.25f, fS );
 					q[1] = (float)(((double)m10 + m01) * fS);
 					q[2] = (float)(((double)m02 + m20) * fS);
@@ -235,7 +238,7 @@ namespace Unpasm {
 					break;
 				}
 			} else {
-				fS = (float)(0.5 * InvSqrt( (float)((double)fT + 1.0) ));
+				fS = (float)(0.5 * InvSqrt( (float)(dT + 1.0) ));
 				q[0] = (float)(((double)m12 - m21) * fS);
 				q[1] = (float)(((double)m20 - m02) * fS);
 				q[2] = (float)(((double)m01 - m10) * fS);
@@ -265,30 +268,49 @@ namespace Unpasm {
 		}
 
 		public static double Dot( float[] a, float[] b ) {
-			return (double)a[0] * b[0] + (double)a[1] * b[1] + (double)a[2] * b[2] + (double)a[3] * b[3];
+			return (double)a[3] * b[3] + (double)a[2] * b[2] + (double)a[1] * b[1] + (double)a[0] * b[0];
 		}
 
 		public static float[] SlerpA( float fUnit, float[] q0, float[] q1 ) {
+			// pasm.exe 0x464720 (CFQuatA::ReceiveSlerpOf), as its x87 code runs it
 			float fCos = (float)Dot( q0, q1 );
 			if( fCos < -1.0f ) { fCos = -1.0f; } else if( fCos > 1.0f ) { fCos = 1.0f; }
-			float fTemp = (float)(1.0 - (double)fCos * fCos);
-			float fScale0, fScale1;
-			if( fTemp > 0.0001f ) {
-				float fOOSin = InvSqrt( fTemp );
+			double dTemp = 1.0 - (double)fCos * fCos;
+			float fScale0; double fScale1;
+			if( dTemp > (double)0.0001f ) {
+				float fOOSin = InvSqrt( (float)dTemp );
 				float fSin = Inv( fOOSin );
-				float fRadians = Atan( fSin, Math.Abs( fCos ) );
-				float fScaled = (float)((double)fRadians * fUnit);
-				fScale0 = (float)((double)Sin( (float)((double)fRadians - fScaled) ) * fOOSin);
-				fScale1 = (float)((double)Sin( fScaled ) * fOOSin);
+				double fRadians = AtanD( fSin, Math.Abs( fCos ) );
+				float fScaled = (float)(fRadians * fUnit);
+				fScale0 = (float)(_SinXD( fRadians - fScaled ) * fOOSin);
+				fScale1 = _SinXD( fScaled ) * fOOSin;
 			} else {
 				fScale0 = (float)(1.0 - fUnit);
 				fScale1 = fUnit;
 			}
 			float[] q = new float[4];
 			for( int j = 0; j < 4; j++ ) {
-				q[j] = fCos < 0.0f ? (float)((double)fScale0 * q0[j] - (double)fScale1 * q1[j]) : (float)((double)fScale0 * q0[j] + (double)fScale1 * q1[j]);
+				q[j] = fCos < 0.0f ? (float)((double)fScale0 * q0[j] - fScale1 * q1[j]) : (float)((double)fScale0 * q0[j] + fScale1 * q1[j]);
 			}
 			return q;
+		}
+
+		// pasm's fmath_Sin as SlerpA inlines it: the scaled angle is rounded to a float before
+		// fistp, and the table interpolation stays at double precision.
+		static double _SinXD( double fAngle ) {
+			if( fAngle < -628.3185424804688 || fAngle > 628.3185424804688 ) {
+				int nTurns = (int)(fAngle * 0.15915493667125702);
+				fAngle -= nTurns * 6.2831854820251465;
+			}
+			int nAngle = _FloatToS32( (float)(fAngle * 2670176.75) );
+			int i = nAngle & 255;
+			int a1 = nAngle >> 8, a2 = a1 + 1;
+			int i1 = a1 & 16383, i2 = a2 & 16383;
+			double v1 = _SinTable[(a1 & 16384) != 0 ? 16384 - i1 : i1];
+			double v2 = _SinTable[(a2 & 16384) != 0 ? 16384 - i2 : i2];
+			if( (a1 & 32768) != 0 ) { v1 = -v1; }
+			if( (a2 & 32768) != 0 ) { v2 = -v2; }
+			return v1 * _Interp1[i] + v2 * _Interp2[i];
 		}
 
 		//------------------------------------------------------------------------------

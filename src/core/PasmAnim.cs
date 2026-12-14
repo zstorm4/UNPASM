@@ -74,11 +74,12 @@ namespace Unpasm {
 				if( fX1 == fX2 && fY1 == fY2 && fZ1 == fZ2 && fW1 == fW2 ) {
 					return false;
 				}
-				float fDot = (float)Math.Sqrt( (double)fX1 * fX2 + (double)fY1 * fY2 + (double)fZ1 * fZ2 + (double)fW1 * fW2 );
-				return !(fDot > (float)((double)fTol * 16384.0));
+				// pasm.exe 0x418030: the int dot product is stored as a float, then fsqrt runs at double precision
+				float fDot2 = (float)((double)fX1 * fX2 + (double)fY1 * fY2 + (double)fZ1 * fZ2 + (double)fW1 * fW2);
+				return !(Math.Sqrt( fDot2 ) > (double)fTol * 16384.0);
 			}
-			float fX = (float)((double)q1[0] - q2[0]), fY = (float)((double)q1[1] - q2[1]), fZ = (float)((double)q1[2] - q2[2]), fW = (float)((double)q1[3] - q2[3]);
-			return !((float)((double)fX * fX + (double)fY * fY + (double)fZ * fZ + (double)fW * fW) < 0.0000001f);
+			double dX = (double)q1[0] - q2[0], dY = (double)q1[1] - q2[1], dZ = (double)q1[2] - q2[2], dW = (double)q1[3] - q2[3];
+			return !((dW * dW + dZ * dZ + dY * dY + dX * dX) < (double)0.0000001f);
 		}
 
 		static float[] _Lerp3( float f, float[] a, float[] b ) {

@@ -33,9 +33,9 @@
 // The lumel: pasm's 0.1 * ceil( 2A / (MB * 2^20) / 0.1 ) (LightMapSettings), A over these
 // triangles, the backs too, MB the .aid's light_map_mbs.
 //
-// Checked against cloud pasm bakes of we01, we05, we08, we11 and we15 (12/16/26): every
-// lightmapped triangle, 8470, 6691, 7856, 5645 and 5809, at the bake's texels, from the .wld
-// alone. The order of a data file's "#! order" lines is the triangle order here, so a
+// Checked against cloud pasm bakes of we01, we05, we07, we08, we11 and we15 (12/16/26):
+// every lightmapped triangle, 8470, 6691, 12025, 7856, 5645 and 5809, at the bake's texels,
+// from the .wld alone. The order of a data file's "#! order" lines is the triangle order here, so a
 // candidate order can be tried against retail's lightmaps in a second instead of a bake.
 //
 // lmpack <built .wld> [-ss <lumel size>] [-vol n,...] [-check <mst> <world>] [-out <csv>]
@@ -51,6 +51,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/16/26 3DS port    Created, from the cloud light fitter's packing simulator.
+// 12/16/26 3DS port    The lumel as pasm has it in floats (0.1f times the whole number): we07's 0.9 is 0.90000004.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -291,7 +292,8 @@ namespace Unpasm {
 
 		// pasm's lumel from the budget: 0.1 * ceil( 2A / (MB * 2^20) / 0.1 ), A the sum of |v1 - v0| * |v2 - v0| over the
 		// lightmapped triangles, the generated backs too (LightMapSettings has the formula)...
-		public static double SampleSize( List<Tri> T, double fMB ) { return 0.1 * Math.Ceiling( Math.Round( 2 * AreaMetric( T ) / (fMB * 1024 * 1024) / 0.1, 6 ) ); }
+		// (0.1 times the whole number in floats: 0.9 is then 0.90000004, not the float nearest 0.9, and we07's boxes show it)...
+		public static double SampleSize( List<Tri> T, double fMB ) { return (float)(0.1f * (float)Math.Ceiling( Math.Round( 2 * AreaMetric( T ) / (fMB * 1024 * 1024) / 0.1, 6 ) )); }
 
 		public static double AreaMetric( List<Tri> T ) {
 			double fArea = 0;

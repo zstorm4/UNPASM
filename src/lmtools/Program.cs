@@ -134,6 +134,7 @@ namespace Unpasm {
 				case "lmrefine":	return LightRefine.Run( asArgs );
 				case "lmlampscan":	return LightLampScan.Run( asArgs );
 				case "lmmap":		return LightMapView.Run( asArgs );
+				case "lmpack":		return LightPack.Run( asArgs );
 				case "texsheet":	return TexSheet.Run( asArgs );
 				case "lmbake":		return LmBake.Run( asArgs );
 				case "lmloop":		return LmBake.Loop( asArgs );

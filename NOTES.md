@@ -386,3 +386,17 @@ Proofs (all against `retailxbox.mst`; outputs compared byte for byte, `work\cmpd
    the first row's wins (as the development tool); 2,278 name a texture the master does not have. The master's 5 textures the
    table does not name go to `TGA\`, as in the development tool. Without the table: "--layout blender: no ...\Tables\blenderlayout.csv",
    exit 1, nothing written. (`work\split\p3\`)
+
+## 12/16/2026: lmpack, pasm's lightmap layout before the bake
+
+`lmtools lmpack <built .wld> [-ss <lumel>] [-vol n,...] [-check <mst> <world>] [-out <csv>]` (`src\lmtools\LightPack.cs`)
+works out where pasm will put every lightmapped triangle: the triangle order (segments by volume, lightmapped materials, a
+two-sided material's backs after its fronts), the neighbour links, the charts, each chart's box, the skyline packing with its
+page and lumel doubling, and each corner's texels. The lumel comes from the `.aid`'s `light_map_mbs` and the lit area metric
+(backs included), as `LightMapSettings` has it. `-check` reads a master's lightmaps of the world and counts the triangles at the
+same texels, per volume; `-out` writes a line a triangle with both.
+
+Proof (cloud pasm under Wine, quality 2): the layout from the `.wld` alone puts every lightmapped triangle at the bake's texels
+for we01 (8,470), we05 (6,691), we08 (7,856), we11 (5,645) and we15 (5,809). Against retail it gives the counts the light
+fitter's simulator measured (we08 5,416 of 7,856; we15 5,769 of 5,809), so a candidate `#! order` can be judged in a second.
+It builds with C# 5 (the Framework compiler `build.ps1` uses).

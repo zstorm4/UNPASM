@@ -44,6 +44,10 @@
 //       Animations, cameras, tables, particles, raw data, sound, fonts and scripts
 //       (Assets.cs); animinfo, animdiff, animbuild and animplay check animations
 //       (PasmAnim.cs); smadis, smadec and smadiff scripts (SmallDecompile.cs).
+//   unpasm mtx30 <mst> [<anim> ...] [-v] [-out <folder>] [-effort <n>]
+//       Each animation back to a 30 fps .mtx of proper rotations (and .aid where retail's settings need one) that
+//       pasm compiles back to retail's exact bytes (Rev30.cs); -effort n gives the key-time search n times its rounds
+//       and time.  The ones it can't rebuild are listed with the first bone that failed and why.
 //
 // The retail Xbox master file: E:\3ds\3dsAttempt\mettlearms_xb.mst.
 //
@@ -61,6 +65,8 @@
 // 12/11/26 lmtools     The development unpasm as lmtools (lmtools.exe), built with the shipping unpasm from one tree:
 //                      apetris' edit is ApeTris.Apply, the tables are read by DataFiles, the lights files by LightsFile
 //                      (core\, shared with unpasm); the usage says lmtools.
+// 12/16/26 lmtools     mtx30: retail animations back to 30 fps sources of proper rotations that pasm compiles to the same bytes
+//                      (Rev30*.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -113,6 +119,7 @@ namespace Unpasm {
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "list":		return _List( asArgs );
+				case "mtx30":		return Rev30.Run( asArgs );
 				case "textures":	return _Textures( asArgs );
 				case "comparetga":	return _CompareTga( asArgs );
 				case "raw":			return _Raw( asArgs );

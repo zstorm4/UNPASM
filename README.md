@@ -143,6 +143,21 @@ run pasm.** `--anims exact` or `--anims functional` force one kind (for example 
 on an AMD PC for an Intel one). `unpasm --cpucheck` only prints the check's result.
 `MTX\_anims.txt` in the output lists every animation and how close it comes.
 
+### Clean 30 fps animation sources (lmtools)
+
+unpasm's animation sources are built to compile back to retail, and to get there some of their matrices
+are not plain rotations. `lmtools mtx30 <mst> [<anim> ...] -out <folder>` takes another route: for each
+animation it builds a 30 fps `.mtx` where every frame is a true rotation (with a uniform scale only where
+retail stores one), on the 1/30 s grid, and places the frames so that pasm's own key test keeps exactly
+the keys retail kept. Where retail was built with other settings it also writes the `.aid` (key threshold,
+uncompressed keys). `-effort <n>` gives the search n times its time; `-v` reports each bone that failed.
+
+On the retail master, 508 of the 588 animations come back this way, and pasm.exe compiles all 508 to
+retail's exact bytes. Of the other 80, 41 have keys no rotation gives (the original node was scaled
+unevenly or flattened) and 39 are cases the search does not solve yet. The frames between keys are
+rebuilt, not the original motion: the game only plays the keys. Checked against two original source
+animations, the rebuilt in-between poses are usually within 0.05 to 0.5 degrees.
+
 ## The art folder option
 
 If you have the designers' art folder (their TGA tree and `.max` scenes), `--art <folder>` lets

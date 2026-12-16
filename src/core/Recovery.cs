@@ -193,12 +193,14 @@ namespace Unpasm {
 
 		// The data file for this world, when there is one for its bytes; null otherwise...
 		public static LmRecovery FromStore( XbWorld w, string sWorld, byte[] aWorld ) {
-			string sFile = Path.Combine( DataFiles.Worlds, sWorld.ToLowerInvariant() + ".txt" );
-			if( !File.Exists( sFile ) ) return null;
-			string[] asLines = File.ReadAllLines( sFile );
-			string sHash = asLines.Where( s => s.StartsWith( "#! sha256 " ) ).Select( s => s.Substring( 10 ).Trim() ).FirstOrDefault();
-			if( sHash == null || !string.Equals( sHash, Hash( aWorld ), StringComparison.OrdinalIgnoreCase ) ) return null;
-			return FromFile( w, sFile );
+			// (retail's, then the E3 2003 build's: Worlds\E3\<world>.txt)
+			foreach( string sFolder in new[] { DataFiles.Worlds, Path.Combine( DataFiles.Worlds, "E3" ) } ) {
+				string sFile = Path.Combine( sFolder, sWorld.ToLowerInvariant() + ".txt" );
+				if( !File.Exists( sFile ) ) continue;
+				string sHash = File.ReadAllLines( sFile ).Where( s => s.StartsWith( "#! sha256 " ) ).Select( s => s.Substring( 10 ).Trim() ).FirstOrDefault();
+				if( sHash != null && string.Equals( sHash, Hash( aWorld ), StringComparison.OrdinalIgnoreCase ) ) return FromFile( w, sFile );
+			}
+			return null;
 		}
 
 		// A data file read for this world...

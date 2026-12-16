@@ -6,7 +6,8 @@
 //   .cam  camera paths    the Max exporter's CamInfo_t + CamFrame_t[] (cam_file_def.h),
 //                         rotations chosen so this PC's pasm keeps retail's keys (Cam.cs)
 //   .csv  game tables     text (Unicode only when a wide string needs it)
-//   .fpr  particles       pasm copies them as they are, so the bytes are the source
+//   .fpr  particles       pasm copies them as they are, so the bytes are the source (the E3
+//                         build's, version 7, made version 8 as Spit made them)
 //   .rdx  raw data        likewise
 //   .wvb  wave banks      WavBanker's bank of PCM .wav files (WavBank.h)
 //   .sfb  sound effects   SndSeqBanker's bank (SeqBank.h)
@@ -489,7 +490,7 @@ namespace Unpasm {
 				}
 				break;
 			case "csv":	File.WriteAllBytes( sPath, _Csv( a ) ); break;
-			case "fpr":
+			case "fpr":	File.WriteAllBytes( sPath, _Fpr( a ) ); break;
 			case "rdx":	File.WriteAllBytes( sPath, a ); break;
 			case "wvb":	File.WriteAllBytes( sPath, _Wvb( a ) ); break;
 			case "sfb":	File.WriteAllBytes( sPath, _Sfb( a, Entry.Name ) ); break;
@@ -910,12 +911,38 @@ namespace Unpasm {
 		}
 
 		//==============================================================================
-		// .gt: CAIGraph's binary (48-byte CAIGraph, 128-byte GraphVert slots, 8-byte
+		// .fpr: an FParticleDef_t, which pasm copies.  The E3 build's are version 7, which
+		// retail's pasm refuses (ConvertFprFiles.cpp: not the struct's size): made version 8 by
+		// the particle editor's own rule (Spit, DefFileIO.cpp): each keyframe's sound pitch
+		// becomes a min / max pair, both the old value, followed by a sound radius of 100.
+		//==============================================================================
+
+		const int _FPR_7_BYTES = 1148, _FPR_7_CHUNK1 = 76, _FPR_7_CHUNK2 = 348;
+
+		static byte[] _Fpr( byte[] a ) {
+			if( a.Length != _FPR_7_BYTES || Bin.U32( a, 0 ) != 7 ) {
+				return a;
+			}
+			BinWriter W = new BinWriter();
+			W.U32( 8 );
+			for( int i = 4; i < a.Length; i += 4 ) {
+				if( i == _FPR_7_CHUNK1 || i == _FPR_7_CHUNK1 + _FPR_7_CHUNK2 ) {
+					W.U32( Bin.U32( a, i - 4 ) );
+					W.F32( 100 );
+				}
+				W.U32( Bin.U32( a, i ) );
+			}
+			return W.ToArray();
+		}
+
+		//==============================================================================
+		// .gt: CAIGraph's binary (48-byte CAIGraph, 128-byte GraphVert slots (160 in the E3
+		// build's, the same fields and then 32 bytes more), 8-byte
 		// CGraphPoi slots, hazard name pointers and names) back to MAI's text, written
 		// as CAIGraph::SaveToAsciiFile() lays it out.
 		//==============================================================================
 
-		const int _GT_HEADER = 48, _GT_VERT = 128, _GT_EDGE = 20;
+		const int _GT_HEADER = 48, _GT_EDGE = 20;
 
 		static string _GtFloat( float f ) {
 			string s = ((double)f).ToString( "F6", _Inv );
@@ -924,11 +951,12 @@ namespace Unpasm {
 
 		static string _Gt( byte[] a ) {
 			int nVerts = Bin.U16( a, 0 ), nPoi = Bin.U16( a, 2 ), nHaz = Bin.U16( a, 8 );
-			int nPoiBytes = _GtPoiSize( a, nVerts, nPoi, nHaz );
+			int nVertBytes, nPoiBytes;
+			_GtSizes( a, nVerts, nPoi, nHaz, out nVertBytes, out nPoiBytes );
 			StringBuilder sb = new StringBuilder();
 			string sIn1 = "    ", sIn2 = "        ";
 			for( int v = 0; v < nVerts; v++ ) {
-				int n = _GT_HEADER + v * _GT_VERT;
+				int n = _GT_HEADER + v * nVertBytes;
 				int nEdges = a[n + 24];
 				if( nEdges == 0xFD ) {
 					continue;			// VERT_SLOT_FREE
@@ -978,7 +1006,7 @@ namespace Unpasm {
 				sb.Append( "END_VERT\r\n" );
 				sb.Append( "\r\n\r\n" );
 			}
-			int nAt = _GT_HEADER + nVerts * _GT_VERT;
+			int nAt = _GT_HEADER + nVerts * nVertBytes;
 			if( nPoi > 0 ) {
 				sb.Append( "BEGIN_POI\r\n" );
 				for( int i = 1; i < nPoi; i++ ) {			// Slot 0 is never written
@@ -1000,13 +1028,12 @@ namespace Unpasm {
 		}
 
 		// CGraphPoi is 8 bytes of data in a class declared 16-byte aligned: which it was in
-		// the file shows in the size...
-		static int _GtPoiSize( byte[] a, int nVerts, int nPoi, int nHaz ) {
-			if( nPoi == 0 ) {
-				return 8;
-			}
-			foreach( int nSize in new[] { 16, 8 } ) {
-				int nAt = _GT_HEADER + nVerts * _GT_VERT + nPoi * nSize + nHaz * 4;
+		// the file shows in the size, as which build's GraphVert it has does...
+		static void _GtSizes( byte[] a, int nVerts, int nPoi, int nHaz, out int nVertBytes, out int nPoiBytes ) {
+			for( int i = 0; i < 4; i++ ) {
+				nVertBytes = i < 2 ? 128 : 160;
+				nPoiBytes = (i & 1) == 0 ? 16 : 8;
+				int nAt = _GT_HEADER + nVerts * nVertBytes + nPoi * nPoiBytes + nHaz * 4;
 				bool bReadable = true;
 				for( int h = 0; h < nHaz && nAt < a.Length; h++ ) {
 					string s = Bin.Str( a, nAt, 64 );
@@ -1014,10 +1041,10 @@ namespace Unpasm {
 					nAt += s.Length + 1;
 				}
 				if( bReadable && nAt == a.Length ) {
-					return nSize;
+					return;
 				}
 			}
-			throw new InvalidDataException( "can't tell the POI size" );
+			throw new InvalidDataException( "can't tell the vertex and POI sizes" );
 		}
 
 		//==============================================================================
@@ -1051,7 +1078,15 @@ namespace Unpasm {
 			for( int p = 0; p < nPages; p++ ) {
 				MstEntry Page = Master.Find( sFont + p + ".tga" );
 				if( Page == null ) {
-					throw new InvalidDataException( "no page " + sFont + p + ".tga" );
+					// (a font whose page was taken out of the master: the E3 master has four.  The page's size is in its letters: pixels
+					// over UVs, to the power of two a texture has)
+					PageW[p] = _FntPageSize( a, nLettersAt, nLetters, p, 12, 28 );
+					PageH[p] = _FntPageSize( a, nLettersAt, nLetters, p, 16, 32 );
+					if( PageW[p] == 0 || PageH[p] == 0 ) {
+						throw new InvalidDataException( "no page " + sFont + p + ".tga, and its letters don't give its size" );
+					}
+					Console.Error.WriteLine( "unpasm: {0}.fnt: its page {0}{1}.tga ({2}x{3}) is not in the master: the font is written without it", sFont, p, PageW[p], PageH[p] );
+					continue;
 				}
 				XbTex Tex = XbTex.Decode( Master.Read( Page ) );
 				PageW[p] = Tex.Width;
@@ -1100,6 +1135,21 @@ namespace Unpasm {
 			aFile[1] = 0xFE;
 			Array.Copy( aText, 0, aFile, 2, aText.Length );
 			return aFile;
+		}
+
+		// A font page's width (or height) from its letters: the power of two nearest the median of size in pixels over size in
+		// UVs; 0 when no letter tells...
+		static int _FntPageSize( byte[] a, int nLettersAt, int nLetters, int nPage, int nUV, int nPixels ) {
+			List<double> Sizes = new List<double>();
+			for( int i = 0; i < nLetters; i++ ) {
+				int n = nLettersAt + i * 52;
+				double fUV = Bin.F32( a, n + nUV + 8 ) - Bin.F32( a, n + nUV ), fPixels = Bin.F32( a, n + nPixels );
+				if( Bin.U32( a, n ) == nPage && fUV > 0 && fPixels > 0 ) {
+					Sizes.Add( fPixels / fUV );
+				}
+			}
+			Sizes.Sort();
+			return Sizes.Count == 0 ? 0 : 1 << (int)Math.Round( Math.Log( Sizes[Sizes.Count / 2], 2 ) );
 		}
 
 		static string _FntFloat( float f ) {

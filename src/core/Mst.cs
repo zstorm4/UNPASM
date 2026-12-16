@@ -34,9 +34,19 @@ namespace Unpasm {
 		const int _HEADER_BYTES = 0x6C;
 		const int _ENTRY_BYTES = 36;
 		const uint _SIGNATURE = 0x474e4146;		// "FANG"
+		const uint _SIGNATURE_GC = 0x46414e47;	// "GNAF": the same, written big-endian (a GameCube master)
+
+		// The compiler version of each asset type pasm wrote the file with, in the header's order: tga ape mtx csv fnt sma gt wvb
+		// fpr cam (fdata.h's FDATA_PRJFILE_XB_* enum, which keeps the earlier build's numbers in a comment)...
+		static readonly uint[] _RETAIL_VERSIONS = { 0x10, 0x45, 0x15, 0x0C, 0x0B, 4, 0x0C, 4, 4, 1 };
+		static readonly uint[] _E3_VERSIONS = { 0x10, 0x44, 0x14, 0x0B, 0x0A, 3, 0x0A, 3, 3, 0 };
 
 		FileStream _File;
 		public uint Version;
+		public uint[] CompilerVersions = new uint[10];
+		// (pasm's build before retail's: the 2003 E3 master)
+		public bool IsE3 { get { return _Same( CompilerVersions, _E3_VERSIONS ); } }
+		public bool IsRetail { get { return _Same( CompilerVersions, _RETAIL_VERSIONS ); } }
 		public List<MstEntry> Entries = new List<MstEntry>();
 		Dictionary<string, MstEntry> _ByName = new Dictionary<string, MstEntry>( StringComparer.OrdinalIgnoreCase );
 
@@ -44,10 +54,16 @@ namespace Unpasm {
 			_File = new FileStream( sPath, FileMode.Open, FileAccess.Read, FileShare.Read );
 			byte[] aHeader = new byte[_HEADER_BYTES];
 			_ReadAt( 0, aHeader );
+			if( Bin.U32( aHeader, 0 ) == _SIGNATURE_GC ) {
+				throw new InvalidDataException( sPath + " is a GameCube master file: only Xbox masters can be read." );
+			}
 			if( Bin.U32( aHeader, 0 ) != _SIGNATURE ) {
 				throw new InvalidDataException( sPath + " isn't a master file." );
 			}
 			Version = Bin.U32( aHeader, 4 );
+			for( int i = 0; i < CompilerVersions.Length; i++ ) {
+				CompilerVersions[i] = Bin.U32( aHeader, 32 + i * 4 );
+			}
 			uint nEntries = Bin.U32( aHeader, 12 );
 			byte[] aDir = new byte[nEntries * _ENTRY_BYTES];
 			_ReadAt( _HEADER_BYTES, aDir );
@@ -63,6 +79,13 @@ namespace Unpasm {
 				Entries.Add( Entry );
 				_ByName[Entry.Name] = Entry;
 			}
+		}
+
+		static bool _Same( uint[] a, uint[] b ) {
+			for( int i = 0; i < a.Length; i++ ) {
+				if( a[i] != b[i] ) return false;
+			}
+			return true;
 		}
 
 		public MstEntry Find( string sName ) {

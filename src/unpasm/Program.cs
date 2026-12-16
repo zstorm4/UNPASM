@@ -211,6 +211,14 @@ namespace Unpasm {
 				}
 			}
 			sMst = Path.GetFullPath( sMst );
+			// Which build's it is (a GameCube master, or no master, stops here)...
+			string sBuild;
+			int nAnims;
+			using( Mst Master = new Mst( sMst ) ) {
+				sBuild = Master.IsRetail ? "Xbox, retail's pasm build" : Master.IsE3 ? "Xbox, the E3 2003 build (the pasm build before retail's)"
+					: "Xbox, an unknown pasm build (compiler versions " + string.Join( " ", Master.CompilerVersions.Select( x => x.ToString( "x" ) ) ) + "): untested, check what comes out";
+				nAnims = Master.Entries.Count( x => x.Ext == "mtx" );
+			}
 			// The output folder: asked for on every run that does not name one; Enter takes a folder beside the master...
 			string sDefault = Path.Combine( Path.GetDirectoryName( sMst ), Path.GetFileNameWithoutExtension( sMst ) + "_local" );
 			if( sOut == null ) {
@@ -257,6 +265,7 @@ namespace Unpasm {
 			OutLayout.Load( sLayoutFile );
 			_Say( "" );
 			_Say( "Master:         {0}", sMst );
+			_Say( "                {0}", sBuild );
 			_Say( "Output folder:  {0}", sOut );
 			_Say( "Recovered data: {0} ({1})", DataFiles.Root, sDataNote );
 			_Say( "Art folder:     {0}", sArt ?? "none (the master and the recovered data alone)" );
@@ -298,7 +307,7 @@ namespace Unpasm {
 					n = AssetCommands.Run( sMst, sOut, AssetCommands.TYPES.Where( t => t != "mtx" ).ToArray(), sAnims );
 					break;
 				case "anims":
-					_Say( "[5/5] Animations (588 in the retail master: about 5 min on 12 cores; every core is used)..." );
+					_Say( "[5/5] Animations ({0}; retail's 588 take about 5 min on 12 cores; every core is used)...", nAnims );
 					_Say( "      " + _CpuLine( sAnims ) );
 					n = AssetCommands.Run( sMst, sOut, new[] { "mtx" }, sAnims );
 					break;

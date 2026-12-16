@@ -4,6 +4,10 @@ unpasm turns Metal Arms' Xbox master file (`mettlearms_xb.mst`) back into the so
 **pasm**, the studio's asset compiler, builds that master from. Point pasm at unpasm's output and it
 can compile the game's assets again, lightmaps included.
 
+It reads two Xbox masters: the retail game's, and the E3 2003 build's (see "The E3 2003 master" below).
+It says at the start which one it was given. GameCube masters are refused; any other Xbox build is
+tried, with a warning that it is untested.
+
 Download it from the repository's **Releases** page (https://github.com/zstorm4/UNPASM/releases):
 
 ```
@@ -80,6 +84,20 @@ the work notes (why each line is there); unpasm reads no note, so both give the 
 A world's file is used only when it matches that world's bytes in your master (a hash). For a world
 without a matching file, unpasm writes what the master alone gives and tells you; pasm will compile
 it, but its baked lighting will be far from retail's.
+
+## The E3 2003 master
+
+The E3 build's master comes from the pasm build before retail's. unpasm writes its files for retail's
+pasm, the one that still exists: the particle files (`.fpr`, an older version that pasm refuses) are
+converted by the rule of the studio's own particle editor, and the AI graphs' older layout is read.
+Its recovered data is in `Worlds\E3\`. What to know about it:
+
+- `wfhu_droid` is almost retail's level: it has retail's lightmap lights and bakes like the E3 original.
+- `we_e3_01` is not in the retail master, and its lightmap-only lamps are **not** recovered, only its ambient
+  floor: lamp-lit places come out darker than in the original.
+- Four fonts (`tfh1ar18`, `tfh1ar24`, `tfh1msgxb0`, `tfh1test26`) have no page texture in that master. They are
+  written without it. Some twenty textures that its assets name are not in it either, and pasm's log says so.
+- What pasm compiles is in retail's format. Whether the E3 game itself can load it is untested.
 
 ## What pasm needs
 

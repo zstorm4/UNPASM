@@ -56,7 +56,8 @@ namespace Unpasm {
 				return string.Format( "up to date (commit {0}).", _Short( sNewest ) );
 			}
 			// The zip of that commit, unpacked beside the data folder, checked, then swapped in part by part...
-			string sTemp = Path.Combine( Path.GetTempPath(), "unpasm_data_" + _Short( sNewest ) );
+			// (not in Windows' temp folder: Directory.Move can't cross drives)
+			string sTemp = sRoot.TrimEnd( '\\', '/' ) + ".new";
 			try {
 				if( Directory.Exists( sTemp ) ) Directory.Delete( sTemp, true );
 				Directory.CreateDirectory( sTemp );

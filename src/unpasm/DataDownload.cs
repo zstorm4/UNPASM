@@ -16,6 +16,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/11/26 unpasm      Created: the recovered data moved to its own repository.
+// 12/17/26 unpasm      The Animations folder (the animations' saved search results) taken when the repository has one.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -32,6 +33,7 @@ namespace Unpasm {
 		public const string BRANCH = "main";
 		const string STAMP = "download.txt";				// (in the data folder: the commit held, and when it was fetched)
 		static readonly string[] PARTS = { "Worlds", "Tables" };	// (the repository's folders that unpasm reads)
+		static readonly string[] OPTIONAL_PARTS = { "Animations" };	// (and those it reads when the repository has them: AnimHints.cs)
 
 		// The newest data into DataFiles.Root, when it isn't there already. Returns a line for the screen and the log...
 		public static string Update( bool bForce ) {
@@ -74,7 +76,8 @@ namespace Unpasm {
 					throw new InvalidDataException( "the download has no Worlds\\<world>.txt or Tables\\pasmlayout.csv" );
 				}
 				Directory.CreateDirectory( sRoot );
-				foreach( string sPart in PARTS ) {
+				foreach( string sPart in PARTS.Concat( OPTIONAL_PARTS ) ) {
+					if( !Directory.Exists( Path.Combine( sTop, sPart ) ) ) continue;		// (an optional part the commit does not have: the copy here stays)
 					string sDest = Path.Combine( sRoot, sPart ), sOld = sDest + ".old";
 					if( Directory.Exists( sOld ) ) Directory.Delete( sOld, true );
 					if( Directory.Exists( sDest ) ) Directory.Move( sDest, sOld );

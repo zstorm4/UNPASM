@@ -1,3 +1,4 @@
+// Rev30T: Rev30's translation keys (12/17/26 Duet; 12/17/26 unpasm: moved to core\)...
 using System; using System.Collections.Generic; using System.Linq;
 namespace Unpasm { static class Rev30T {
 	static int Q( float f ) { return (short)(int)((double)f * 256.0 + 0.5); }
@@ -42,7 +43,6 @@ namespace Unpasm { static class Rev30T {
 		return best;
 	}
 
-	public class Seg { public int a, b; }
 	// Translations for one bone: keys in their retail steps, frames between them so that pasm's test
 	// (this frame against the lerp from the last key to the next frame) gives retail's keys...
 	public static string Build( List<Rev30.Fr> F, XbAnimBone X ) {

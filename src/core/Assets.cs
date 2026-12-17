@@ -39,6 +39,8 @@
 // 11/04/26 3DS port    Created.
 // 12/11/26 unpasm      mtx: the biggest animations first, one at a time to each core (no long one left to run
 //                      alone at the end); UNPASM_MTXTIMES=<file>: each one's build time.
+// 12/17/26 unpasm      mtx: each animation rebuilt as a 30 fps source of true rotations first (Rev30.cs: a saved search result,
+//                      else a search within a limit), kept when the port compiles it back to the master's bytes; --anims search / keys.
 // 12/11/26 unpasm      One source for unpasm and lmtools: the commands (animinfo ... smadiff), UNPASM_ONLY, UNPASM_MTX_EXACT /
 //                      UNPASM_MTX_FUNCTIONAL and UNPASM_MTXTIMES behind LMTOOLS; unpasm's step (--anims, progress) otherwise; the
 //                      include library from DataFiles.ScriptIncludes in both.
@@ -296,8 +298,9 @@ namespace Unpasm {
 						// PasmAnim.Build() would set it (it saves and restores the switch)...
 						List<Tuple<MstEntry, byte[]>> Read = Entries.Select( e => Tuple.Create( e, Master.Read( e ) ) ).ToList();
 						bool bWasIntel = PasmMath.Intel;
-						PasmMath.Intel = false;
-						_bMtxIntelCpu = PasmMath.NativeIsIntel();
+						_bMtxIntelCpu = PasmMath.NativeIntel;
+						PasmMath.Intel = _bMtxIntelCpu;			// (Intel's tables where this CPU gives the same: the same numbers without the calls)
+						_MtxRebuildSetup( Master );
 						Console.WriteLine( "unpasm: mtx  this CPU's rcpss / rsqrtss are {0}", _bMtxIntelCpu ? "Intel's (retail's): exact sources where they come back as retail" : "not Intel's: functional sources for this CPU" );
 						try {
 							// (the biggest first, one at a time to each core as it comes free: a long one started last ran
@@ -381,11 +384,14 @@ namespace Unpasm {
 					}
 					if( sType == "mtx" && AnimReport.Count > 0 ) {
 						int nSame = AnimReport.Count( s => s.EndsWith( "same as retail" ) );
-						AnimReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss)\r\n", nSame, AnimReport.Count ) );
+						int nRebuilt = AnimReport.Count( s => s.Contains( " rebuilt at 30 fps" ) ), nSaved = AnimReport.Count( s => s.Contains( " rebuilt at 30 fps (saved result)" ) );
+						AnimReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss){2}\r\n", nSame, AnimReport.Count,
+							_bMtxRebuild ? string.Format( "; {0} of them rebuilt as 30 fps sources of true rotations ({1} from saved search results, {2} searched now), {3} with frames at retail's key times only",
+								nRebuilt, nSaved, nRebuilt - nSaved, nSame - nRebuilt ) : "" ) );
 						File.WriteAllLines( Path.Combine( sOut, "_anims.txt" ), AnimReport );
 						Console.WriteLine( "unpasm: mtx  " + AnimReport[0].Trim() );
 #if !LMTOOLS
-						Counts.Add( nSame + " of them retail's own keys in unpasm's port of pasm" );
+						Counts.Add( nSame + " of them retail's own keys in unpasm's port of pasm" + (_bMtxRebuild ? " (" + nRebuilt + " rebuilt as 30 fps sources)" : "") );
 #endif
 						AnimReport.Clear();
 					}
@@ -414,6 +420,36 @@ namespace Unpasm {
 		static readonly List<string> _MtxTimes = new List<string>();
 #endif
 		static bool _bMtxIntelCpu;					// assets mtx: this CPU runs rcpss / rsqrtss as Intel's did (PasmMath.NativeIsIntel())
+
+		// The rebuild (Rev30.cs): each animation as a 30 fps source of true rotations, the frames the exporter left out
+		// searched for, kept when unpasm's port of pasm compiles it back to the animation's own bytes; the sources at
+		// retail's key times (below) for the rest.  Only on a CPU doing Intel's arithmetic (the port's answer is pasm's
+		// only there), and not for a GameCube master (its animations stay as they were, for now)...
+		static bool _bMtxRebuild, _bMtxFullSearch;
+		static AnimHints _MtxHints;
+		public const long MTX_SEARCH_WORK = 10000000;		// an animation's search in a normal run, in Rev30's steps
+		public const int MTX_FULL_EFFORT = 2;				// the full search: Rev30's effort, and no limit an animation
+
+		static void _MtxRebuildSetup( Mst Master ) {
+#if LMTOOLS
+			// UNPASM_MTX_KEYS: no rebuild (the sources at retail's key times only); UNPASM_MTX_SEARCH: the full search...
+			bool bKinds = Environment.GetEnvironmentVariable( "UNPASM_MTX_EXACT" ) == null && Environment.GetEnvironmentVariable( "UNPASM_MTX_FUNCTIONAL" ) == null
+				&& Environment.GetEnvironmentVariable( "UNPASM_MTX_KEYS" ) == null;
+			_bMtxFullSearch = Environment.GetEnvironmentVariable( "UNPASM_MTX_SEARCH" ) != null;
+#else
+			bool bKinds = _sAnims == "auto" || _sAnims == "search";
+			_bMtxFullSearch = _sAnims == "search";
+#endif
+			_bMtxRebuild = bKinds && _bMtxIntelCpu && !Master.IsGameCube;
+			if( !_bMtxRebuild ) {
+				return;
+			}
+			_MtxHints = AnimHints.Load( DataFiles.Animations );
+			Rev30.Effort = _bMtxFullSearch ? MTX_FULL_EFFORT : 1;
+			Rev30.MaxWork = _bMtxFullSearch ? 0 : MTX_SEARCH_WORK;
+			Console.WriteLine( "unpasm: mtx  rebuilt as 30 fps sources where that compiles back to the master's bytes; {0} saved search results in {1}{2}", _MtxHints.Count, DataFiles.Animations,
+				_bMtxFullSearch ? "; the full search for the rest" : "" );
+		}
 		const double _MTX_EXACT_ENOUGH = 0.1;		// An exact source this close to retail (degrees, the port's playback) is kept without building the other kind
 
 		static void _Write( Mst Master, MstEntry Entry, string sOut ) {
@@ -431,6 +467,25 @@ namespace Unpasm {
 			switch( Entry.Ext ) {
 			case "mtx": {
 				XbAnim Anim = XbAnim.Read( a );
+				if( _bMtxRebuild ) {
+					// A saved result builds it without searching; "none" there: a search found nothing, so only the full
+					// search tries again.  Kept only when the port compiles it back to these bytes...
+					string sHint = _MtxHints.Find( a );
+					Rev30.Rebuilt RB = sHint != AnimHints.NONE || _bMtxFullSearch ? Rev30.Rebuild( Anim, sHint == AnimHints.NONE ? null : sHint ) : null;
+					if( RB != null && RB.Diff == null ) {
+						File.WriteAllBytes( sPath, RB.Mtx.Write() );
+						string sRbAid = Path.Combine( sOut, Entry.Base + ".aid" );
+						if( RB.Aid.Length > 0 ) {
+							File.WriteAllText( sRbAid, RB.Aid );
+						} else if( File.Exists( sRbAid ) ) {
+							File.Delete( sRbAid );
+						}
+						lock( AnimReport ) {
+							AnimReport.Add( string.Format( "{0,-16} rebuilt at 30 fps{1}: same as retail", Entry.Name, RB.FromHint ? " (saved result)" : " (searched)" ) );
+						}
+						break;
+					}
+				}
 				// pasm's default orientation threshold was 1 before it was 0.9995 (ConvertMtxFiles.h keeps the old line), and the
 				// masters of .ape version 0x42 (the .mtx version didn't change) hold animations of both: an exact source is tried
 				// at each there.  The .aid's threshold=0 asks pasm for the older one...

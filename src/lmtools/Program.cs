@@ -119,7 +119,8 @@ namespace Unpasm {
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "list":		return _List( asArgs );
-				case "mtx30":		return Rev30.Run( asArgs );
+				case "mtx30":		return Rev30Cmd.Run( asArgs );
+				case "mtxcheck":	return Rev30Check.Run( asArgs );
 				case "textures": {
 					int n = _Textures( asArgs );
 					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );

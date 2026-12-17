@@ -5,6 +5,7 @@
 # unpasm downloads them at runtime. Local copies here are for --data tests only.
 /src/Recovered Data/Worlds/
 /src/Recovered Data/Tables/
+/src/Recovered Data/Animations/
 /dist/Recovered Data/Worlds/
 /dist/Recovered Data/Tables/
 /dist/Recovered Data/download.txt

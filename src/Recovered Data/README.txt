@@ -17,6 +17,7 @@ https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files at runtime (
 
   Worlds\<world>.txt   one file for each of the 58 worlds: 44 campaign worlds and 14 multiplayer worlds (we01-we15)
   Tables\              the small tables the steps read (at the end of this file)
+  Animations\          what the animations' 30 fps rebuild found (at the end of this file); optional
   Script Includes\     the script include library (at the end of this file)
   README.txt           this file
 
@@ -364,6 +365,29 @@ Tables\
                    type's folder: CAM\, CSV\, ...). Such an output is not laid out for pasm. Without this file,
                    --layout blender stops with an error that names it; nothing else needs it.
 
+
+Animations\
+-----------
+unpasm's animation step first rebuilds each animation as a 30 fps source of true rotations: the frames the Max
+exporter left out are searched for until pasm's own key test keeps exactly the keys the master holds. The search
+takes seconds for most animations and minutes for some, so what it found is saved here, in any number of .txt files:
+
+  <animation> <SHA-256 of its compiled bytes in the master> <threshold> [<bone>:<frames> ...]
+  <animation> <SHA-256 of its compiled bytes in the master> none
+
+  threshold   the .aid's key threshold the source needs; -1: pasm's own (no .aid line)
+  bone        the bone's index in the compiled animation
+  frames      the 1/30 s frames that bone's source leaves out, e.g. 26,42 or 127-129, or - for none. A bone that is
+              not named leaves out only the frames inside its held poses (the search's first try)
+  none        the search found no such source: unpasm does not search again, and writes the animation the older way
+
+  ardcwalkf01 26AD323BB766900CAFB9A8709667942A99495D196231045B272C8D22A110015C 0.5 3:37 4:26,42 10:10
+  afhu_walk01 97E2922A4B28A470DE250A4648AFB8865A0280636D5B8E13B3A704B7C53AC6E9 -1
+
+A line is used only for an animation with those compiled bytes (the name is for people), and the source built from
+it is kept only when unpasm's port of pasm compiles it back to those bytes: a wrong line costs time, never a wrong
+file. Without this folder, or for an animation with no line, unpasm searches for a limited number of steps.
+Lines starting with # are comments. `lmtools mtx30 <mst> -hints <file>` writes the lines.
 
 Script Includes\
 ----------------

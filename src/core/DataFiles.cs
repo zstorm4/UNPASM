@@ -4,7 +4,7 @@
 // Author: 3DS port
 //////////////////////////////////////////////////////////////////////////////////////
 // unpasm: the folder "Recovered Data" beside unpasm.exe (or --data <folder>): Worlds\<world>.txt, Tables\*.csv,
-// Script Includes\*.inc.  lmtools (LMTOOLS): as the development tool has them, beside lmtools.exe: Recovered\<world>.txt
+// Animations\*.txt, Script Includes\*.inc.  lmtools (LMTOOLS): as the development tool has them, beside lmtools.exe: Recovered\<world>.txt
 // (UNPASM_STORE), pasmlayout.csv, lmpass.csv (UNPASM_LMPASS), lmtexel.csv (UNPASM_LMTEXEL), standins.csv (UNPASM_STANDINS),
 // small_include\*.inc (UNPASM_SMALL_INCLUDE).
 //////////////////////////////////////////////////////////////////////////////////////
@@ -15,6 +15,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (_LmPass, _LmTexel, _StandIns).
 // 12/11/26 unpasm      One copy for unpasm and lmtools: lmtools' paths (LMTOOLS) as the development tool's; Blender's layout.
+// 12/17/26 unpasm      Animations: the folder of the animations' saved search results.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -45,6 +46,8 @@ namespace Unpasm {
 				return !string.IsNullOrEmpty( s ) ? s : Path.Combine( AppDomain.CurrentDomain.BaseDirectory, "small_include" );
 			}
 		}
+		// Animations\*.txt beside lmtools.exe: the animations' saved search results (AnimHints.cs; UNPASM_ANIMS: another folder)...
+		public static string Animations { get { return Environment.GetEnvironmentVariable( "UNPASM_ANIMS" ) ?? Path.Combine( AppDomain.CurrentDomain.BaseDirectory, "Animations" ); } }
 		// A table beside lmtools.exe, or the file its variable names...
 		static string _Table( string sName, string sVariable ) {
 			return Environment.GetEnvironmentVariable( sVariable ) ?? Path.Combine( AppDomain.CurrentDomain.BaseDirectory, sName );
@@ -54,6 +57,8 @@ namespace Unpasm {
 		public static string Worlds { get { return Path.Combine( Root, "Worlds" ); } }
 		// Script Includes\*.inc: the Small include library the scripts are decompiled against and compile with (Assets.cs)...
 		public static string ScriptIncludes { get { return Path.Combine( Root, "Script Includes" ); } }
+		// Animations\*.txt: the animations' saved search results (AnimHints.cs); the step works without them, slower...
+		public static string Animations { get { return Path.Combine( Root, "Animations" ); } }
 		static string _Table( string sName, string sVariable ) { return Path.Combine( Root, "Tables", sName ); }
 #endif
 		// Tables\pasmlayout.csv: the folder of pasm's local folder each file goes to (OutLayout.cs)...

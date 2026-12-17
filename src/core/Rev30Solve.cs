@@ -1,3 +1,4 @@
+// Rev30Solve: Rev30's the rotations whose pasm quaternion is a compressed key (12/17/26 Duet; 12/17/26 unpasm: moved to core\, state each thread's own, scans by halving)...
 using System; using System.Collections.Generic; using System.Linq;
 namespace Unpasm { static class Rev30Solve {
 	// The cell of a compressed value n (fractions of 1), a hair inside...
@@ -26,6 +27,7 @@ namespace Unpasm { static class Rev30Solve {
 	}
 	class _Scan { public List<double> qc = new List<double>(), S = new List<double>(); public float g; public int c; public double[] lo, hi; public double L = 1.0; public float M2 = 1.0f; }
 	[ThreadStatic] static Dictionary<string, List<_Scan>> _Cache;
+	public static void Reset() { _Cache = null; NoFlip = false; }
 	static List<_Scan> _Scans( int[] K ) {
 		if( _Cache == null ) _Cache = new Dictionary<string, List<_Scan>>();
 		string key = string.Join( ",", K ) + "|" + Rev30.Scale.ToString( "R" );
@@ -47,7 +49,19 @@ namespace Unpasm { static class Rev30Solve {
 		_Cache[key] = L;
 		return L;
 	}
-	public static bool WideScale = Environment.GetEnvironmentVariable( "R30NOWIDE" ) == null;
+	public const bool WideScale = true;
+	// The first step whose component c reaches dWant (bAbove: passes it); aQ.Length when none does...
+	static int _First( double[] aQ, float g, double dWant, bool bAbove ) {
+		int lo = 0, hi = aQ.Length;
+		while( lo < hi ) {
+			int mid = (lo + hi) >> 1;
+			double qc = aQ[mid];
+			float v = (float)(1.0 + g * (4.0 * qc * qc - 1.0));
+			float oc = PasmMath.Div( 0.25f, (float)(0.5 * PasmMath.InvSqrt( v )) );
+			if( bAbove ? oc > dWant : oc >= dWant ) hi = mid; else lo = mid + 1;
+		}
+		return lo;
+	}
 	static void _ScanAll( int[] K, List<int> order, List<Tuple<float, double, float>> gs, List<_Scan> L, double dq ) {
 		foreach( int c in order ) {
 			if( Math.Abs( K[c] ) < 16384 * 0.25 ) continue;
@@ -64,11 +78,24 @@ namespace Unpasm { static class Rev30Solve {
 				Smax += Math.Max( a2, b2 );
 				Smin += lo[i] <= 0 && hi[i] >= 0 ? 0 : Math.Min( a2, b2 );
 			}
+			double[] aQ = null;
 			foreach( var gt in gs ) {
 				float g = gt.Item1;
 				_Scan Sc = new _Scan { g = g, c = c, lo = lo, hi = hi, L = gt.Item2, M2 = gt.Item3 };
 				double from = lo[c] * (1 - 2e-3), to = Math.Min( 1.0, hi[c] * (1 + 2e-3) );
-				for( double qc = from; qc <= to; qc += dq ) {
+				// The qc steps, as the sums they always were (one list serves every g).  pasm's component c never falls
+				// as qc rises (the tables of rsqrtss and rcpss never turn back), so the steps inside the cell are one
+				// run: its two ends by halving, in place of trying every step...
+				if( aQ == null ) {
+					var Lq = new List<double>();
+					for( double qs = from; qs <= to; qs += dq ) Lq.Add( qs );
+					aQ = Lq.ToArray();
+					Rev30.Did( aQ.Length / 32 );
+				}
+				int iLo = _First( aQ, g, lo[c], false ), iHi = _First( aQ, g, hi[c], true );
+				Rev30.Did( 40 + iHi - iLo );
+				for( int iQ = iLo; iQ < iHi; iQ++ ) {
+					double qc = aQ[iQ];
 					float v = (float)(1.0 + g * (4.0 * qc * qc - 1.0));
 					float fS = (float)(0.5 * PasmMath.InvSqrt( v ));
 					float oc = PasmMath.Div( 0.25f, fS );
@@ -98,14 +125,12 @@ namespace Unpasm { static class Rev30Solve {
 					if( S < Smin || S > Smax ) continue;
 					Sc.qc.Add( qc ); Sc.S.Add( S );
 				}
-				if( Dbg ) Console.WriteLine( "  scan c {0} g {1:R}: {2} (S {3:E4}..{4:E4})", c, g, Sc.qc.Count, Smin, Smax );
 				if( Sc.qc.Count > 0 ) L.Add( Sc );
 			}
 		}
 	}
-	public static bool Dbg = Environment.GetEnvironmentVariable( "R30DBG" ) != null;
 	public static double[] Solve( int[] K, Random rnd ) { float[] m; return Solve( K, rnd, out m ); }
-	public static bool NoFlip;		// key 0: pasm stores the raw quaternion, unflipped
+	[ThreadStatic] public static bool NoFlip;		// key 0: pasm stores the raw quaternion, unflipped
 	public static double[] Solve( int[] K, Random rnd, out float[] mOut ) {
 		mOut = null;
 		foreach( _Scan Sc in _Scans( K ) ) {
@@ -162,70 +187,10 @@ namespace Unpasm { static class Rev30Solve {
 				Rev30.ScaleLen = Lsave;
 				if( Sc.L != 1.0 ) { for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * Sc.L); if( !_SetG( m, PasmMath.Inv( PasmMath.Sqrt( Sc.M2 ) ) ) ) continue; }
 				else if( !_SetG( m, g ) ) continue;
-				float[] r = PasmMath.BuildQuatT( m );
+				float[] r = Rev30.BQ( m );
 				double d = 0; for( int i = 0; i < 4; i++ ) d += (double)r[i] * K[i];
 				if( d < 0 && !NoFlip ) r = r.Select( x => -x ).ToArray();
 				if( Enumerable.Range( 0, 4 ).All( i => Rev30.CompO( r[i] ) == K[i] ) ) { mOut = m; return q; }
-				if( Dbg ) { float fI = PasmMath.Inv( PasmMath.Mag( m, 0 ) ); float[] u = m.Take( 9 ).Select( x => (float)((double)x * fI) ).ToArray(); float v1 = (float)((double)u[4] - ((double)u[8] + u[0]) + 1.0);
-					Console.WriteLine( "    fInv {0:R} diag {1} {2} {3} v(y) {4:R} model v {5:R} q {6}", fI, u[0], u[4], u[8], v1, (float)(1.0 + g * (4.0 * qc * qc - 1.0)), string.Join( " ", q.Select( x => x.ToString( "F7" ) ) ) ); }
-				if( Dbg ) Console.WriteLine( "  c {0} g {1:R} n {2} pick qc {3:F7}: got [{4}] want [{5}]", c, g, qcs.Count, qc, string.Join( " ", r.Select( x => Rev30.CompO( x ) ) ), string.Join( " ", K ) );
-			}
-		}
-		return null;
-	}
-	public static double[] SolveOld( int[] K, Random rnd ) {
-		var order = Enumerable.Range( 0, 4 ).OrderByDescending( i => Math.Abs( K[i] ) ).ToList();
-		foreach( int c in order ) {
-			if( Math.Abs( K[c] ) < 16384 * 0.25 ) continue;
-			double sgn = K[c] > 0 ? 1 : -1;
-			double[] lo = new double[4], hi = new double[4];
-			for( int i = 0; i < 4; i++ ) {
-				double l, h; Cell( K[i], out l, out h );
-				if( sgn > 0 ) { lo[i] = l; hi[i] = h; } else { lo[i] = -h; hi[i] = -l; }
-			}
-			double Smin = 0, Smax = 0;
-			for( int i = 0; i < 4; i++ ) {
-				if( i == c ) continue;
-				double a2 = lo[i] * lo[i], b2 = hi[i] * hi[i];
-				Smax += Math.Max( a2, b2 );
-				Smin += lo[i] <= 0 && hi[i] >= 0 ? 0 : Math.Min( a2, b2 );
-			}
-			// Scan the true component: pasm's fS and Div( 0.25, fS ) are piecewise constant...
-			List<double> qcs = new List<double>(); List<double> Ss = new List<double>();
-			double from = lo[c] * (1 - 2e-3), to = Math.Min( 1.0, hi[c] * (1 + 2e-3) );
-			for( double qc = from; qc <= to; qc += 2e-7 ) {
-				float v = (float)(4.0 * qc * qc);
-				float fS = (float)(0.5 * PasmMath.InvSqrt( v ));
-				float oc = PasmMath.Div( 0.25f, fS );
-				if( oc < lo[c] || oc > hi[c] ) continue;
-				double S = (1 - qc * qc) * 16.0 * fS * (double)fS * qc * qc;
-				if( S < Smin || S > Smax ) continue;
-				qcs.Add( qc ); Ss.Add( S );
-			}
-			if( qcs.Count == 0 ) continue;
-			Random rr = rnd ?? new Random( K[0] * 131 + K[1] * 17 + K[2] * 3 + K[3] + c * 7 );
-			for( int attempt = 0; attempt < (rnd == null ? 80 : 12); attempt++ ) {
-				bool bMid = rnd == null && attempt == 0;
-				int pick = bMid ? qcs.Count / 2 : rr.Next( qcs.Count );
-				double qc = qcs[pick], S = Ss[pick];
-				float fS = (float)(0.5 * PasmMath.InvSqrt( (float)(4.0 * qc * qc) ));
-				// T in the box with |T|^2 = S...
-				double[] T = new double[4];
-				for( int i = 0; i < 4; i++ ) T[i] = bMid ? (lo[i] + hi[i]) / 2 : lo[i] + rr.NextDouble() * (hi[i] - lo[i]);
-				T[c] = 0;
-				for( int it = 0; it < 50; it++ ) {
-					double n2 = T.Sum( t => t * t );
-					if( Math.Abs( n2 - S ) < 1e-14 ) break;
-					double k = n2 > 0 ? Math.Sqrt( S / n2 ) : 1;
-					for( int i = 0; i < 4; i++ ) if( i != c ) T[i] = Math.Max( lo[i], Math.Min( hi[i], T[i] * k ) );
-				}
-				double[] q = new double[4];
-				for( int i = 0; i < 4; i++ ) q[i] = i == c ? qc : T[i] / (4.0 * qc * fS);
-				q = Rev30.Norm( q );
-				float[] r = PasmMath.BuildQuatT( Rev30.Mtx( q, new float[3] ) );
-				double d = 0; for( int i = 0; i < 4; i++ ) d += (double)r[i] * K[i];
-				if( d < 0 && !NoFlip ) r = r.Select( x => -x ).ToArray();
-				if( Enumerable.Range( 0, 4 ).All( i => Rev30.CompO( r[i] ) == K[i] ) ) return q;
 			}
 		}
 		return null;

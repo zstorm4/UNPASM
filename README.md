@@ -37,7 +37,7 @@ It needs the internet once, on its first run, to download the recovered lightmap
    | 2 Object meshes | `APE\*.ape` and `.aid` | about 8 min on 12 cores (one process a core) |
    | 3 Worlds | `<world>.wld` and `.aid` at the top, reports in `Worlds\<world>\` | about 5 min |
    | 4 Other assets | `CAM CSV FPR RDX WVB SFB GT FNT SMA` (a GameCube master: `RDG` too) | 1 min |
-   | 5 Animations | `MTX\*.mtx` and `.aid` | about 5 min on 12 cores |
+   | 5 Animations | `MTX\*.mtx` and `.aid` | about 3 min on 12 cores |
 
 4. The window stays open until you press Enter. The full report of every step is in
    `_unpasm_log.txt` in the output folder.
@@ -51,7 +51,7 @@ From a command prompt:
 unpasm [<master .mst>] [<output folder>] [options]
 
   --art <folder>     the designers' art folder, if you have it (see below)
-  --anims <kind>     auto (default), exact or functional (see "Animations and your CPU")
+  --anims <kind>     auto (default), search, keys, exact or functional (see "Animations and your CPU")
   --steps <list>     only some steps: textures,meshes,worlds,assets,anims
   --layout <name>    pasm (default) or blender (see "Laid out for Blender")
   --retail-lightmaps also decode retail's own baked lightmaps, into <output folder>_retail_lightmaps
@@ -69,8 +69,9 @@ If you name the output folder on the command line, unpasm asks nothing and does 
 A compiled master no longer holds everything pasm read. Most of what is missing matters only to
 pasm's lightmapper: lights that existed only for the bake, the sky and ambient settings, which
 surfaces did not cast shadows, the art's colours under vertex lighting, the order of triangles.
-`Recovered Data` holds that for the retail Xbox master, one file per world, plus four small tables
-and the script include library. `Recovered Data\README.txt` describes every part and the file format,
+`Recovered Data` holds that for the retail Xbox master, one file per world, plus four small tables,
+the animations' saved search results (`Animations\`, see "Clean 30 fps animation sources") and the
+script include library. `Recovered Data\README.txt` describes every part and the file format,
 with an example of every kind of line.
 
 The world files (`Worlds\`) and the tables (`Tables\`) live in their own repository, shared with other
@@ -131,7 +132,9 @@ What the GameCube's pasm threw away is not in its master, and unpasm does not ma
   master. `gc_tex_format` / `gc_tex_scale=0` in a texture's `.aid` make pasm build it for the GameCube at that size and format
   again. A bump map is stored as the steps between neighbouring heights and is put back together from them.
 - **Meshes and worlds**: positions are rounded (a world's to 1/32 of a unit, an object's by its size), texture coordinates to 1/256
-  and wrapped at 128, normals to about a degree. Triangles that fell flat in the rounding are missing. In a mesh or world with
+  and wrapped at 128, normals to about a degree. Triangles that fell flat in the rounding are missing, and the ones left with their
+  corners on one line are left out (they crash pasm's world conversion). Where the rounding moved a world's corner off the face of
+  its room, unpasm puts it back on it (at most 0.03 of a unit), or pasm would cut the triangle there. In a mesh or world with
   vertex lighting, vertices at one place and normal share one colour.
 - **Sounds**: each bank's sounds are decoded from the GameCube's ADPCM and written as an ordinary `.wvb`. A few sounds are
   shorter than the Xbox's, or other recordings: that is how the GameCube has them. Two of the American master's banks name a
@@ -141,6 +144,9 @@ What the GameCube's pasm threw away is not in its master, and unpasm does not ma
   files on the disc, not in a master.
 - **Lightmaps**: no recovered lightmap data exists for these worlds' bytes, so they bake dark (see "The Recovered Data folder").
   The size of a lumel is worked out from the rounded coordinates.
+
+The studio's GameCube pasm compiles the American master's output whole (every file and all 59 worlds), and the three levels only the
+European disc has. The result is not byte for byte the disc's: textures are compressed a second time, and the worlds are dark.
 
 The European masters' level tables have a `$` in their names (`we01mult01$.csv` for `we01multi01.csv`); they are written under those names.
 
@@ -177,29 +183,46 @@ slightly different keys on an AMD CPU than on an Intel one.
 Before the animation step unpasm runs both instructions over every possible mantissa and compares
 them with Intel's tables. Then, by default (`--anims auto`):
 
-- **CPU does Intel's arithmetic:** each animation is written as an *exact* source where pasm then
-  stores retail's own keys (or plays within 0.1 degrees of them); otherwise as whichever kind plays
-  closer to retail.
+- **CPU does Intel's arithmetic:** each animation is first rebuilt as a clean 30 fps source (next
+  section) and kept when unpasm's port of pasm compiles it back to the master's own bytes. The rest
+  are written as before: as an *exact* source where pasm then stores retail's own keys (or plays
+  within 0.1 degrees of them); otherwise as whichever kind plays closer to retail.
 - **CPU does not:** each animation is written as a *functional* source: built so that pasm on this
   PC produces an animation that plays like retail's, though not byte for byte.
 
 Camera animations are always made for the PC unpasm runs on. So **run unpasm on the PC that will
 run pasm.** `--anims exact` or `--anims functional` force one kind (for example to prepare sources
 on an AMD PC for an Intel one). `unpasm --cpucheck` only prints the check's result.
-`MTX\_anims.txt` in the output lists every animation and how close it comes.
+`MTX\_anims.txt` in the output lists every animation, how it was made and how close it comes.
 
-### Clean 30 fps animation sources (lmtools)
+### Clean 30 fps animation sources
 
-unpasm's animation sources are built to compile back to retail, and to get there some of their matrices
-are not plain rotations. `lmtools mtx30 <mst> [<anim> ...] -out <folder>` takes another route: for each
+unpasm's older animation sources have frames only at retail's key times, and to compile back to retail
+some of their matrices are not plain rotations. The rebuild takes another route: for each
 animation it builds a 30 fps `.mtx` where every frame is a true rotation (with a uniform scale only where
 retail stores one, and mirrored where the artist mirrored a node in Max), on the 1/30 s grid, and places
 the frames so that pasm's own key test keeps exactly the keys retail kept. Like the game's exporter, it
 leaves out the frames inside a held pose. Where retail was built with other settings it also writes the `.aid` (key threshold,
-uncompressed keys). `-effort <n>` gives the search n times its time; `-v` reports each bone that failed.
+uncompressed keys).
 
-On the retail master, 545 of the 588 animations come back this way, and pasm.exe compiles all 545 to
-retail's exact bytes. Of the other 43, 9 have keys that neither a rotation nor a mirror gives (the
+Finding which frames the exporter left out is a search. For most animations it takes a second or two,
+for some minutes, and for some it finds nothing. So what the search found for the retail master is
+saved in `Recovered Data\Animations` (a line an animation: the threshold and the left-out frames, used
+only for an animation with the same compiled bytes). With a line, unpasm builds the source without
+searching and checks it in its port of pasm. Without one (another master, or no data folder) it
+searches for a limited number of steps, the same on every PC. `--anims search` runs the full search
+instead (hours for a whole master); `--anims keys` skips the rebuild. An animation the rebuild does not
+give back exactly is written the older way, as before. A GameCube master's animations are all
+written the older way.
+
+`lmtools mtx30 <mst> [<anim> ...] -out <folder>` runs the rebuild on its own (`-effort <n>` widens the
+search, `-maxwork <millions>` limits an animation's steps, `-jobs <n>` the cores used, `-hints <file>`
+writes the lines to save, `-usehints <file or folder>` builds from saved lines, `-v` reports each bone
+that failed). `lmtools mtxcheck <mst> <folder>` checks a folder of sources against a master: compiled
+the same in the port, frames on the 1/30 s grid, every matrix a rotation.
+
+On the retail master, 546 of the 588 animations come back this way, and pasm.exe compiles all 546 to
+retail's exact bytes; with the ones the older way gets, 556 of 588. Of the other 42, 9 have keys that neither a rotation nor a mirror gives (the
 original node was scaled unevenly) and the rest are cases the search does not solve yet. The frames between keys are
 rebuilt, not the original motion: the game only plays the keys. Checked against two original source
 animations, the rebuilt in-between poses are usually within 0.05 to 0.5 degrees.

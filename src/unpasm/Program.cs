@@ -14,7 +14,7 @@
 // What the master no longer holds comes from the folder "Recovered Data" beside the exe
 // (DataFiles.cs; its README.txt says what each part is).
 //
-// unpasm [<master .mst>] [<output folder>] [--art <folder>] [--anims auto|exact|functional]
+// unpasm [<master .mst>] [<output folder>] [--art <folder>] [--anims auto|search|keys|exact|functional]
 //        [--steps <step,...>] [--layout pasm|blender] [--retail-lightmaps] [--data <folder>] [--offline]
 //        [--update-data] [--yes]
 // unpasm --cpucheck
@@ -36,6 +36,7 @@
 //                      --offline, --update-data.
 // 12/11/26 unpasm      One tree with lmtools (core\, unpasm\, lmtools\); --layout blender: Tables\blenderlayout.csv's
 //                      texture tree, with the development tool's --layoutcsv rules for files it does not name.
+// 12/17/26 unpasm      --anims search / keys: the 30 fps rebuild's full search, or none of it (Assets.cs, Rev30.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -90,8 +91,11 @@ namespace Unpasm {
 			_Console.WriteLine( "                     art's top-left texel and the art's bump height maps; worlds without stored colours take" );
 			_Console.WriteLine( "                     them from the art's .max scenes. Whatever that changes for pasm's lightmapper is listed," );
 			_Console.WriteLine( "                     file by file, on screen and in " + ART_WARNINGS_FILE + "." );
-			_Console.WriteLine( "  --anims <kind>     auto (default): checks this CPU and builds each animation for it; exact: sources for a CPU" );
-			_Console.WriteLine( "                     that does Intel's arithmetic; functional: sources that play right whatever the CPU." );
+			_Console.WriteLine( "  --anims <kind>     auto (default): checks this CPU and builds each animation for it, as a 30 fps source where" );
+			_Console.WriteLine( "                     that gives the master's own bytes back; search: the same with the full search (hours) for" );
+			_Console.WriteLine( "                     the animations without a saved result; keys: only sources with frames at the key times;" );
+			_Console.WriteLine( "                     exact: those for a CPU that does Intel's arithmetic; functional: those that play right" );
+			_Console.WriteLine( "                     whatever the CPU." );
 			_Console.WriteLine( "  --steps <list>     only these steps, e.g. textures,meshes,worlds,assets (leaves out the hour of animations)." );
 			_Console.WriteLine( "                     Steps: " + string.Join( " ", STEPS ) + "." );
 			_Console.WriteLine( "  --layout <name>    pasm (default): pasm's local folder, as Tables\\pasmlayout.csv lays it out; blender: the" );
@@ -184,7 +188,7 @@ namespace Unpasm {
 					return 1;
 				}
 			}
-			if( Steps.Count == 0 || Steps.Any( x => !STEPS.Contains( x ) ) || (sAnims != "auto" && sAnims != "exact" && sAnims != "functional") || (sLayout != "pasm" && sLayout != "blender") ) {
+			if( Steps.Count == 0 || Steps.Any( x => !STEPS.Contains( x ) ) || (sAnims != "auto" && sAnims != "search" && sAnims != "keys" && sAnims != "exact" && sAnims != "functional") || (sLayout != "pasm" && sLayout != "blender") ) {
 				_Usage();
 				return 1;
 			}
@@ -309,7 +313,7 @@ namespace Unpasm {
 					n = AssetCommands.Run( sMst, sOut, AssetCommands.TYPES.Where( t => t != "mtx" ).ToArray(), sAnims );
 					break;
 				case "anims":
-					_Say( "[5/5] Animations ({0}; retail's 588 take about 5 min on 12 cores; every core is used)...", nAnims );
+					_Say( "[5/5] Animations ({0}; retail's 588 take about 3 min on 12 cores with their saved search results; every core is used)...", nAnims );
 					_Say( "      " + _CpuLine( sAnims ) );
 					n = AssetCommands.Run( sMst, sOut, new[] { "mtx" }, sAnims );
 					break;
@@ -377,14 +381,17 @@ namespace Unpasm {
 		// whose results differ between CPU makes; retail was built on an Intel.  PasmMath.NativeIsIntel() runs both
 		// instructions over every mantissa and compares with Intel's tables (IntelSse.cs)...
 		static string _CpuLine( string sAnims ) {
-			bool bIntel = PasmMath.NativeIsIntel();
+			bool bIntel = PasmMath.NativeIntel;
 			string sCpu = bIntel ? "This CPU does the arithmetic retail's build PC did (Intel's rcpss / rsqrtss)"
 				: "This CPU's rcpss / rsqrtss differ from Intel's, which retail's build PC had";
 			switch( sAnims ) {
 			case "exact":		return sCpu + ". --anims exact: sources that give retail's own keys when pasm runs on an Intel CPU.";
+			case "search":		return sCpu + (bIntel ? ". --anims search: the full search for every animation without a saved result."
+									: ": no 30 fps rebuild on this CPU, so --anims search is as auto.");
+			case "keys":		return sCpu + ". --anims keys: sources with frames at retail's key times only (no 30 fps rebuild).";
 			case "functional":	return sCpu + ". --anims functional: sources that play as retail on this PC's pasm, not retail's keys.";
 			}
-			return sCpu + (bIntel ? ": animations are written so pasm on this PC stores retail's own keys where it can."
+			return sCpu + (bIntel ? ": animations are written so pasm on this PC stores retail's own keys where it can, as 30 fps sources where that works."
 				: ": animations are written to play as retail when pasm runs on this PC (not byte for byte retail's).");
 		}
 

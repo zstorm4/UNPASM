@@ -400,3 +400,31 @@ Proof (cloud pasm under Wine, quality 2): the layout from the `.wld` alone puts 
 for we01 (8,470), we05 (6,691), we07 (12,025, once the lumel is pasm's float 0.1f x 9 = 0.90000004), we08 (7,856), we11 (5,645) and we15 (5,809). Against retail it gives the counts the light
 fitter's simulator measured (we08 5,416 of 7,856; we15 5,769 of 5,809), so a candidate `#! order` can be judged in a second.
 It builds with C# 5 (the Framework compiler `build.ps1` uses).
+
+## 12/17/2026: animations rebuilt as 30 fps sources in the animation step
+
+Duet's `lmtools mtx30` (Rev30*.cs) is now in `src\core` and is the animation step's first try, on Xbox masters and a CPU
+doing Intel's arithmetic: each animation as a 30 fps source of true rotations, kept only when the port compiles it back to
+the master's bytes; today's method (frames at retail's key times) for the rest, unchanged. GameCube masters are left as they were.
+
+- **Saved search results**: `Recovered Data\Animations\*.txt` (`core\AnimHints.cs`; format in `Recovered Data\README.txt`), a
+  line an animation, keyed by the SHA-256 of its compiled bytes: the `.aid` threshold and the frames each bone leaves out. With
+  a line the source is built once, no search. `none`: searched, nothing found, not searched again. No line: a search of
+  `AssetCommands.MTX_SEARCH_WORK` (10M) steps. `--anims search`: effort 2, no limit. `--anims keys`: no rebuild.
+  `DataDownload` takes the `Animations` folder when the data repository has one. The file for retail (588 lines, 76 KB) was
+  written by `lmtools mtx30 <mst> -hints <file>`; it is not in this tree (it goes with the recovered data).
+- **Steps in place of stopwatches**: the search counted its rounds by a stopwatch, so a slower or busier PC found fewer.
+  `Rev30.Work` counts pasm-math calls and scan steps; rounds end by that count.
+- **The frame grid**: `1.0f / 4800.0f` written inside a double product is folded in double by the Framework's csc (frame 50
+  became 1.66666663, the exporter's is 1.66666675); the step is now a float field.
+- **Speed**: the search's state is each thread's own (`[ThreadStatic]`), animations side by side in one process; candidate
+  rotations made as they are read and kept an animation long; filled segments reused; the key scans (`Rev30Solve._ScanAll`,
+  `Rev30U._Scan`) find the run of steps by halving (pasm's component never falls as qc rises: Intel's rcpss / rsqrtss tables
+  never turn back, checked over every positive float) and keep the best 40 in place of sorting every hit.
+- `lmtools mtx30`: `-jobs`, `-maxwork`, `-hints`, `-usehints`, `-fromsources`. `lmtools mtxcheck <mst> <folder>`: a folder of
+  sources against a master (same in the port, frames on the grid, rotations, mirrored bones).
+
+Measured on retail, real pasm (the 2003 build) compiling unpasm's 588 sources: 556 byte-identical entries (385 before), 546
+of them 30 fps rebuilds. Every file outside `MTX` identical to the build before; the 32 animations not exact are the same
+files as before. unpasm.exe and lmtools.exe write the same 756 files. Older Xbox masters (no saved lines of their own; a line
+applies where the compiled bytes are retail's): demo 209 exact of 226 (163 before), E3 review 102 of 272 (86 before).

@@ -21,6 +21,7 @@
 // 12/11/26 unpasm      rsqrtss / rcpss called without the security stack walk and their results kept by input
 //                      (_Native); BuildQuatA into a quaternion of the caller's.  The same results, faster.
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_AMD, NativeRsqrt and NativeRcp behind LMTOOLS.
+// 12/17/26 unpasm      NativeIntel: the CPU check asked once.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -111,6 +112,14 @@ namespace Unpasm {
 				}
 			}
 			return true;
+		}
+		// (the same, asked once: the check is 16 million calls)
+		static int _nNativeIntel;		// 0: not asked yet, 1: Intel's, 2: not
+		public static bool NativeIntel {
+			get {
+				if( _nNativeIntel == 0 ) _nNativeIntel = NativeIsIntel() ? 1 : 2;
+				return _nNativeIntel == 1;
+			}
 		}
 		public static float Sqrt( float f ) { return Inv( InvSqrt( f ) ); }
 

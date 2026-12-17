@@ -1,3 +1,4 @@
+// Rev30U: Rev30's the exact matrix of an uncompressed key (12/17/26 Duet; 12/17/26 unpasm: moved to core\, state each thread's own, scans by halving)...
 using System; using System.Collections.Generic; using System.Linq;
 namespace Unpasm { static class Rev30U {
 	// An uncompressed key K (f32, exact bits): a true rotation, scaled by the row length pasm reads as the bone's
@@ -10,9 +11,9 @@ namespace Unpasm { static class Rev30U {
 	static readonly int[][] Free = { new[] { -1, 3, 6, 7 }, new[] { 3, -1, 7, 6 }, new[] { 6, 7, -1, 3 }, new[] { 7, 6, 3, -1 } };
 	static readonly int[][] Other = { new[] { -1, 1, 2, 5 }, new[] { 1, -1, 5, 2 }, new[] { 2, 5, -1, 1 }, new[] { 5, 2, 1, -1 } };
 	static bool Same( float[] r, float[] K ) { for( int i = 0; i < 4; i++ ) if( Rev30.Bits( r[i] ) != Rev30.Bits( K[i] ) ) return false; return true; }
-	public static int Fails;
-	static bool Dbg = Environment.GetEnvironmentVariable( "R30UDBG2" ) != null;
+	[ThreadStatic] public static int Fails;
 	[ThreadStatic] static Dictionary<string, Tuple<float[], string>> _Cache;
+	public static void Reset() { _Cache = null; }
 	public static float[] Solve( float[] K, out string sWhy ) {
 		if( _Cache == null ) _Cache = new Dictionary<string, Tuple<float[], string>>();
 		string key = string.Join( ",", K.Select( v => Rev30.Bits( v ) ) ) + "|" + Rev30.Scale.ToString( "R" ) + "|" + Rev30.ScaleLen.ToString( "R" );
@@ -70,10 +71,13 @@ namespace Unpasm { static class Rev30U {
 			if( j < c && m[di[j]] >= m[di[c]] && m[di[j]] - m[di[c]] < 2e-6 ) m[di[j]] = Nx( m[di[c]], m[di[c]] > 0 ? -1 : 1 );
 		}
 	}
+	const int KEEP = 40;		// the tries _Solve makes (and more than the 30 its wide scan passes on)
+	static readonly Comparer<double> _ByRes = Comparer<double>.Default;
 	static List<Tuple<double, int, double, Tuple<double, float>>> _Scan( float[] K, double SK, List<Tuple<double, float>> ks, double dq, List<Tuple<double, int, double, Tuple<double, float>>> around = null ) {
 		var best = new List<Tuple<double, int, double, Tuple<double, float>>>();	// |residual|, c, qc, k
 		for( int c = 0; c < 4; c++ ) {
 			if( !(K[c] >= 0.45f) ) continue;
+			double[] aQ = null;
 			foreach( var kk in ks ) {
 				double k = kk.Item1;
 				double from = Math.Max( 0.45, K[c] * (1 - 4e-3) ), to = Math.Min( 1.0, K[c] * (1 + 4e-3) );
@@ -82,7 +86,19 @@ namespace Unpasm { static class Rev30U {
 					if( A.Count == 0 ) continue;
 					from = A.Min( t => t.Item3 ) - 2e-6; to = A.Max( t => t.Item3 ) + 2e-6;
 				}
-				for( double qc = from; qc <= to; qc += dq ) {
+				// The qc steps, as the sums they always were (from the key alone, so one list serves every k).  pasm's
+				// component c never falls as qc rises (v rises, and the tables of rsqrtss and rcpss never turn back), so
+				// the steps that give K[c] are one run: its two ends by halving, in place of trying every step...
+				if( aQ == null || around != null ) {
+					var L = new List<double>();
+					for( double qs = from; qs <= to; qs += dq ) L.Add( qs );
+					aQ = L.ToArray();
+					Rev30.Did( aQ.Length / 256 );
+				}
+				int iLo = _First( aQ, k, K[c], false ), iHi = _First( aQ, k, K[c], true );
+				Rev30.Did( 5 + (iHi - iLo) / 8 );		// (counted by what they cost beside the search's other steps)
+				for( int iQ = iLo; iQ < iHi; iQ++ ) {
+					double qc = aQ[iQ];
 					float v = (float)(1.0 + k * (4.0 * qc * qc - 1.0));
 					float fS = (float)(0.5 * PasmMath.InvSqrt( v ));
 					if( PasmMath.Div( 0.25f, fS ) != K[c] ) continue;
@@ -97,11 +113,29 @@ namespace Unpasm { static class Rev30U {
 						if( !bOk ) continue;
 					}
 					double res = Math.Abs( qc * qc + so - 1.0 );
-					best.Add( Tuple.Create( res, c, qc, kk ) );
+					// (only the KEEP smallest are ever read: kept in order as they come, equal ones in the order found, as
+					// the sort of the whole list left them)
+					if( best.Count == KEEP && _ByRes.Compare( res, best[KEEP - 1].Item1 ) >= 0 ) continue;
+					int at = best.Count;
+					while( at > 0 && _ByRes.Compare( best[at - 1].Item1, res ) > 0 ) at--;
+					best.Insert( at, Tuple.Create( res, c, qc, kk ) );
+					if( best.Count > KEEP ) best.RemoveAt( KEEP );
 				}
 			}
 		}
-		return best.OrderBy( t => t.Item1 ).ToList();
+		return best;
+	}
+	// The first step whose component c reaches fWant (bAbove: passes it); aQ.Length when none does...
+	static int _First( double[] aQ, double k, float fWant, bool bAbove ) {
+		int lo = 0, hi = aQ.Length;
+		while( lo < hi ) {
+			int mid = (lo + hi) >> 1;
+			double qc = aQ[mid];
+			float v = (float)(1.0 + k * (4.0 * qc * qc - 1.0));
+			float f = PasmMath.Div( 0.25f, (float)(0.5 * PasmMath.InvSqrt( v )) );
+			if( bAbove ? f > fWant : f >= fWant ) hi = mid; else lo = mid + 1;
+		}
+		return lo;
 	}
 	static float[] Build( double[] q, double L ) {
 		double x = q[0], y = q[1], z = q[2], w = q[3];
@@ -121,13 +155,13 @@ namespace Unpasm { static class Rev30U {
 	}
 	// Entry e's value that makes component i come out as want (secant steps on pasm's own math)...
 	static float Newton( float[] m, int e, int i, float want, float f0 ) {
-		float fa = f0; m[e] = fa; double ra = PasmMath.BuildQuatT( m )[i];
-		float fb = (float)(f0 + Math.Max( Math.Abs( f0 ) * 0.05, 1e-9 )); m[e] = fb; double rb = PasmMath.BuildQuatT( m )[i];
+		float fa = f0; m[e] = fa; double ra = Rev30.BQ( m )[i];
+		float fb = (float)(f0 + Math.Max( Math.Abs( f0 ) * 0.05, 1e-9 )); m[e] = fb; double rb = Rev30.BQ( m )[i];
 		for( int it = 0; it < 6; it++ ) {
 			if( rb == ra ) break;
 			float fc = (float)(fb + (want - rb) * ((double)fb - fa) / (rb - ra));
 			if( fc == fb ) break;
-			fa = fb; ra = rb; fb = fc; m[e] = fb; rb = PasmMath.BuildQuatT( m )[i];
+			fa = fb; ra = rb; fb = fc; m[e] = fb; rb = Rev30.BQ( m )[i];
 			if( rb == want ) break;
 		}
 		m[e] = f0;
@@ -135,8 +169,7 @@ namespace Unpasm { static class Rev30U {
 	}
 	static bool Fix( float[] m, float[] K, int c ) {
 		for( int it = 0; it < 8; it++ ) {
-			float[] r = PasmMath.BuildQuatT( m );
-			if( Dbg ) Console.WriteLine( "   fix it" + it + " c" + c + " r " + string.Join( ",", r.Select( v => v.ToString( "R" ) ) ) + " dev " + Rev30.RotDev( m ).ToString( "G3" ) );
+			float[] r = Rev30.BQ( m );
 			if( Same( r, K ) ) return Rev30.RotDev( m ) <= MaxDev;
 			if( Rev30.Bits( r[c] ) != Rev30.Bits( K[c] ) ) {
 				// a diagonal entry outside row 0 moves fS...
@@ -145,22 +178,21 @@ namespace Unpasm { static class Rev30U {
 					float f0 = m[di];
 					for( int d = 1; d <= 96 && !bDone; d++ ) foreach( int sd in new[] { d, -d } ) {
 						m[di] = Nx( f0, sd );
-						if( PasmMath.BuildQuatT( m )[c] == K[c] ) { bDone = true; break; }
+						if( Rev30.BQ( m )[c] == K[c] ) { bDone = true; break; }
 					}
 					if( bDone ) break;
 					m[di] = f0;
 				}
-				if( !bDone ) { if( Dbg ) Console.WriteLine( "   diag miss" ); return false; }
+				if( !bDone ) return false;
 				continue;
 			}
 			for( int i = 0; i < 4; i++ ) {
 				if( i == c ) continue;
-				r = PasmMath.BuildQuatT( m );
+				r = Rev30.BQ( m );
 				if( Rev30.Bits( r[i] ) == Rev30.Bits( K[i] ) ) continue;
 				int e = Free[c][i];
 				float f0 = m[e];
-				// slope of component i in entry e, then a scan around the solved value...
-				double slope = 0;
+				// entry e's value for component i, then a scan around the solved value...
 				float fT = Newton( m, e, i, K[i], f0 );
 				bool bHit = false;
 				int e2 = Other[c][i]; float g0 = m[e2], fMag0 = PasmMath.Mag( m, 0 );
@@ -169,7 +201,7 @@ namespace Unpasm { static class Rev30U {
 					if( e2 < 3 && PasmMath.Mag( m, 0 ) != fMag0 ) continue;
 					for( int d = 0; d <= 64 && !bHit; d++ ) foreach( int sd in d == 0 ? new[] { 0 } : new[] { d, -d } ) {
 						m[e] = Nx( fT, sd );
-						if( Rev30.Bits( PasmMath.BuildQuatT( m )[i] ) == Rev30.Bits( K[i] ) ) { bHit = true; break; }
+						if( Rev30.Bits( Rev30.BQ( m )[i] ) == Rev30.Bits( K[i] ) ) { bHit = true; break; }
 					}
 					if( bHit ) break;
 				}
@@ -183,13 +215,12 @@ namespace Unpasm { static class Rev30U {
 					float fT2 = Newton( m, e, i, K[i], f0 );
 					for( int d = 0; d <= 64 && !bHit; d++ ) foreach( int sd in d == 0 ? new[] { 0 } : new[] { d, -d } ) {
 						m[e] = Nx( fT2, sd );
-						if( Rev30.Bits( PasmMath.BuildQuatT( m )[i] ) == Rev30.Bits( K[i] ) && Rev30.RotDev( m ) <= MaxDev ) { bHit = true; break; }
+						if( Rev30.Bits( Rev30.BQ( m )[i] ) == Rev30.Bits( K[i] ) && Rev30.RotDev( m ) <= MaxDev ) { bHit = true; break; }
 					}
-					if( Dbg ) { m[e] = fT2; Console.WriteLine( "    shrink " + sh + " e2 " + e2 + " " + m[e2].ToString( "R" ) + " fT2 " + fT2.ToString( "R" ) + " r " + PasmMath.BuildQuatT( m )[i].ToString( "R" ) + " want " + K[i].ToString( "R" ) + " dev " + Rev30.RotDev( m ).ToString( "G3" ) ); }
 					if( bHit ) break;
 					m[e2] = g0;
 				}
-				if( !bHit ) { if( Dbg ) Console.WriteLine( "   pair miss i" + i + " e" + e + " slope " + slope + " fT " + fT.ToString( "R" ) + " f0 " + f0.ToString( "R" ) ); m[e] = f0; return false; }
+				if( !bHit ) { m[e] = f0; return false; }
 			}
 		}
 		return false;

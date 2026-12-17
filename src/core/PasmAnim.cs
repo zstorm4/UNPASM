@@ -31,6 +31,7 @@
 //                      tries): the same matrices, the animations step about 4x faster.
 // 12/11/26 unpasm      One source for unpasm and lmtools: OrientMatrix and the diagnostic prints (UNPASM_SIGDIAG,
 //                      UNPASM_FIXDIAG, ...) behind LMTOOLS.
+// 12/17/26 unpasm      OrientMatrix for unpasm too (Rev30.cs); the functional build leaves the Intel tables on where this CPU gives the same.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -414,10 +415,8 @@ namespace Unpasm {
 			return PasmMath.Dot( r, qTarget ) < 0.0 ? new[] { -r[0], -r[1], -r[2], -r[3] } : r;
 		}
 
-#if LMTOOLS
 		public static float[] OrientMatrix( float[] qTarget, int[] nFixed, float fScale, out bool bExact ) { return _OrientMatrix( qTarget, nFixed, fScale, null, out bExact ); }
 
-#endif
 		// Solved key matrices, by target (they're asked for again on every fix of a bone), one
 		// cache a thread (animations are built in parallel)...
 		[ThreadStatic] static Dictionary<string, Tuple<float[], bool>> _OrientCache;
@@ -753,8 +752,10 @@ namespace Unpasm {
 		public static BuildResult Build( XbAnim Retail, PasmAnimOptions O ) {
 			// Sources that only have to play like retail are made for the pasm that will compile
 			// them, this PC's (its own rcpss/rsqrtss)...
+			// (on a CPU whose own instructions give Intel's results the tables stay: the same numbers, and the switch is not
+			// turned under the animations being built on other threads)
 			bool bWasIntel = PasmMath.Intel;
-			if( O.Functional ) {
+			if( O.Functional && !PasmMath.NativeIntel ) {
 				PasmMath.Intel = false;
 			}
 			try {

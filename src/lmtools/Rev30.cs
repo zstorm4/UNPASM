@@ -43,7 +43,7 @@ namespace Unpasm {
 		public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<double[], float[]> Exact = new System.Runtime.CompilerServices.ConditionalWeakTable<double[], float[]>();
 		public static double[] Neg( double[] q ) { double[] r = q.Select( v => -v ).ToArray(); float[] m; if( Exact.TryGetValue( q, out m ) ) Put( r, m ); return r; }
 		public static float[] Mtx( double[] q, float[] p ) {
-			float[] mx; if( Exact.TryGetValue( q, out mx ) ) { float[] mm = (float[])mx.Clone(); mm[9] = p[0]; mm[10] = p[1]; mm[11] = p[2]; return mm; }
+			float[] mx; if( Exact.TryGetValue( q, out mx ) ) { float[] mm = (float[])mx.Clone(); if( Mirror ) for( int i = 0; i < 9; i++ ) mm[i] = -mm[i]; mm[9] = p[0]; mm[10] = p[1]; mm[11] = p[2]; return mm; }
 			double n = Math.Sqrt( q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] );
 			double x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
 			float[] m = new float[12];
@@ -52,7 +52,44 @@ namespace Unpasm {
 			m[6] = (float)(2 * (x * z + w * y)); m[7] = (float)(2 * (y * z - w * x)); m[8] = (float)(1 - 2 * (x * x + y * y));
 			m[9] = p[0]; m[10] = p[1]; m[11] = p[2];
 			if( Scale != 1.0f ) { double L = ScaleLen; for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * L); FixScale( m ); }
+			if( Mirror ) for( int i = 0; i < 9; i++ ) m[i] = -m[i];
 			return m;
+		}
+		// A mirrored bone (the artist's mirror in Max: a matrix with determinant -1): each frame's matrix
+		// is minus a rotation, -R(q), which pasm turns into a quaternion that isn't unit length...
+		public static bool Mirror;
+		// The rotation R whose mirror -R pasm keys as k (where pasm takes its trace branch): pasm's vector
+		// part is -2 w v / sqrt(2 - 4 w^2) for R's (v, w), so its length gives w and its direction v.
+		// Null when the vector part is zero: then -R is a plain reflection, its plane any (MirrorAxes).
+		public static double[] KeyRot( double[] k ) {
+			double s = Math.Sqrt( k[0] * k[0] + k[1] * k[1] + k[2] * k[2] );
+			if( s == 0.0 ) return null;
+			if( s >= 0.866 ) return null;
+			double lo = 0, hi = 0.5;
+			for( int it = 0; it < 80; it++ ) {
+				double w = (lo + hi) / 2, f = 2 * w * Math.Sqrt( 1 - w * w ) / Math.Sqrt( 2 - 4 * w * w );
+				if( f < s ) lo = w; else hi = w;
+			}
+			double pw = (lo + hi) / 2, v = Math.Sqrt( 1 - pw * pw ) / s;
+			double sg = k[3] < 0 ? -1 : 1;
+			return Norm( new[] { -k[0] * v * sg, -k[1] * v * sg, -k[2] * v * sg, pw } );
+		}
+		static readonly double[][] MirrorAxes = { new double[] { 0, 0, 1, 0 }, new double[] { 1, 0, 0, 0 }, new double[] { 0, 1, 0, 0 } };
+		static List<double[]> MirrorStarts( double[] k ) {
+			var L = new List<double[]>(); double[] p = KeyRot( k );
+			if( p != null ) L.Add( p ); else L.AddRange( MirrorAxes );
+			return L;
+		}
+		// A double unit quaternion from a (scaled) rotation matrix in this file's convention...
+		static double[] RotQ( float[] m ) {
+			double L = Math.Sqrt( (double)m[0] * m[0] + (double)m[1] * m[1] + (double)m[2] * m[2] );
+			double[] a = Enumerable.Range( 0, 9 ).Select( i => m[i] / L ).ToArray();
+			double t = a[0] + a[4] + a[8]; double[] q = new double[4];
+			if( t > 0 ) { double r = Math.Sqrt( t + 1 ) * 2; q[3] = r / 4; q[0] = (a[5] - a[7]) / r; q[1] = (a[6] - a[2]) / r; q[2] = (a[1] - a[3]) / r; }
+			else if( a[0] >= a[4] && a[0] >= a[8] ) { double r = Math.Sqrt( 1 + a[0] - a[4] - a[8] ) * 2; q[0] = r / 4; q[1] = (a[1] + a[3]) / r; q[2] = (a[2] + a[6]) / r; q[3] = (a[5] - a[7]) / r; }
+			else if( a[4] >= a[8] ) { double r = Math.Sqrt( 1 + a[4] - a[0] - a[8] ) * 2; q[1] = r / 4; q[0] = (a[1] + a[3]) / r; q[2] = (a[5] + a[7]) / r; q[3] = (a[6] - a[2]) / r; }
+			else { double r = Math.Sqrt( 1 + a[8] - a[0] - a[4] ) * 2; q[2] = r / 4; q[0] = (a[2] + a[6]) / r; q[1] = (a[5] + a[7]) / r; q[3] = (a[1] - a[3]) / r; }
+			return Norm( q );
 		}
 		// The bone's constant scale (pasm measures row 0's length); 1 = unscaled...
 		static float _Scale = 1.0f;
@@ -118,6 +155,7 @@ namespace Unpasm {
 		// A proper rotation whose pasm quaternion lands on the retail key K (1/16384 steps)...
 		public static int KeyTries, KeySearches, KeyMisses;
 		public static double[] MatchKey( int[] K, double[] qHint ) {
+			if( Mirror ) return MatchKeyM( K, qHint );
 			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
 			double[] q = Norm( qHint ?? Kc );
 			if( DotD( q, Kc ) < 0 ) q = Neg( q );
@@ -156,6 +194,40 @@ namespace Unpasm {
 			return null;
 		}
 
+		// MatchKey for a mirrored bone: from KeyRot's rotation (or each plain reflection), steps
+		// that move pasm's key toward K as KeyRot reads it, then small random rotations...
+		static double[] MatchKeyM( int[] K, double[] qHint ) {
+			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
+			float[] zero = new float[3];
+			var starts = MirrorStarts( Kc );
+			if( qHint != null ) starts.Insert( 0, Norm( qHint ) );
+			double[] kr = KeyRot( Kc );
+			foreach( double[] s0 in starts ) {
+				double[] q = s0;
+				for( int it = 0; it < 30; it++ ) {
+					KeyTries++;
+					float[] r = Signed( PasmMath.BuildQuatT( Mtx( q, zero ) ), K );
+					if( Miss( r, K ) == 0 ) return q;
+					double[] rr = KeyRot( D( r ) );
+					if( kr == null || rr == null ) break;
+					double[] a = DotD( kr, q ) < 0 ? kr.Select( v => -v ).ToArray() : kr, b = DotD( rr, q ) < 0 ? rr.Select( v => -v ).ToArray() : rr;
+					q = Norm( Enumerable.Range( 0, 4 ).Select( i => q[i] + a[i] - b[i] ).ToArray() );
+				}
+			}
+			KeySearches++;
+			var rnd = new Random( K[0] * 7919 + K[1] * 31 + K[2] * 7 + K[3] );
+			foreach( double[] q0 in starts ) {
+				for( int it = 0; it < 20000; it++ ) {
+					double sc = (it < 10000 ? 1.0 : 3.0) / 16384.0;
+					double[] qn = Norm( Enumerable.Range( 0, 4 ).Select( i => q0[i] + (rnd.NextDouble() * 2 - 1) * sc ).ToArray() );
+					KeyTries++;
+					if( Miss( Signed( PasmMath.BuildQuatT( Mtx( qn, zero ) ), K ), K ) == 0 ) return qn;
+				}
+			}
+			KeyMisses++;
+			return null;
+		}
+
 		public class Fr {
 			public float t;
 			public bool KS, KT, KO;		// a retail key at this frame
@@ -173,6 +245,16 @@ namespace Unpasm {
 			return -1;
 		}
 
+		// The grid cut to the frames where some channel of the bone has a retail key...
+		static List<float> KeyGrid( XbAnim A, XbAnimBone X, List<float> grid ) {
+			var keep = new SortedSet<int> { 0, grid.Count - 1 };
+			foreach( var C in new[] { X.S, X.O, X.T } ) for( int k = 0; k < C.Unit.Length; k++ ) {
+				int f = FrameFor( C.Unit[k], k == C.Unit.Length - 1, grid, A.TotalSecs, A.TimeBits );
+				if( f >= 0 ) keep.Add( f );
+			}
+			return keep.Select( f => grid[f] ).ToList();
+		}
+
 		public static Result BuildBone( XbAnim A, XbAnimBone X, List<float> grid ) {
 			Result R = new Result();
 			// Scale: only 1.0 supported here...
@@ -185,19 +267,28 @@ namespace Unpasm {
 				// frames cut to the ones where some channel has a retail key...
 				Result RF = _BuildScaled( A, X, grid, R );
 				if( RF.Fail == null || !RF.Fail.StartsWith( "scale" ) ) return RF;
-				var keep = new SortedSet<int> { 0, grid.Count - 1 };
-				foreach( var C in new[] { X.S, X.O, X.T } ) for( int k = 0; k < C.Unit.Length; k++ ) {
-					int f = FrameFor( C.Unit[k], k == C.Unit.Length - 1, grid, A.TotalSecs, A.TimeBits );
-					if( f >= 0 ) keep.Add( f );
-				}
-				if( keep.Count == grid.Count ) return RF;
-				var g2 = keep.Select( f => grid[f] ).ToList();
+				var g2 = KeyGrid( A, X, grid );
+				if( g2.Count == grid.Count ) return RF;
 				Result R2 = _BuildScaled( A, X, g2, new Result() );
 				if( R2.Fail != null ) R2.Fail = RF.Fail + "; with key frames only: " + R2.Fail;
 				return R2;
 			}
 			Scale = X.S.Val[0][0];
-			try { return _BuildBone( A, X, grid, R ); } finally { Scale = 1.0f; }
+			try {
+				Result R0 = _BuildBone( A, X, grid, R );
+				if( R0.Fail == null || !R0.Fail.Contains( "not reachable by a rotation" ) ) return R0;
+				// No rotation gives retail's key: try the bone as a mirror (determinant -1).  Pasm's slerp
+				// doesn't hold a mirror's quaternion (it isn't unit length) even between two equal keys, so
+				// a mirrored bone keeps only the frames where some channel has a retail key, as the game's
+				// exporter left them...
+				Mirror = true;
+				try {
+					Result RM = _BuildBone( A, X, KeyGrid( A, X, grid ), new Result() );
+					if( RM.Fail == null ) return RM;
+					R0.Fail += "; as a mirror: " + RM.Fail;
+					return R0;
+				} finally { Mirror = false; }
+			} finally { Scale = 1.0f; }
 		}
 		static Result _BuildScaled( XbAnim A, XbAnimBone X, List<float> grid, Result R ) {
 			Scale = 1.0f;
@@ -320,19 +411,22 @@ namespace Unpasm {
 			var L = new List<double[]>();
 			foreach( float sg in new[] { 1.0f, -1.0f } ) {
 				float[] Kt = Kv.Select( v => v * sg ).ToArray();
-				bool bExact; float[] m = PasmAnim.OrientMatrix( Kt, null, Scale, out bExact );
+				bool bExact = false;
+				float[] m = Mirror ? null : PasmAnim.OrientMatrix( Kt, null, Scale, out bExact );
 				float[] mm = new float[12];
 				if( m != null ) Array.Copy( m, mm, Math.Min( 12, m.Length ) );
 				if( m == null || RotDev( mm ) > 3e-7 || !SameBits( PasmMath.BuildQuatT( mm ), Kt ) ) {
-					string sWhyU; float[] mx = Rev30U.Solve( Kt, out sWhyU );
+					string sWhyU = "mirror";
+					float[] mx = Mirror ? UExactMtx( Kt ) : Rev30U.Solve( Kt, out sWhyU );
 					if( mx == null ) continue;
 					mm = mx;
 				}
 				float[] r = PasmMath.BuildQuatT( mm );
 				if( !Enumerable.Range( 0, 4 ).All( i => r[i] == Kv[i] || r[i] == -Kv[i] ) ) continue;
 				if( !(Enumerable.Range( 0, 4 ).All( i => r[i] == Kv[i] ) || Enumerable.Range( 0, 4 ).All( i => r[i] == -Kv[i] )) ) continue;
-				double[] q = Norm( D( r ) );
-				Put( q, mm );
+				double[] q;
+				if( Mirror ) { float[] rot = mm.Select( v => -v ).ToArray(); for( int j = 9; j < rot.Length; j++ ) rot[j] = mm[j]; q = RotQ( rot ); Put( q, rot ); }
+				else { q = Norm( D( r ) ); Put( q, mm ); }
 				if( hint != null && DotD( q, hint ) < 0 ) q = Neg( q );
 				L.Add( q );
 				break;
@@ -352,39 +446,199 @@ namespace Unpasm {
 		}
 		static long UCost( float[] r, float[] K ) {
 			long c = 0;
+			// For a mirror, the component pasm takes from its square root (the largest) moves in coarse steps
+			// that also rescale the other three, so it's matched first...
+			int iBig = -1;
+			if( Mirror ) { iBig = 0; for( int i = 1; i < 4; i++ ) if( Math.Abs( K[i] ) > Math.Abs( K[iBig] ) ) iBig = i; }
 			for( int i = 0; i < 4; i++ ) {
 				int a = Rev30.Bits( r[i] ), b = Rev30.Bits( K[i] );
-				if( (a < 0) != (b < 0) && r[i] != K[i] ) c += 1L << 30; else c += Math.Abs( (long)(a & 0x7fffffff) - (b & 0x7fffffff) );
+				long d;
+				if( (a < 0) != (b < 0) && r[i] != K[i] ) d = 1L << 30; else d = Math.Abs( (long)(a & 0x7fffffff) - (b & 0x7fffffff) );
+				c += i == iBig ? d * 64 : d;
 			}
 			return c;
 		}
 		// A true rotation (with the bone's scale) whose quaternion, as pasm reads it, has exactly K's bits...
 		public static int UTries = 400;
+		static readonly int[][] _Pairs = { new[] { 1, 3 }, new[] { 2, 6 }, new[] { 5, 7 } };
+		// A mirror's last bits: where an antisymmetric pair is only float noise (both entries tiny), its
+		// component of pasm's key (trace branch: x from m12 - m21, y from m20 - m02, z from m01 - m10) can be
+		// set outright, by one entry, with the other at zero...
+		static readonly int[][] _Anti = { new[] { 5, 7 }, new[] { 6, 2 }, new[] { 1, 3 } };
+		// Pasm's own map, rotation to key, fitted by numeric Gauss-Newton steps on the three angles...
+		static double[] _GaussNewton( double[] q, float[] K ) {
+			double[] Kd = D( K );
+			for( int it = 0; it < 8; it++ ) {
+				double[] r = D( PasmMath.BuildQuatT( MtxRaw( q ) ) );
+				if( DotD( r, Kd ) < 0 ) r = r.Select( v => -v ).ToArray();
+				double[] e = Enumerable.Range( 0, 4 ).Select( i => Kd[i] - r[i] ).ToArray();
+				if( e.All( v => Math.Abs( v ) < 1e-9 ) ) break;
+				double[,] J = new double[4, 3]; const double eps = 2e-6;
+				for( int a = 0; a < 3; a++ ) {
+					double[] dq = new double[4]; dq[a] = eps / 2;
+					// q * (dq, 1): a small rotation about axis a
+					double[] qa = Norm( new[] { q[3] * dq[0] + q[0] + q[1] * dq[2] - q[2] * dq[1], q[3] * dq[1] + q[1] + q[2] * dq[0] - q[0] * dq[2], q[3] * dq[2] + q[2] + q[0] * dq[1] - q[1] * dq[0], q[3] - q[0] * dq[0] - q[1] * dq[1] - q[2] * dq[2] } );
+					double[] ra = D( PasmMath.BuildQuatT( MtxRaw( qa ) ) );
+					if( DotD( ra, Kd ) < 0 ) ra = ra.Select( v => -v ).ToArray();
+					for( int i = 0; i < 4; i++ ) J[i, a] = (ra[i] - r[i]) / eps;
+				}
+				// least squares: (J^T J) x = J^T e
+				double[,] A = new double[3, 3]; double[] bv = new double[3];
+				for( int a = 0; a < 3; a++ ) { for( int b = 0; b < 3; b++ ) for( int i = 0; i < 4; i++ ) A[a, b] += J[i, a] * J[i, b]; for( int i = 0; i < 4; i++ ) bv[a] += J[i, a] * e[i]; }
+				double[] x = Solve3( A, bv );
+				if( x == null ) break;
+				double[] dd = x.Select( v => v / 2 ).ToArray();
+				q = Norm( new[] { q[3] * dd[0] + q[0] + q[1] * dd[2] - q[2] * dd[1], q[3] * dd[1] + q[1] + q[2] * dd[0] - q[0] * dd[2], q[3] * dd[2] + q[2] + q[0] * dd[1] - q[1] * dd[0], q[3] - q[0] * dd[0] - q[1] * dd[1] - q[2] * dd[2] } );
+			}
+			return q;
+		}
+		static double[] Solve3( double[,] A, double[] b ) {
+			double det = A[0, 0] * (A[1, 1] * A[2, 2] - A[1, 2] * A[2, 1]) - A[0, 1] * (A[1, 0] * A[2, 2] - A[1, 2] * A[2, 0]) + A[0, 2] * (A[1, 0] * A[2, 1] - A[1, 1] * A[2, 0]);
+			if( Math.Abs( det ) < 1e-30 ) return null;
+			double[] x = new double[3];
+			for( int c = 0; c < 3; c++ ) {
+				double[,] M = (double[,])A.Clone();
+				for( int r = 0; r < 3; r++ ) M[r, c] = b[r];
+				x[c] = (M[0, 0] * (M[1, 1] * M[2, 2] - M[1, 2] * M[2, 1]) - M[0, 1] * (M[1, 0] * M[2, 2] - M[1, 2] * M[2, 0]) + M[0, 2] * (M[1, 0] * M[2, 1] - M[1, 1] * M[2, 0])) / det;
+			}
+			return x;
+		}
+		static long _TinyPairs( float[] m, float[] K, long c ) {
+			for( int comp = 0; comp < 3 && c > 0; comp++ ) {
+				int ia = _Anti[comp][0], ib = _Anti[comp][1];
+				if( Math.Abs( m[ia] ) > 1e-5f || Math.Abs( m[ib] ) > 1e-5f ) continue;
+				float oa = m[ia], ob = m[ib];
+				m[ib] = 0.0f;
+				// pasm's component rises with m[ia]: bisect for K's value...
+				double lo = -2e-5, hi = 2e-5;
+				for( int it = 0; it < 200; it++ ) {
+					double mid = (lo + hi) / 2; m[ia] = (float)mid;
+					if( PasmMath.BuildQuatT( m )[comp] < K[comp] ) lo = mid; else hi = mid;
+				}
+				float v0 = (float)((lo + hi) / 2); long cBest = long.MaxValue; float vBest = v0;
+				for( int d = -64; d <= 64; d++ ) {
+					m[ia] = Rev30.FromBits( Rev30.Bits( v0 ) + d );
+					if( RotDev( m ) > 3e-7 ) continue;
+					long cc = UCost( PasmMath.BuildQuatT( m ), K );
+					if( cc < cBest ) { cBest = cc; vBest = m[ia]; }
+				}
+				m[ia] = vBest;
+				if( cBest > 0 ) {
+					// m[ia]'s steps are coarser than the key's: fine-tune with a far smaller m[ib]
+					// (the component falls as m[ib] rises)...
+					double lo2 = -1e-13, hi2 = 1e-13;
+					for( int it = 0; it < 200; it++ ) {
+						double mid = (lo2 + hi2) / 2; m[ib] = (float)mid;
+						if( PasmMath.BuildQuatT( m )[comp] > K[comp] ) lo2 = mid; else hi2 = mid;
+					}
+					float w0 = (float)((lo2 + hi2) / 2);
+					for( int d = -64; d <= 64; d++ ) {
+						m[ib] = Rev30.FromBits( Rev30.Bits( w0 ) + d );
+						long cc = UCost( PasmMath.BuildQuatT( m ), K );
+						if( cc < cBest ) { cBest = cc; vBest = m[ib]; }
+					}
+					m[ib] = cBest < c ? vBest : 0.0f;
+					if( cBest < c && UCost( PasmMath.BuildQuatT( m ), K ) != cBest ) m[ib] = 0.0f;
+				}
+				long cNow = UCost( PasmMath.BuildQuatT( m ), K );
+				if( cNow < c && RotDev( m ) <= 3e-7 ) c = cNow; else { m[ia] = oa; m[ib] = ob; }
+			}
+			return c;
+		}
+		// A mirror's key can sit just past a step of pasm's coarse square root, where no small move reaches it:
+		// walk the rotation's angle about its own axis, with row 0's largest entry a few bits either way
+		// (row 0's length picks pasm's coarse normalizing, which moves that step)...
+		static long _AngleScan( ref float[] m, double[] q, float[] K, long c ) {
+			double sw = q[3] < 0 ? -1 : 1, ang = 2 * Math.Acos( Math.Min( 1, Math.Abs( q[3] ) ) ), sn = Math.Sqrt( Math.Max( 0, 1 - q[3] * q[3] ) );
+			if( sn < 1e-9 ) return c;
+			double[] ax = { q[0] / sn * sw, q[1] / sn * sw, q[2] / sn * sw };
+			float[] best = m; long cBest = c;
+			for( int d = -2000; d <= 2000; d++ ) {
+				double a2 = ang + d * 1e-6, h = Math.Sin( a2 / 2 );
+				float[] m2 = MtxRaw( new[] { ax[0] * h, ax[1] * h, ax[2] * h, Math.Cos( a2 / 2 ) } );
+				int ib = 0; for( int i = 1; i < 3; i++ ) if( Math.Abs( m2[i] ) > Math.Abs( m2[ib] ) ) ib = i;
+				float o = m2[ib];
+				for( int u = -2; u <= 2; u++ ) {
+					m2[ib] = Rev30.FromBits( Rev30.Bits( o ) + u );
+					if( Scale != 1.0f && PasmMath.Mag( m2, 0 ) != Scale ) continue;
+					if( RotDev( m2 ) > 3e-7 ) continue;
+					long cc = UCost( PasmMath.BuildQuatT( m2 ), K );
+					if( cc < cBest ) { cBest = cc; best = (float[])m2.Clone(); }
+				}
+			}
+			m = best;
+			return cBest;
+		}
 		static float[] UExactMtx( float[] K ) {
-			double[] k = Norm( D( K ) );
+			var kStarts = Mirror ? MirrorStarts( D( K ) ) : new List<double[]> { Norm( D( K ) ) };
 			var rnd = new Random( K.Aggregate( 17, ( h, v ) => h * 31 + Rev30.Bits( v ) ) );
-			int[] steps = { 1, -1, 2, -2, 3, -3, 5, -5 };
+			int[] steps = Mirror ? new[] { 1, -1, 2, -2, 3, -3, 5, -5, 20, -20, 100, -100, 1000, -1000, 10000, -10000 } : new[] { 1, -1, 2, -2, 3, -3, 5, -5 };
 			for( int t = 0; t < UTries; t++ ) {
 				double sc = t == 0 ? 0 : 3e-8 * (1 + t / 25.0);
+				double[] k = kStarts[t % kStarts.Count];
 				double[] q = Norm( k.Select( v => v + (rnd.NextDouble() * 2 - 1) * sc ).ToArray() );
+				if( Mirror ) {
+					// Pasm's coarse square root moves the key off KeyRot's: step the rotation by the gap first...
+					double[] kr = KeyRot( D( K ) );
+					for( int it = 0; kr != null && it < 12; it++ ) {
+						double[] rr = KeyRot( D( PasmMath.BuildQuatT( MtxRaw( q ) ) ) );
+						if( rr == null ) break;
+						double[] a = DotD( kr, q ) < 0 ? kr.Select( v => -v ).ToArray() : kr, bb = DotD( rr, q ) < 0 ? rr.Select( v => -v ).ToArray() : rr;
+						q = Norm( Enumerable.Range( 0, 4 ).Select( i => q[i] + a[i] - bb[i] ).ToArray() );
+					}
+				}
+				if( Mirror ) q = _GaussNewton( q, K );
 				float[] m = MtxRaw( q );
 				if( Scale != 1.0f && PasmMath.Mag( m, 0 ) != Scale ) continue;
 				long c = UCost( PasmMath.BuildQuatT( m ), K );
+				if( Mirror && c > 0 && t < 8 ) c = _AngleScan( ref m, q, K, c );
 				for( int it = 0; it < 300 && c > 0; it++ ) {
 					long cBest = c; int iBest = -1, dBest = 0;
-					for( int i = 0; i < 9; i++ ) foreach( int d in steps ) {
-						float o = m[i];
-						m[i] = Rev30.FromBits( Rev30.Bits( o ) + d );
-						if( (i >= 3 || Scale == 1.0f || PasmMath.Mag( m, 0 ) == Scale) && RotDev( m ) <= 3e-7 ) {
+					// A mirror also steps an entry and its transpose together, which moves a row's length
+					// (and with it pasm's coarse normalizing) without moving the antisymmetric part...
+					for( int i = 0; i < (Mirror ? 12 : 9); i++ ) foreach( int d in steps ) {
+						int i0 = i < 9 ? i : _Pairs[i - 9][0], i1 = i < 9 ? -1 : _Pairs[i - 9][1];
+						float o = m[i0], o1 = i1 >= 0 ? m[i1] : 0;
+						m[i0] = Rev30.FromBits( Rev30.Bits( o ) + d );
+						if( i1 >= 0 ) m[i1] = Rev30.FromBits( Rev30.Bits( o1 ) + d );
+						if( (i0 >= 3 || Scale == 1.0f || PasmMath.Mag( m, 0 ) == Scale) && RotDev( m ) <= 3e-7 ) {
 							long cc = UCost( PasmMath.BuildQuatT( m ), K );
 							if( cc < cBest || (cc == cBest && cc < c + 1 && iBest < 0 && rnd.Next( 6 ) == 0) ) { cBest = cc; iBest = i; dBest = d; }
 						}
-						m[i] = o;
+						m[i0] = o;
+						if( i1 >= 0 ) m[i1] = o1;
 					}
+					if( (iBest < 0 || cBest == c) && Mirror && c < 4096 && it % 10 == 9 ) {
+						// Close but stuck: two entries at once, by a few bits each...
+						int[] sm = { 1, -1, 2, -2, 3, -3 };
+						int bi = -1, bj = -1, bdi = 0, bdj = 0; long cb = c;
+						for( int i2 = 0; i2 < 9; i2++ ) for( int j2 = i2 + 1; j2 < 9; j2++ ) foreach( int di in sm ) foreach( int dj in sm ) {
+							float oi = m[i2], oj = m[j2];
+							m[i2] = Rev30.FromBits( Rev30.Bits( oi ) + di );
+							m[j2] = Rev30.FromBits( Rev30.Bits( oj ) + dj );
+							if( (Scale == 1.0f || PasmMath.Mag( m, 0 ) == Scale) && RotDev( m ) <= 3e-7 ) {
+								long cc = UCost( PasmMath.BuildQuatT( m ), K );
+								if( cc < cb ) { cb = cc; bi = i2; bj = j2; bdi = di; bdj = dj; }
+							}
+							m[i2] = oi; m[j2] = oj;
+						}
+						if( bi < 0 && iBest < 0 ) break;
+						if( bi < 0 ) goto single;
+						m[bi] = Rev30.FromBits( Rev30.Bits( m[bi] ) + bdi );
+						m[bj] = Rev30.FromBits( Rev30.Bits( m[bj] ) + bdj );
+						c = cb;
+						continue;
+					}
+					single:
 					if( iBest < 0 ) break;
-					m[iBest] = Rev30.FromBits( Rev30.Bits( m[iBest] ) + dBest );
+					{
+						int i0 = iBest < 9 ? iBest : _Pairs[iBest - 9][0], i1 = iBest < 9 ? -1 : _Pairs[iBest - 9][1];
+						m[i0] = Rev30.FromBits( Rev30.Bits( m[i0] ) + dBest );
+						if( i1 >= 0 ) m[i1] = Rev30.FromBits( Rev30.Bits( m[i1] ) + dBest );
+					}
 					c = cBest;
 				}
+				if( c > 0 && c < 4096 && Mirror ) c = _TinyPairs( m, K, c );
 				if( c == 0 ) return m;
 			}
 			return null;
@@ -396,6 +650,7 @@ namespace Unpasm {
 			m[3] = (float)(2 * (x * y - w * z)); m[4] = (float)(1 - 2 * (x * x + z * z)); m[5] = (float)(2 * (y * z + w * x));
 			m[6] = (float)(2 * (x * z + w * y)); m[7] = (float)(2 * (y * z - w * x)); m[8] = (float)(1 - 2 * (x * x + y * y));
 			if( Scale != 1.0f ) { double L = ScaleLen; for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * L); FixScale( m ); }
+			if( Mirror ) for( int i = 0; i < 9; i++ ) m[i] = -m[i];
 			return m;
 		}
 		static bool SameBits( float[] a, float[] b ) { return Enumerable.Range( 0, 4 ).All( i => Rev30.Bits( a[i] ) == Rev30.Bits( b[i] ) ); }
@@ -414,6 +669,7 @@ namespace Unpasm {
 		static List<double[]> Cands( int[] K, double[] qHint, int nWant ) {
 			List<double[]> L = new List<double[]>();
 			double[] q0 = MatchKey( K, qHint );
+			if( q0 == null && Mirror ) return L;
 			if( q0 == null ) {
 				var T = Rev30Tie.Solve( K, Rev30Solve.NoFlip, nWant );
 				if( qHint != null ) T = T.Select( q => DotD( q, qHint ) < 0 ? Neg( q ) : q ).ToList();
@@ -421,7 +677,7 @@ namespace Unpasm {
 			}
 			L.Add( q0 );
 			var rnd = new Random( K[0] * 7919 + K[1] * 31 + K[2] * 7 + K[3] );
-			for( int it = 0; it < nWant * 3 && L.Count < nWant / 2; it++ ) {
+			for( int it = 0; !Mirror && it < nWant * 3 && L.Count < nWant / 2; it++ ) {
 				float[] ms; double[] qs = Rev30Solve.Solve( K, rnd, out ms );
 				if( qs != null ) { Put( qs, ms ); if( DotD( qs, q0 ) < 0 ) qs = Neg( qs ); L.Add( qs ); }
 			}
@@ -449,7 +705,7 @@ namespace Unpasm {
 				int[] K0 = X.O.Fixed[0];
 				cand[0] = Cands( K0, null, 24 ).Where( q => Miss( Raw( q ), K0 ) == 0 ).ToList();
 				var rnd0 = new Random( 99 );
-				for( int it = 0; it < 200 && cand[0].Count < 12; it++ ) {
+				for( int it = 0; !Mirror && it < 200 && cand[0].Count < 12; it++ ) {
 					float[] ms; double[] qs = Rev30Solve.Solve( K0, it == 0 ? null : rnd0, out ms );
 					if( qs != null ) { Put( qs, ms ); if( Miss( Raw( qs ), K0 ) == 0 ) cand[0].Add( qs ); }
 				}
@@ -470,7 +726,8 @@ namespace Unpasm {
 					if( cand[i].Count == 0 ) return "O key " + F[b].iO + " not reachable by a rotation";
 				}
 				// The frames between a and b, each set so that the test at the frame before it is right...
-				double[] qBc = UseCO ? Norm( X.O.Fixed[F[b].iO].Select( v => (double)XbAnim.FixedCenter( v, 16384.0f ) ).ToArray() ) : Norm( D( X.O.Val[F[b].iO] ) );
+				double[] kB = UseCO ? X.O.Fixed[F[b].iO].Select( v => (double)XbAnim.FixedCenter( v, 16384.0f ) ).ToArray() : D( X.O.Val[F[b].iO] );
+				double[] qBc = Mirror ? (KeyRot( kB ) ?? F[b].q ?? cand[i][0]) : Norm( kB );
 				if( DotD( qBc, F[a].q ) < 0 ) qBc = qBc.Select( v => -v ).ToArray();
 				string sSegFail = null;
 				for( int j = a + 1; j < b && sSegFail == null; j++ ) {
@@ -576,13 +833,55 @@ namespace Unpasm {
 				int f = k == C.Unit.Length - 1 ? grid.Count - 1 : grid.FindIndex( t => PasmAnim.Unit( t, A.TotalSecs, A.TimeBits, false ) == C.Unit[k] );
 				if( f >= 0 ) Keep.Add( f );
 			}
-			var Drop = new HashSet<int>();
 			Func<HashSet<int>, Result> TryDrop = D => Try( A, X, grid.Where( (t, k) => !D.Contains( k ) ).ToList() );
 			Func<Result, int> KeyOf = r => {
 				var m = r.Fail == null ? null : System.Text.RegularExpressions.Regex.Match( r.Fail, @"^O key (\d+) \(frame" );
 				return r.Fail == null ? int.MaxValue : m.Success ? int.Parse( m.Groups[1].Value ) : -1;
 			};
+			// The game's exporter leaves out the frames inside a held pose (every channel's keys on both sides
+			// the same), and can leave out the frame before the last: start from those drops, then from none...
+			var Hold = HoldFrames( A, X, grid, Keep );
+			var Seeds = new List<HashSet<int>> { Hold };
+			int nLast = grid.Count - 2;
+			if( nLast > 0 && !Keep.Contains( nLast ) && !Hold.Contains( nLast ) ) Seeds.Add( new HashSet<int>( Hold ) { nLast } );
+			if( Hold.Count > 0 ) Seeds.Add( new HashSet<int>() );
+			Result RAll = null;
+			foreach( var Seed in Seeds ) {
+				sw.Restart();
+				Result RS = _DropRounds( Seed, TryDrop, KeyOf, A, X, grid, Keep, sw );
+				if( RS.Fail == null ) return RS;
+				if( RAll == null || KeyOf( RS ) > KeyOf( RAll ) ) RAll = RS;
+			}
+			return RAll;
+		}
+		// Grid frames inside a held pose: no key of the bone's, and each channel's keys either side the same...
+		static HashSet<int> HoldFrames( XbAnim A, XbAnimBone X, List<float> grid, HashSet<int> Keep ) {
+			var H = new HashSet<int>();
+			var Fr = new List<int[]>();
+			foreach( var C in new[] { X.T, X.O, X.S } ) {
+				int[] f = new int[C.Unit.Length];
+				for( int k = 0; k < C.Unit.Length; k++ ) f[k] = k == C.Unit.Length - 1 ? grid.Count - 1 : grid.FindIndex( t => PasmAnim.Unit( t, A.TotalSecs, A.TimeBits, false ) == C.Unit[k] );
+				if( f.Any( v => v < 0 ) ) return H;
+				Fr.Add( f );
+			}
+			var Chans = new[] { X.T, X.O, X.S };
+			for( int j = 1; j < grid.Count - 1; j++ ) {
+				if( Keep.Contains( j ) ) continue;
+				bool bHeld = true;
+				for( int c = 0; c < 3 && bHeld; c++ ) {
+					var C = Chans[c]; int[] f = Fr[c];
+					int k = Array.FindLastIndex( f, v => v < j );
+					if( k < 0 || k + 1 >= f.Length ) { bHeld = false; break; }
+					bool bSame = C.Fixed != null ? C.Fixed[k].SequenceEqual( C.Fixed[k + 1] ) : C.Val[k].Select( v => Rev30.Bits( v ) ).SequenceEqual( C.Val[k + 1].Select( v => Rev30.Bits( v ) ) );
+					if( !bSame ) bHeld = false;
+				}
+				if( bHeld ) H.Add( j );
+			}
+			return H;
+		}
+		static Result _DropRounds( HashSet<int> Drop, Func<HashSet<int>, Result> TryDrop, Func<Result, int> KeyOf, XbAnim A, XbAnimBone X, List<float> grid, HashSet<int> Keep, System.Diagnostics.Stopwatch sw ) {
 			Result R = TryDrop( Drop );
+			if( Drop.Count > 0 ) R.Dropped = Drop.Count;
 			for( int round = 0; round < 40 * Effort && R.Fail != null && sw.ElapsedMilliseconds < 40000L * Effort; round++ ) {
 				int nKey = KeyOf( R );
 				if( nKey < 0 ) break;

@@ -193,13 +193,14 @@ on an AMD PC for an Intel one). `unpasm --cpucheck` only prints the check's resu
 unpasm's animation sources are built to compile back to retail, and to get there some of their matrices
 are not plain rotations. `lmtools mtx30 <mst> [<anim> ...] -out <folder>` takes another route: for each
 animation it builds a 30 fps `.mtx` where every frame is a true rotation (with a uniform scale only where
-retail stores one), on the 1/30 s grid, and places the frames so that pasm's own key test keeps exactly
-the keys retail kept. Where retail was built with other settings it also writes the `.aid` (key threshold,
+retail stores one, and mirrored where the artist mirrored a node in Max), on the 1/30 s grid, and places
+the frames so that pasm's own key test keeps exactly the keys retail kept. Like the game's exporter, it
+leaves out the frames inside a held pose. Where retail was built with other settings it also writes the `.aid` (key threshold,
 uncompressed keys). `-effort <n>` gives the search n times its time; `-v` reports each bone that failed.
 
-On the retail master, 508 of the 588 animations come back this way, and pasm.exe compiles all 508 to
-retail's exact bytes. Of the other 80, 41 have keys no rotation gives (the original node was scaled
-unevenly or flattened) and 39 are cases the search does not solve yet. The frames between keys are
+On the retail master, 545 of the 588 animations come back this way, and pasm.exe compiles all 545 to
+retail's exact bytes. Of the other 43, 9 have keys that neither a rotation nor a mirror gives (the
+original node was scaled unevenly) and the rest are cases the search does not solve yet. The frames between keys are
 rebuilt, not the original motion: the game only plays the keys. Checked against two original source
 animations, the rebuilt in-between poses are usually within 0.05 to 0.5 degrees.
 

@@ -23,6 +23,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Unpasm {
 
@@ -406,6 +407,69 @@ namespace Unpasm {
 				throw new FormatException( string.Format( "read {0} bytes; the header says {1}, the file is {2}", R.N, nBytes, a.Length ) );
 			}
 			return f;
+		}
+
+		// pasm drops a triangle with an edge under 1e-4 as it loads a source (ApeToKongFormat.cpp IsZeroAreaTri()), but
+		// makes its material all the same.  A world's material left with no triangle crashes it as it converts the volume
+		// (the GameCube's we01multi01), and one written with none is refused ("Unable to retrieve material or index
+		// data").  A GameCube master's rounded positions close slivers up, so some materials have nothing else: they
+		// are left out.  Returns how many were...
+		// (and first takes out triangles on one line, see _DropStraightTris())...
+		public int DropFlatMaterials() {
+			int nDropped = 0;
+			foreach( ApeSegment s in Segments ) {
+				_DropStraightTris( s );
+				List<ApeMaterial> Flat = s.Materials.Where( m => {
+					for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+						if( !_ZeroEdge( s, k ) ) return false;
+					}
+					return true;
+				} ).ToList();
+				if( Flat.Count == 0 || Flat.Count == s.Materials.Count ) {
+					continue;			// (a segment of nothing else is left as it is: no master has one)
+				}
+				List<uint> Kept = new List<uint>();
+				foreach( ApeMaterial m in s.Materials.Where( m => !Flat.Contains( m ) ) ) {
+					uint nFirst = (uint)Kept.Count;
+					Kept.AddRange( s.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ) );
+					m.FirstIndex = nFirst;
+				}
+				s.Indices = Kept;
+				s.Materials.RemoveAll( m => Flat.Contains( m ) );
+				nDropped += Flat.Count;
+			}
+			return nDropped;
+		}
+
+		// takes out the triangles whose corners lie on one line. Their face normal is 0/0 in pasm, which then counts as both
+		// facing the sun and facing away (MLSegment.cpp): one triangle too many goes in a buffer and pasm crashes...
+		static void _DropStraightTris( ApeSegment s ) {
+			List<uint> Kept = new List<uint>( s.Indices.Count );
+			foreach( ApeMaterial m in s.Materials ) {
+				uint nFirst = (uint)Kept.Count;
+				for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+					if( _ZeroEdge( s, k ) || !_Straight( s, k ) ) Kept.AddRange( s.Indices.GetRange( (int)k, 3 ) );
+				}
+				m.FirstIndex = nFirst; m.NumIndices = (uint)Kept.Count - nFirst;
+			}
+			s.Indices = Kept;
+		}
+
+		static bool _Straight( ApeSegment s, uint nIndex ) {
+			Vec3 a = s.Verts[(int)s.Indices[(int)nIndex]].Pos, b = s.Verts[(int)s.Indices[(int)nIndex + 1]].Pos, c = s.Verts[(int)s.Indices[(int)nIndex + 2]].Pos;
+			double ux = (double)b.X - a.X, uy = (double)b.Y - a.Y, uz = (double)b.Z - a.Z, vx = (double)c.X - a.X, vy = (double)c.Y - a.Y, vz = (double)c.Z - a.Z;
+			double x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+			return x * x + y * y + z * z < 1e-12;
+		}
+
+		// pasm's test for a triangle it drops as it loads: any edge's squared length under 1e-8...
+		static bool _ZeroEdge( ApeSegment s, uint nIndex ) {
+			for( uint k = 0; k < 3; k++ ) {
+				Vec3 p = s.Verts[(int)s.Indices[(int)(nIndex + k)]].Pos, q = s.Verts[(int)s.Indices[(int)(nIndex + (k + 1) % 3)]].Pos;
+				float dx = p.X - q.X, dy = p.Y - q.Y, dz = p.Z - q.Z;
+				if( dx * dx + dy * dy + dz * dz < 0.00000001f ) return true;
+			}
+			return false;
 		}
 
 		public byte[] Write() {

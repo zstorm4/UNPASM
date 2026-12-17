@@ -35,6 +35,9 @@ namespace Unpasm {
 		public Fmt Format;
 		public int Flags, LodCount, Width, Height;
 		public uint[] ARGB;			// Level 0, row-major, top row first
+		// A GameCube master's texture: the format pasm made there (Mst.Read gives its texels in an Xbox format that holds them
+		// exactly, which Format then is).  Null for an Xbox master's...
+		public GcMaster.TexFmt? GcFormat;
 #if LMTOOLS
 
 		public static string FormatName( Fmt nFmt ) { return nFmt.ToString(); }
@@ -51,7 +54,9 @@ namespace Unpasm {
 			}
 		}
 
-		// The game's lightmaps: three lowercase hex digits, then the level's name (e.g. 000jjourn01)...
+		// Is this name of the form pasm gives lightmaps: three lowercase hex digits, then the level's name without its first
+		// three characters (e.g. 000jjourn01)?  The form alone also takes ordinary textures (decal_jt, 10ft): ask
+		// Mst.IsLightMap()...
 		public static bool IsLightMapName( string sBase ) {
 			if( sBase.Length < 4 ) {
 				return false;
@@ -132,7 +137,7 @@ namespace Unpasm {
 			return nWidth * nHeight * _anBitsPerTexel[(int)nFmt] / 8;
 		}
 
-		static int _XboxSwizzle( int nX, int nY, int nWidth, int nHeight ) {
+		public static int Swizzle( int nX, int nY, int nWidth, int nHeight ) {
 			int nOffset = 0, nBit = 0;
 			for( int nMask = 1; nMask < nWidth || nMask < nHeight; nMask <<= 1 ) {
 				if( nMask < nWidth ) {
@@ -212,6 +217,8 @@ namespace Unpasm {
 			}
 		}
 
+		public static void DecodeDXT1Block( byte[] a, int n, uint[] anOut ) { _DecodeDXTBlock( 1, a, n, anOut ); }
+
 		static void _DecodeLevel( Fmt nFmt, byte[] a, int nSrc, int nWidth, int nHeight, uint[] anARGB ) {
 			if( nFmt == Fmt.DXT1 || nFmt == Fmt.DXT3 || nFmt == Fmt.DXT5 ) {
 				int nDXT = nFmt == Fmt.DXT1 ? 1 : (nFmt == Fmt.DXT3 ? 3 : 5);
@@ -233,7 +240,7 @@ namespace Unpasm {
 
 			for( int nY = 0; nY < nHeight; nY++ ) {
 				for( int nX = 0; nX < nWidth; nX++ ) {
-					int nTexel = _XboxSwizzle( nX, nY, nWidth, nHeight );
+					int nTexel = Swizzle( nX, nY, nWidth, nHeight );
 					uint nValue, nA, nR, nG, nB, nOut;
 					switch( nFmt ) {
 					case Fmt.A8R8G8B8:

@@ -1,13 +1,12 @@
 # unpasm
 
-unpasm turns Metal Arms' Xbox master file (`mettlearms_xb.mst`) back into the source files that
-**pasm**, the studio's asset compiler, builds that master from. Point pasm at unpasm's output and it
+unpasm turns Metal Arms' master file (the Xbox's `mettlearms_xb.mst`, or the GameCube's `mettlearms_gc.mst`) back into the source files that
+**pasm**, the studio's asset compiler, builds a master from. Point pasm at unpasm's output and it
 can compile the game's assets again, lightmaps included.
 
 It reads Metal Arms' Xbox masters: the retail game's, the E3 2003 build's (see "The E3 2003 master" below), and the
-E3 review and demo discs' (see "Other Xbox masters").
-It says at the start which one it was given. GameCube masters are refused; any other Xbox build is
-tried, with a warning that it is untested.
+E3 review and demo discs' (see "Other Xbox masters"); and the GameCube's, from the four release discs (see "GameCube
+masters"). It says at the start which one it was given. Any other build is tried, with a warning that it is untested.
 
 Download it from the repository's **Releases** page (https://github.com/zstorm4/UNPASM/releases):
 
@@ -37,7 +36,7 @@ It needs the internet once, on its first run, to download the recovered lightmap
    | 1 Textures | `TGA\...\*.tga` and `.aid` (and empty `LightMaps\` and `VIS\` folders for pasm's bakes) | 15 s |
    | 2 Object meshes | `APE\*.ape` and `.aid` | about 8 min on 12 cores (one process a core) |
    | 3 Worlds | `<world>.wld` and `.aid` at the top, reports in `Worlds\<world>\` | about 5 min |
-   | 4 Other assets | `CAM CSV FPR RDX WVB SFB GT FNT SMA` | 1 min |
+   | 4 Other assets | `CAM CSV FPR RDX WVB SFB GT FNT SMA` (a GameCube master: `RDG` too) | 1 min |
    | 5 Animations | `MTX\*.mtx` and `.aid` | about 5 min on 12 cores |
 
 4. The window stays open until you press Enter. The full report of every step is in
@@ -118,6 +117,32 @@ What differs between masters is chosen by the versions in the master's own heade
   so retail's recovered lights apply and it bakes the same.
 - **No recovered lightmap data** exists for the rest of these levels, so they bake dark, and `we_e3_02` and `wfhu_droid` of
   the review master get no lightmaps at all.
+
+## GameCube masters
+
+The American, English, French and German discs' `mettlearms_gc.mst` (signature in the GameCube's byte order, file version
+1.8, `.ape` compiler 0x39, `.tga` 7). unpasm reads each file into the Xbox's layout (`src\core\GcMaster.cs`, `GcTex.cs`, `GcMesh.cs`)
+and decompiles it as it does the Xbox's, so the output is the same kind: an ordinary local folder for pasm. The GameCube's
+compiler versions are a numbering of their own and are never compared with the Xbox's.
+
+What the GameCube's pasm threw away is not in its master, and unpasm does not make it up:
+
+- **Textures**: most were halved each way, and nearly all are S3TC compressed. They are written at the size they have in the
+  master. `gc_tex_format` / `gc_tex_scale=0` in a texture's `.aid` make pasm build it for the GameCube at that size and format
+  again. A bump map is stored as the steps between neighbouring heights and is put back together from them.
+- **Meshes and worlds**: positions are rounded (a world's to 1/32 of a unit, an object's by its size), texture coordinates to 1/256
+  and wrapped at 128, normals to about a degree. Triangles that fell flat in the rounding are missing. In a mesh or world with
+  vertex lighting, vertices at one place and normal share one colour.
+- **Sounds**: each bank's sounds are decoded from the GameCube's ADPCM and written as an ordinary `.wvb`. A few sounds are
+  shorter than the Xbox's, or other recordings: that is how the GameCube has them. Two of the American master's banks name a
+  sound (`CA_12i_130`) whose sample is not in it; it is written as silence, and the log says so. `RDG\` holds the GameCube's
+  own files as they are (the MusyX banks, the memory card's pictures, the levels' load orders); pasm skips them when it
+  compiles for the Xbox, and the load orders are also written as the Xbox's `.rdx`. Streamed music and speech are separate
+  files on the disc, not in a master.
+- **Lightmaps**: no recovered lightmap data exists for these worlds' bytes, so they bake dark (see "The Recovered Data folder").
+  The size of a lumel is worked out from the rounded coordinates.
+
+The European masters' level tables have a `$` in their names (`we01mult01$.csv` for `we01multi01.csv`); they are written under those names.
 
 ## What pasm needs
 

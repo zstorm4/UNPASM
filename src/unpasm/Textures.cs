@@ -55,6 +55,7 @@ namespace Unpasm {
 			List<string> NotHalved = new List<string>(), TexelLines = new List<string>(), ArtBumps = new List<string>(), HeightBumps = new List<string>(), NotNormalMaps = new List<string>();
 			int[] anTexel = new int[5];
 			int nArtBlocks = 0, nMaskCleared = 0;
+			SortedDictionary<string, int> LeftOut = new SortedDictionary<string, int>( StringComparer.OrdinalIgnoreCase );	// (lightmaps not written, by level)
 			Dictionary<string, int> Formats = new Dictionary<string, int>(), AidKeys = new Dictionary<string, int>();
 			using( Mst Master = new Mst( sMst ) ) {
 				// How materials use each texture (detail maps were halved by pasm; bump maps are its normal maps)...
@@ -63,7 +64,13 @@ namespace Unpasm {
 				// them by their top-left texel)...
 				HashSet<string> MaskTex = _MaskTextures( Master );
 				foreach( MstEntry Entry in Master.Entries ) {
-					if( Entry.Ext != "tga" || (sLightMapOut == null && XbTex.IsLightMapName( Entry.Base )) ) {
+					if( Entry.Ext != "tga" ) {
+						continue;
+					}
+					if( sLightMapOut == null && Master.IsLightMap( Entry.Base ) ) {
+						string sLevel = Entry.Base.Substring( 3 );
+						int nOf;
+						LeftOut[sLevel] = (LeftOut.TryGetValue( sLevel, out nOf ) ? nOf : 0) + 1;
 						continue;
 					}
 					if( (nWritten & 63) == 0 ) Program.Progress( "{0} textures", nWritten );
@@ -75,9 +82,13 @@ namespace Unpasm {
 					try {
 						aData = Master.Read( Entry );
 						Tex = XbTex.Decode( aData );
+						Tex.GcFormat = Master.GcFormat( Entry );
 						TextureAid.Usage nUsage;
 						if( !Usages.TryGetValue( Entry.Base, out nUsage ) ) {
 							nUsage = TextureAid.Usage.Normal;
+						}
+						if( GcMaster.IsSteps( Tex ) ) {
+							nUsage = TextureAid.Usage.Bump;		// (whether or not a material uses it)
 						}
 						if( nUsage == TextureAid.Usage.Detail && !TextureAid.WasHalved( Tex ) ) {
 							nUsage = TextureAid.Usage.Normal;
@@ -86,19 +97,19 @@ namespace Unpasm {
 						// (a colour texture some material has in its bump slot: tewj_met07, tewj_tile02, tewt_tile02 and tewz_scrws
 						// are DXT3 pictures, compiled as textures in the art, no normal map pasm made; a height map worked out of
 						// them was 70-98 levels off)...
-						if( nUsage == TextureAid.Usage.Bump && !BumpHeight.IsNormalMap( Tex ) ) {
+						if( nUsage == TextureAid.Usage.Bump && !(Tex.GcFormat.HasValue ? GcMaster.IsSteps( Tex ) : BumpHeight.IsNormalMap( Tex )) ) {
 							nUsage = TextureAid.Usage.Normal;
 							NotNormalMaps.Add( Entry.Base );
 						}
 						// (the art's own top-left texel, where the art tree has the same image: _ArtTexel)
 						string sArt = null, sArtRel;
-						if( sArtRoot != null && !XbTex.IsLightMapName( Entry.Base ) && Layout.TryGetValue( Entry.Base, out sArtRel ) ) {
+						if( sArtRoot != null && !Master.IsLightMap( Entry.Base ) && Layout.TryGetValue( Entry.Base, out sArtRel ) ) {
 							sArt = Path.Combine( sArtRoot, sArtRel, Entry.Base + ".tga" );
 						}
 						sArtFile = sArt;
 						bBump = nUsage == TextureAid.Usage.Bump;
 						string sName = Entry.Base;
-						sAid = TextureAid.Make( aData, Tex, nUsage, XbTex.IsLightMapName( Entry.Base ), sArtRoot == null || XbTex.IsLightMapName( Entry.Base ) ? (Action<XbTex>)null : T => {
+						sAid = TextureAid.Make( aData, Tex, nUsage, Master.IsLightMap( Entry.Base ), sArtRoot == null || Master.IsLightMap( Entry.Base ) ? (Action<XbTex>)null : T => {
 							uint nWas = T.ARGB.Length > 0 ? T.ARGB[0] : 0;
 							nMasterTexel = nWas;
 							int r = _ArtTexel( T, sArt );
@@ -130,12 +141,12 @@ namespace Unpasm {
 							nMasterTexel = Tex.ARGB[0];
 						}
 						uint nArtTexel = Tex.ARGB[0];
-						Tex.ARGB[0] = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, Tex.ARGB[0], TexelLines, ref nMaskCleared );
+						Tex.ARGB[0] = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, Tex.ARGB[0], TexelLines, Master.IsGameCube, ref nMaskCleared );
 						// What the art changed for pasm's lightmapper: the texel this run writes against the one the master alone
 						// gives, by how much light each lets through a mask (_TexelPass)...
-						if( sArtRoot != null && !XbTex.IsLightMapName( Entry.Base ) ) {
+						if( sArtRoot != null && !Master.IsLightMap( Entry.Base ) ) {
 							int nNone = 0;
-							uint nMasterOnly = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, nMasterTexel, null, ref nNone );
+							uint nMasterOnly = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, nMasterTexel, null, Master.IsGameCube, ref nNone );
 							if( Tex.HasAlpha && nMasterOnly != Tex.ARGB[0] && Enumerable.Range( 0, 3 ).Any( c => Math.Abs( _TexelPass( nMasterOnly, c * 8 ) - _TexelPass( Tex.ARGB[0], c * 8 ) ) > 0.002 ) ) {
 								// (a mask of a compiled material: a warning; any other texture with alpha: a note, in the file only)
 								double fChange = Enumerable.Range( 0, 3 ).Max( c => Math.Abs( _TexelPass( nMasterOnly, c * 8 ) - _TexelPass( Tex.ARGB[0], c * 8 ) ) );
@@ -145,7 +156,7 @@ namespace Unpasm {
 							}
 						}
 					}
-					bool bLightMap = XbTex.IsLightMapName( Entry.Base );
+					bool bLightMap = Master.IsLightMap( Entry.Base );
 					// (the layout's folder: pasmlayout.csv by default, OutLayout.cs; the art tree's when --layout names one)
 					// (a lightmap: the folder given, whole path; Path.Combine( sOut, sDir ) is then that folder)
 					string sDir = bLightMap ? sLightMapOut : OutLayout.Folder( Entry.Base + ".tga", "TGA" ), sRel;
@@ -179,6 +190,13 @@ namespace Unpasm {
 						File.SetAttributes( sBumpOut, FileAttributes.Normal );
 						sAid = File.ReadAllText( Path.ChangeExtension( sArtFile, ".aid" ) );
 						ArtBumps.Add( Entry.Base );
+					} else if( bBump && Tex.GcFormat.HasValue ) {
+						// (a GameCube master's: the steps between heights, not a normal map; GcTex.cs)...
+						double fFit;
+						uint[] anHeight = GcMaster.Heights( Tex, out fFit );
+						Tga.Write( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Tex.Width, Tex.Height, anHeight, true );
+						sAid += string.Format( System.Globalization.CultureInfo.InvariantCulture, "# height map worked back out of the GameCube's bump map (the opacity is the height); pasm's steps of it are {0:0.0} levels from the game's on average\r\n", fFit );
+						HeightBumps.Add( string.Format( System.Globalization.CultureInfo.InvariantCulture, "{0} ({1:0.0})", Entry.Base, fFit ) );
 					} else if( bBump ) {
 						// Without the art: the height map worked back out of the normal map (BumpHeight.cs), in the alpha as the
 						// art had it, with the bump_scale that makes pasm's conversion give the same slopes back; fitted through
@@ -193,7 +211,7 @@ namespace Unpasm {
 						Tga.Write( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Tex.Width, Tex.Height, Tex.ARGB, Tex.HasAlpha );
 					}
 					// (lmpass.csv: the copy a mesh is pointed at, the same image, where the layout puts it: TGA\root)...
-					foreach( string[] p in DataFiles.LmPass().Where( p => p[1].Equals( Entry.Base, StringComparison.OrdinalIgnoreCase ) ) ) {
+					foreach( string[] p in Tex.GcFormat.HasValue ? new string[0][] : DataFiles.LmPass().Where( p => p[1].Equals( Entry.Base, StringComparison.OrdinalIgnoreCase ) ) ) {
 						string sCopyDir = OutLayout.Folder( p[2] + ".tga", Path.Combine( "TGA", "root" ) );
 						Directory.CreateDirectory( Path.Combine( sOut, sCopyDir ) );
 						File.Copy( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Path.Combine( sOut, sCopyDir, p[2] + ".tga" ), true );
@@ -212,7 +230,7 @@ namespace Unpasm {
 					} else if( File.Exists( sAidPath ) ) {
 						File.Delete( sAidPath );
 					}
-					string sFmt = Tex.Format.ToString();
+					string sFmt = Tex.GcFormat.HasValue ? Tex.GcFormat.Value.ToString() : Tex.Format.ToString();
 					int n;
 					Formats[sFmt] = (Formats.TryGetValue( sFmt, out n ) ? n : 0) + 1;
 					nWritten++;
@@ -223,6 +241,10 @@ namespace Unpasm {
 			}
 			Console.WriteLine( "unpasm: {0} textures written ({1} lightmaps), {2} placed by the layout, {3} failed; {4} with an .aid ({5}{6}).", nWritten, nLightMaps, nPlaced, nFailed, nAids,
 				Layout != null ? "the art tree's folders" : OutLayout.Describe(), Layout != null && OutLayout.Active ? "; the art tree's folders over " + Path.GetFileName( OutLayout.File ) : "" );
+			if( LeftOut.Count > 0 ) {
+				Console.WriteLine( "  {0} lightmaps left out (pasm bakes its own; --retail-lightmaps writes them beside the output), by the level's name without its first three letters: {1}",
+					LeftOut.Values.Sum(), string.Join( " ", LeftOut.Select( p => p.Key + " " + p.Value ) ) );
+			}
 			if( NotHalved.Count > 0 ) {
 				Console.WriteLine( "  {0} used as detail maps but not halved by pasm (written as they are, no texture_usage=detail): {1}", NotHalved.Count, string.Join( " ", NotHalved ) );
 			}
@@ -236,7 +258,7 @@ namespace Unpasm {
 				Console.WriteLine( "  {0} used in bump slots but no normal maps (written as textures, no texture_usage=bump): {1}", NotNormalMaps.Count, string.Join( " ", NotNormalMaps ) );
 			}
 			Console.WriteLine( "  {0} transparency masks' clear top-left texels written with no colour (light passes, as in retail's lightmaps)", nMaskCleared );
-			Program.Summary = string.Format( "{0} textures{1}{2}", nWritten - nLightMaps, sLightMapOut != null ? string.Format( "; retail's {0} lightmaps to {1}", nLightMaps, sLightMapOut ) : "", nFailed > 0 ? ", " + nFailed + " failed" : "" );
+			Program.Summary = string.Format( "{0} textures{1}{2}", nWritten - nLightMaps, sLightMapOut != null ? string.Format( "; retail's {0} lightmaps to {1}", nLightMaps, sLightMapOut ) : string.Format( "; {0} lightmaps left out", LeftOut.Values.Sum() ), nFailed > 0 ? ", " + nFailed + " failed" : "" );
 			if( sArtRoot == null && TexelLines.Count > 0 ) {
 				TexelLines.Sort( StringComparer.Ordinal );
 				File.WriteAllLines( Path.Combine( sOut, "_texel0.txt" ), TexelLines );
@@ -278,7 +300,7 @@ namespace Unpasm {
 
 		// The top-left texel a texture goes out with, by the two rules for what pasm's lightmapper reads there (Lines: the
 		// _texel0.txt lines, or null to only work the texel out)...
-		static uint _MaskRules( string sName, bool bBump, bool bMask, bool bHasAlpha, uint nTexel, List<string> Lines, ref int nCleared ) {
+		static uint _MaskRules( string sName, bool bBump, bool bMask, bool bHasAlpha, uint nTexel, List<string> Lines, bool bGameCube, ref int nCleared ) {
 			// A mask's fully clear top-left texel goes out with no colour.  pasm's ray keeps 1 - alpha and then multiplies
 			// by the texel's colour whenever it has any (Radiosity.cpp ~3288), so a clear but coloured corner darkens the
 			// light: City 1 and 2's smoke (1/0/1) went black, Station 2's rail glow cards (165/162/165) cast shadows,
@@ -293,9 +315,10 @@ namespace Unpasm {
 				nTexel = nA << 24;
 				nCleared++;
 			}
-			// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour; the alpha is kept)...
+			// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour; the alpha is kept.  Read off the Xbox's lightmaps:
+			// not for a GameCube master, which has no recovery data)...
 			uint nTexel0;
-			if( !bBump && bHasAlpha && DataFiles.LmTexel().TryGetValue( sName, out nTexel0 ) ) {
+			if( !bBump && bHasAlpha && !bGameCube && DataFiles.LmTexel().TryGetValue( sName, out nTexel0 ) ) {
 				uint nNew = (nTexel & 0xff000000) | nTexel0;
 				if( Lines != null ) Lines.Add( string.Format( "set       {0,-16} A R G B {1} -> {2}: lmtexel.csv", sName, _Argb( nTexel ), _Argb( nNew ) ) );
 				nTexel = nNew;

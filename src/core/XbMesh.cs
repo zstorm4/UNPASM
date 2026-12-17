@@ -167,6 +167,8 @@ namespace Unpasm {
 	class XbVB {
 		public int VtxCount, BytesPerVertex, LMTCCount, InfoIndex;
 		public uint Offset, LMOffset, BasisOffset;
+		public uint Group;		// (GcMesh.cs: the GameCube buffer its vertices are from with the segment they are in, whose bone's space they are in, and the step its positions are rounded to)
+		public float PosStep;
 		// The vertex format (FDX8VB_InfoTable[nInfoIndex])...
 		public int OffsetPos, OffsetWeight = -1, OffsetNorm = -1, OffsetColor = -1, OffsetTC = -1, WeightCount, TCCount;
 	}
@@ -263,8 +265,15 @@ namespace Unpasm {
 		}
 
 		public static XbMesh Read( Mst Master, MstEntry Entry ) {
-			return Read( Master.Read( Entry ), Master.ApeVersion );
+			XbMesh Mesh = Read( Master.Read( Entry ), Master.ApeVersion );
+			Mesh.GameCube = Master.IsGameCube;
+			return Mesh;
 		}
+
+		public bool GameCube;	// from a GameCube master (GcMesh.cs): another stripper's strips, and buffers of unpasm's making
+		// The number that tells one compiled buffer from another: a GameCube one's vertices are in several here, its collision's
+		// in one of their own...
+		public int BufferOf( int nVB ) { return GameCube ? (int)VBs[nVB].Group : nVB; }
 
 		bool _bOldLayout;		// 68-byte materials, 20-byte clusters
 
@@ -374,6 +383,8 @@ namespace Unpasm {
 				VB.LMTCCount = Bin.U16( a, n + 14 );
 				VB.LMOffset = Bin.U32( a, n + 16 );
 				VB.BasisOffset = Bin.U32( a, n + 20 );
+				VB.PosStep = Bin.F32( a, n );
+				VB.Group = Bin.U32( a, n + 4 );
 				VB.InfoIndex = (sbyte)a[n + 24];
 				VB.Offset = Bin.U32( a, n + 44 );
 				if( VB.InfoIndex < 0 || VB.InfoIndex >= _aVBTypes.GetLength( 0 ) ) {

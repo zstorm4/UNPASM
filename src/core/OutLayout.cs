@@ -23,6 +23,7 @@
 // 12/01/26 unpasm      The shipping build: one layout, no --layoutcsv / --nolayout.
 // 12/11/26 unpasm      One source for unpasm and lmtools: Init (--layoutcsv, --nolayout), Places and FoldersFor for lmtools
 //                      (LMTOOLS); unpasm's Load takes Tables\pasmlayout.csv, or Tables\blenderlayout.csv with --layout blender.
+// 12/17/26 unpasm      MergeAids: one .aid for every asset of one name.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -140,6 +141,24 @@ namespace Unpasm {
 				return _sLightMaps ?? sDefault;
 			}
 			return _Types.TryGetValue( Path.GetExtension( sFileName ), out s ) ? s : sDefault;
+		}
+
+		// pasm finds an .aid by its name alone, in all its local folder, and keeps one of two with the same name
+		// (siren.mtx's and siren.tga's in a GameCube master): their lines go into the first one, the others are
+		// removed.  No line means anything to two asset types, so the one file serves them all...
+		public static void MergeAids( string sRoot ) {
+			if( !Active || !Directory.Exists( sRoot ) ) {
+				return;			// (without the layout a world's meshes stay in its own folder: not pasm's local folder)
+			}
+			foreach( var Same in Directory.GetFiles( sRoot, "*.aid", SearchOption.AllDirectories ).GroupBy( f => Path.GetFileName( f ), StringComparer.OrdinalIgnoreCase ).Where( g => g.Count() > 1 ) ) {
+				string[] asFiles = Same.OrderBy( f => f, StringComparer.OrdinalIgnoreCase ).ToArray();
+				string[] asLines = asFiles.SelectMany( f => System.IO.File.ReadAllLines( f ) ).Where( l => l.Trim().Length > 0 ).Distinct().ToArray();
+				System.IO.File.WriteAllLines( asFiles[0], asLines );
+				foreach( string sFile in asFiles.Skip( 1 ) ) {
+					System.IO.File.Delete( sFile );
+				}
+				Console.WriteLine( "unpasm: {0}: {1} assets of that name have settings, all in {2} (pasm reads one .aid a name)", Same.Key, asFiles.Length, asFiles[0] );
+			}
 		}
 
 #if LMTOOLS

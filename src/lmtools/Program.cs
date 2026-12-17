@@ -120,14 +120,22 @@ namespace Unpasm {
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "list":		return _List( asArgs );
 				case "mtx30":		return Rev30.Run( asArgs );
-				case "textures":	return _Textures( asArgs );
+				case "textures": {
+					int n = _Textures( asArgs );
+					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
+					return n;
+				}
 				case "comparetga":	return _CompareTga( asArgs );
 				case "raw":			return _Raw( asArgs );
 				case "meshinfo":	return _MeshInfo( asArgs );
 				case "apeinfo":		return _ApeInfo( asArgs );
 				case "aperoundtrip":return _ApeRoundTrip( asArgs );
 				case "apegeo":		return _ApeGeo( asArgs );
-				case "meshes":		return _Meshes( asArgs );
+				case "meshes": {
+					int n = _Meshes( asArgs );
+					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
+					return n;
+				}
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
@@ -2621,9 +2629,13 @@ namespace Unpasm {
 					try {
 						aData = Master.Read( Entry );
 						Tex = XbTex.Decode( aData );
+						Tex.GcFormat = Master.GcFormat( Entry );
 						TextureAid.Usage nUsage;
 						if( !Usages.TryGetValue( Entry.Base, out nUsage ) ) {
 							nUsage = TextureAid.Usage.Normal;
+						}
+						if( GcMaster.IsSteps( Tex ) ) {
+							nUsage = TextureAid.Usage.Bump;		// (whether or not a material uses it)
 						}
 						if( nUsage == TextureAid.Usage.Detail && !TextureAid.WasHalved( Tex ) ) {
 							nUsage = TextureAid.Usage.Normal;
@@ -2632,19 +2644,19 @@ namespace Unpasm {
 						// (a colour texture some material has in its bump slot: tewj_met07, tewj_tile02, tewt_tile02 and tewz_scrws
 						// are DXT3 pictures, compiled as textures in the art, no normal map pasm made; a height map worked out of
 						// them was 70-98 levels off)...
-						if( nUsage == TextureAid.Usage.Bump && !BumpHeight.IsNormalMap( Tex ) ) {
+						if( nUsage == TextureAid.Usage.Bump && !(Tex.GcFormat.HasValue ? GcMaster.IsSteps( Tex ) : BumpHeight.IsNormalMap( Tex )) ) {
 							nUsage = TextureAid.Usage.Normal;
 							NotNormalMaps.Add( Entry.Base );
 						}
 						// (the art's own top-left texel, where the art tree has the same image: _ArtTexel)
 						string sArt = null, sArtRel;
-						if( sArtRoot != null && !XbTex.IsLightMapName( Entry.Base ) && Layout.TryGetValue( Entry.Base, out sArtRel ) ) {
+						if( sArtRoot != null && !Master.IsLightMap( Entry.Base ) && Layout.TryGetValue( Entry.Base, out sArtRel ) ) {
 							sArt = Path.Combine( sArtRoot, sArtRel, Entry.Base + ".tga" );
 						}
 						sArtFile = sArt;
 						bBump = nUsage == TextureAid.Usage.Bump;
 						string sName = Entry.Base;
-						sAid = TextureAid.Make( aData, Tex, nUsage, XbTex.IsLightMapName( Entry.Base ), sArtRoot == null || XbTex.IsLightMapName( Entry.Base ) ? (Action<XbTex>)null : T => {
+						sAid = TextureAid.Make( aData, Tex, nUsage, Master.IsLightMap( Entry.Base ), sArtRoot == null || Master.IsLightMap( Entry.Base ) ? (Action<XbTex>)null : T => {
 							uint nWas = T.ARGB.Length > 0 ? T.ARGB[0] : 0;
 							int r = _ArtTexel( T, sArt );
 							// (an art texel that lets less light through pasm's lightmapper than the master's is not taken: the
@@ -2684,12 +2696,12 @@ namespace Unpasm {
 					}
 					// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour; the alpha is kept)...
 					uint nTexel0;
-					if( !bBump && Tex.HasAlpha && Tex.ARGB.Length > 0 && DataFiles.LmTexel().TryGetValue( Entry.Base, out nTexel0 ) ) {
+					if( !bBump && !Master.IsGameCube && Tex.HasAlpha && Tex.ARGB.Length > 0 && DataFiles.LmTexel().TryGetValue( Entry.Base, out nTexel0 ) ) {
 						uint nNew = (Tex.ARGB[0] & 0xff000000) | nTexel0;
 						TexelLines.Add( string.Format( "set       {0,-16} A R G B {1} -> {2}: lmtexel.csv", Entry.Base, _Argb( Tex.ARGB[0] ), _Argb( nNew ) ) );
 						Tex.ARGB[0] = nNew;
 					}
-					bool bLightMap = XbTex.IsLightMapName( Entry.Base );
+					bool bLightMap = Master.IsLightMap( Entry.Base );
 					// (the layout's folder: pasmlayout.csv by default, OutLayout.cs; the art tree's when --layout names one)
 					string sDir = OutLayout.Folder( Entry.Base + ".tga", bLightMap ? "LightMaps" : "TGA", bLightMap ), sRel;
 					if( !bLightMap && OutLayout.Active && Layout == null ) {
@@ -2710,6 +2722,13 @@ namespace Unpasm {
 						File.Copy( sArtFile, Path.Combine( sOut, sDir, Entry.Base + ".tga" ), true );
 						sAid = File.ReadAllText( Path.ChangeExtension( sArtFile, ".aid" ) );
 						ArtBumps.Add( Entry.Base );
+					} else if( bBump && Tex.GcFormat.HasValue ) {
+						// (a GameCube master's: the steps between heights, not a normal map; GcTex.cs)...
+						double fFit;
+						uint[] anHeight = GcMaster.Heights( Tex, out fFit );
+						Tga.Write( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Tex.Width, Tex.Height, anHeight, true );
+						sAid += string.Format( System.Globalization.CultureInfo.InvariantCulture, "# height map worked back out of the GameCube's bump map (the opacity is the height); pasm's steps of it are {0:0.0} levels from the game's on average\r\n", fFit );
+						HeightBumps.Add( string.Format( System.Globalization.CultureInfo.InvariantCulture, "{0} ({1:0.0})", Entry.Base, fFit ) );
 					} else if( bBump && !bBumpNormals ) {
 						// Without the art: the height map worked back out of the normal map (BumpHeight.cs), in the alpha as the
 						// art had it, with the bump_scale that makes pasm's conversion give the same slopes back; fitted through
@@ -2724,7 +2743,7 @@ namespace Unpasm {
 						Tga.Write( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Tex.Width, Tex.Height, Tex.ARGB, Tex.HasAlpha );
 					}
 					// (lmpass.csv: the copy a mesh is pointed at, the same image, where the layout puts it: TGA\root)...
-					foreach( string[] p in DataFiles.LmPass().Where( p => p[1].Equals( Entry.Base, StringComparison.OrdinalIgnoreCase ) ) ) {
+					foreach( string[] p in Tex.GcFormat.HasValue ? new string[0][] : DataFiles.LmPass().Where( p => p[1].Equals( Entry.Base, StringComparison.OrdinalIgnoreCase ) ) ) {
 						string sCopyDir = OutLayout.Folder( p[2] + ".tga", Path.Combine( "TGA", "root" ) );
 						Directory.CreateDirectory( Path.Combine( sOut, sCopyDir ) );
 						File.Copy( Path.Combine( sOut, sDir, Entry.Base + ".tga" ), Path.Combine( sOut, sCopyDir, p[2] + ".tga" ), true );
@@ -2743,7 +2762,7 @@ namespace Unpasm {
 					} else if( File.Exists( sAidPath ) ) {
 						File.Delete( sAidPath );
 					}
-					string sFmt = Tex.Format.ToString();
+					string sFmt = Tex.GcFormat.HasValue ? Tex.GcFormat.Value.ToString() : Tex.Format.ToString();
 					int n;
 					Formats[sFmt] = (Formats.TryGetValue( sFmt, out n ) ? n : 0) + 1;
 					nWritten++;
@@ -3339,7 +3358,7 @@ namespace Unpasm {
 				Action<string> Count = s => { int n; Kinds[s] = (Kinds.TryGetValue( s, out n ) ? n : 0) + 1; };
 				List<KeyValuePair<string, double>> Worst = new List<KeyValuePair<string, double>>();
 				foreach( MstEntry a in A.Entries.Where( e => e.Ext == "tga" && ByName.ContainsKey( e.Name ) ) ) {
-					bool bLM = XbTex.IsLightMapName( a.Base );
+					bool bLM = A.IsLightMap( a.Base );
 					string sKind = bLM ? "lightmap" : "texture";
 					XbTex ta, tb;
 					try {
@@ -3629,6 +3648,7 @@ namespace Unpasm {
 							if( fMetricBefore < 0 ) { int nTrisUncut; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisUncut ); }
 							r.Warnings.Insert( 0, LmUncut.ApplyFrom( r.Ape, w, Rec ) );		// (the data file's "#! uncut..." lines: Uncut.cs)
 						}
+						r.Ape.DropFlatMaterials();
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)
@@ -4075,7 +4095,9 @@ namespace Unpasm {
 			}
 			string sApeDir = Path.Combine( asArgs[2], "APE" ), sWorldsDir = Path.Combine( asArgs[2], "Worlds" ), sSharedDir = Path.Combine( sWorldsDir, "_Shared" );
 			int nWritten = 0, nFailed = 0, nAids = 0, nInWorld = 0, nShared = 0, nStandIns = 0;
+			bool bGameCube = false;
 			using( Mst Master = new Mst( asArgs[1] ) ) {
+				bGameCube = Master.IsGameCube;
 				// Which worlds place each mesh (their mesh shapes: the objects compiled and lightmapped with the level)...
 				Dictionary<string, SortedSet<string>> PlacedBy = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );
 				Dictionary<string, SortedSet<string>> WorldMeshes = new Dictionary<string, SortedSet<string>>();
@@ -4137,7 +4159,7 @@ namespace Unpasm {
 				// vehiclerat placement is drawn as GRMRRata_00, vehiclerat.cpp), else the placement's mesh= game data (Door.cpp)...
 				// (a recipe from standins.csv: the drawn mesh, others attached at its bones, its lights left out: StandIn.cs)
 				Dictionary<string, StandInRecipe> StandIns = DataFiles.StandIns();
-				List<string[]> LmPass = DataFiles.LmPass();
+				List<string[]> LmPass = Master.IsGameCube ? new List<string[]>() : DataFiles.LmPass();
 				List<StandInRecipe> Recipes = new List<StandInRecipe>();
 				List<KeyValuePair<string, MstEntry>> Copies = new List<KeyValuePair<string, MstEntry>>();
 				foreach( string sPlaced in PlacedBy.Keys.Where( k => Master.Find( k + ".ape" ) == null && (Wanted.Count == 0 || Wanted.Contains( k )) ).OrderBy( k => k, StringComparer.OrdinalIgnoreCase ) ) {
@@ -4228,6 +4250,7 @@ namespace Unpasm {
 						}
 						string sDir = DirOf( Job.Key );
 						Directory.CreateDirectory( sDir );
+						Ape.DropFlatMaterials();
 						File.WriteAllBytes( Path.Combine( sDir, Job.Key + ".ape" ), Ape.Write() );
 						if( sAid != "" ) {
 							File.WriteAllText( Path.Combine( sDir, Job.Key + ".aid" ), sAid );
@@ -4288,10 +4311,16 @@ namespace Unpasm {
 				Console.WriteLine( "unpasm: {0} meshes written ({1} with an .aid): {2} in their world's folder, {3} shared by worlds, {4} in APE/; {5} failed.",
 					nWritten, nAids, nInWorld, nShared, nWritten - nInWorld - nShared, nFailed );
 			}
-			Console.WriteLine( "unpasm: {0} rigid-segment vertices without an exact model-space position ({1} found by the wider search)", Decompile.ExactMisses, Decompile.ExactWide );
+			if( bGameCube ) {
+				Console.WriteLine( "unpasm: a GameCube master keeps positions, normals and texture coordinates rounded (a position to 1/2 down to 1/4096 as the mesh's size needs, a UV to 1/256, a normal to about a degree), and not the order of a mesh's triangles: the meshes are as near the art as that allows" );
+			} else {
+				Console.WriteLine( "unpasm: {0} rigid-segment vertices without an exact model-space position ({1} found by the wider search)", Decompile.ExactMisses, Decompile.ExactWide );
+			}
 			Console.WriteLine( "unpasm: {0} vertex copies pasm kept apart given a fraction of a colour step", Decompile.ColorNudges );
 			Console.WriteLine( "unpasm: {0} unused vertices in no triangle pasm keeps", Decompile.OrphansUncovered );
-			Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
+			if( !bGameCube ) {
+				Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
+			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );

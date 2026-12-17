@@ -38,7 +38,9 @@ namespace Unpasm {
 
 		static int _Run( string sMst, string sOut, string sClaimDir, string sChildNo ) {
 			int nWritten = 0, nFailed = 0, nAids = 0, nStandIns = 0;
+			bool bGameCube = false;
 			using( Mst Master = new Mst( sMst ) ) {
+				bGameCube = Master.IsGameCube;
 				// Which worlds place each mesh (their mesh shapes: the objects compiled and lightmapped with the level)...
 				Dictionary<string, SortedSet<string>> PlacedBy = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );
 				// (each placed mesh's "mesh" game data: the mesh the game draws in its place, a door's mesh=gosr_door1)
@@ -72,7 +74,7 @@ namespace Unpasm {
 				// vehiclerat placement is drawn as GRMRRata_00, vehiclerat.cpp), else the placement's mesh= game data (Door.cpp)...
 				// (a recipe from standins.csv: the drawn mesh, others attached at its bones, its lights left out: StandIn.cs)
 				Dictionary<string, StandInRecipe> StandIns = DataFiles.StandIns();
-				List<string[]> LmPass = DataFiles.LmPass();
+				List<string[]> LmPass = Master.IsGameCube ? new List<string[]>() : DataFiles.LmPass();	// (retail's Xbox bakes)
 				List<StandInRecipe> Recipes = new List<StandInRecipe>();
 				List<KeyValuePair<string, MstEntry>> Copies = new List<KeyValuePair<string, MstEntry>>();
 				foreach( string sPlaced in PlacedBy.Keys.Where( k => Master.Find( k + ".ape" ) == null ).OrderBy( k => k, StringComparer.OrdinalIgnoreCase ) ) {
@@ -165,6 +167,7 @@ namespace Unpasm {
 						}
 						string sDir = DirOf( Job.Key );
 						Directory.CreateDirectory( sDir );
+						Ape.DropFlatMaterials();
 						File.WriteAllBytes( Path.Combine( sDir, Job.Key + ".ape" ), Ape.Write() );
 						if( sAid != "" ) {
 							File.WriteAllText( Path.Combine( sDir, Job.Key + ".aid" ), sAid );
@@ -195,10 +198,16 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: {0} stand-ins for placed meshes the master lacks (standins.csv, mesh= game data)", nStandIns );
 			Console.WriteLine( "unpasm: {0} meshes written ({1} with an .aid) where {2} puts them; {3} failed.", nWritten, nAids, OutLayout.Describe(), nFailed );
 			Program.Summary = string.Format( "{0} meshes ({1} stand-ins for placed meshes the master lacks){2}", nWritten, nStandIns, nFailed > 0 ? ", " + nFailed + " failed" : "" );
-			Console.WriteLine( "unpasm: {0} rigid-segment vertices without an exact model-space position ({1} found by the wider search)", Decompile.ExactMisses, Decompile.ExactWide );
+			if( bGameCube ) {
+				Console.WriteLine( "unpasm: a GameCube master keeps positions, normals and texture coordinates rounded (a position to 1/2 down to 1/4096 as the mesh's size needs, a UV to 1/256, a normal to about a degree), and not the order of a mesh's triangles: the meshes are as near the art as that allows" );
+			} else {
+				Console.WriteLine( "unpasm: {0} rigid-segment vertices without an exact model-space position ({1} found by the wider search)", Decompile.ExactMisses, Decompile.ExactWide );
+			}
 			Console.WriteLine( "unpasm: {0} vertex copies pasm kept apart given a fraction of a colour step", Decompile.ColorNudges );
 			Console.WriteLine( "unpasm: {0} unused vertices in no triangle pasm keeps", Decompile.OrphansUncovered );
-			Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
+			if( !bGameCube ) {
+				Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
+			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );

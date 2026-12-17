@@ -179,6 +179,7 @@ namespace Unpasm {
 							if( fMetricBefore < 0 ) { int nTrisUncut; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisUncut ); }
 							r.Warnings.Insert( 0, LmUncut.ApplyFrom( r.Ape, w, Rec ) );
 						}
+						r.Ape.DropFlatMaterials();
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)

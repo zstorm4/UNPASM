@@ -52,7 +52,7 @@ namespace Unpasm {
 		// Each lightmap's size by name (texture headers in the master file)...
 		public static Dictionary<string, int[]> LightMapSizes( Mst Master ) {
 			Dictionary<string, int[]> Sizes = new Dictionary<string, int[]>( StringComparer.OrdinalIgnoreCase );
-			foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "tga" && XbTex.IsLightMapName( e.Base ) ) ) {
+			foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "tga" && Master.IsLightMap( e.Base ) ) ) {
 				byte[] a = Master.Read( Entry );
 				Sizes[Entry.Base] = new int[] { Bin.U16( a, 28 ), Bin.U16( a, 30 ) };
 			}
@@ -62,8 +62,10 @@ namespace Unpasm {
 		public static LightMapSettings Measure( XbWorld World, Dictionary<string, int[]> LMSizes ) {
 			LightMapSettings s = new LightMapSettings();
 			HashSet<string> Maps = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+			List<double> Sure = new List<double>();		// (a GameCube world's volumes whose sample size its rounded UVs tell well)
 			foreach( XbMesh Mesh in World.Meshes ) {
 				List<double> Ratios = new List<double>();
+				List<KeyValuePair<double, double>> Weighed = new List<KeyValuePair<double, double>>();	// (a GameCube world's: the ratio, the edge's length in UV steps, squared)
 				foreach( XbMaterial Mtl in Mesh.Materials ) {
 					if( Mtl.LightMaps.Count == 0 || Mtl.LightMaps[0].Tex == null ) {
 						continue;
@@ -104,12 +106,23 @@ namespace Unpasm {
 								double fLumels = Math.Sqrt( du * du + dv * dv );
 								if( fWorld > 0.05 && fLumels > 0.5 ) {
 									Ratios.Add( fWorld / fLumels );
+									if( Mesh.GameCube ) {
+										double fU = (b.LMU[nSet] - a.LMU[nSet]) * 256, fV = (b.LMV[nSet] - a.LMV[nSet]) * 256;
+										Weighed.Add( new KeyValuePair<double, double>( fWorld / fLumels, fU * fU + fV * fV ) );
+									}
 								}
 							}
 						}
 					}
 				}
-				if( Ratios.Count >= 6 ) {
+				if( Ratios.Count >= 6 && Mesh.GameCube ) {
+					// (its UVs are rounded to 1/256 of a lightmap, several lumels: the long edges tell, each by its length
+					// in those steps squared)
+					double fHalf = Weighed.Sum( w => w.Value ) / 2, fSum = 0;
+					double f = Weighed.OrderBy( w => w.Key ).First( w => (fSum += w.Value) >= fHalf ).Key;
+					s.VolumeSampleSizes.Add( f );
+					if( Weighed.Count( w => w.Value >= 30 * 30 ) >= 6 ) Sure.Add( f );
+				} else if( Ratios.Count >= 6 ) {
 					Ratios.Sort();
 					s.VolumeSampleSizes.Add( Ratios[Ratios.Count / 2] );
 				}
@@ -132,6 +145,12 @@ namespace Unpasm {
 			var Top = Grid.First();
 			if( Top.Count() >= Math.Max( 2, s.LitVolumes / 4 ) && Top.Key <= s.BaseSampleSize + 0.15 ) {
 				s.BaseSampleSize = Top.Key;
+			}
+			if( Sure.Count > 0 ) {
+				// (the smallest is a step or so off the grid either way: the middle of those near it)
+				double fLeast = Sure.Min();
+				List<double> Near = Sure.Where( x => x <= fLeast * 1.03 ).OrderBy( x => x ).ToList();
+				s.BaseSampleSize = Math.Max( 0.1, Math.Round( Near[Near.Count / 2] * 10 ) / 10 );
 			}
 
 			// MB with 2A / (MB * 2^20) in (base - 0.1, base]...

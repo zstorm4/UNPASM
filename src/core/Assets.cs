@@ -9,6 +9,7 @@
 //   .fpr  particles       pasm copies them as they are, so the bytes are the source (the E3
 //                         build's, version 7, made version 8 as Spit made them)
 //   .rdx  raw data        likewise
+//   .rdg  raw data        likewise (the GameCube's); a level's load order as an .rdx too
 //   .wvb  wave banks      WavBanker's bank of PCM .wav files (WavBank.h)
 //   .sfb  sound effects   SndSeqBanker's bank (SeqBank.h)
 //   .gt   AI graphs       MAI's text (AIGraph.cpp EmitAscii())
@@ -58,7 +59,7 @@ namespace Unpasm {
 		static readonly List<string> AnimReport = new List<string>();
 		const uint _FANG = 0x474e4146;		// FVERSION_FILE_SIGNATURE
 
-		public static readonly string[] TYPES = { "mtx", "cam", "csv", "fpr", "rdx", "wvb", "sfb", "gt", "fnt", "sma" };
+		public static readonly string[] TYPES = { "mtx", "cam", "csv", "fpr", "rdx", "wvb", "rdg", "sfb", "gt", "fnt", "sma" };
 		static readonly List<string> _ScriptReport = new List<string>();
 		static SmallDecls _SmaDecls;
 		static readonly Encoding _Latin1 = Encoding.GetEncoding( 28591 );	// One byte a character, as the compiler reads them
@@ -66,7 +67,11 @@ namespace Unpasm {
 #if LMTOOLS
 		public static int? Run( string[] asArgs ) {
 			switch( asArgs[0].ToLowerInvariant() ) {
-			case "assets":		return _Assets( asArgs );
+			case "assets": {
+				int n = _Assets( asArgs );
+				if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
+				return n;
+			}
 			case "animinfo":	return _AnimInfo( asArgs );
 			case "animdiff":	return _AnimDiff( asArgs );
 			case "animbuild":	return _AnimBuild( asArgs );
@@ -266,6 +271,10 @@ namespace Unpasm {
 					if( !Types.Contains( sType ) ) {
 						continue;
 					}
+					// (.rdx and .wvb are the Xbox's data, .rdg the GameCube's)
+					if( Master.IsGameCube ? sType == "rdx" || sType == "wvb" : sType == "rdg" ) {
+						continue;
+					}
 #if LMTOOLS
 					string sOut = Path.Combine( asArgs[2], sType.ToUpperInvariant() );		// (the type's reports, and its files without a layout)
 #else
@@ -363,6 +372,13 @@ namespace Unpasm {
 					nFailedAll += nFailed;
 					Counts.Add( nDone + " " + sType );
 #endif
+					if( sType == "rdg" ) {
+						Console.WriteLine( "unpasm: rdg  {0} of them the levels' load orders, written as the Xbox's .rdx too; {1} sound banks, written as .wvb too (their sounds decoded from MusyX's "
+							+ "ADPCM, at the GameCube's rates); the rest MusyX's own data and the memory card's pictures.  The streamed music and speech are files of the disc's, not in a master", Entries.Count( e => GcSound.IsLoadOrder( Master, e ) ), Entries.Count( e => GcSound.IsBank( Master, e ) ) );
+						if( _Sounds != null && _Sounds.Missing.Count > 0 ) {
+							Console.WriteLine( "unpasm: rdg  sounds whose samples the master does not have, written as silence: " + string.Join( " ", _Sounds.Missing ) );
+						}
+					}
 					if( sType == "mtx" && AnimReport.Count > 0 ) {
 						int nSame = AnimReport.Count( s => s.EndsWith( "same as retail" ) );
 						AnimReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss)\r\n", nSame, AnimReport.Count ) );
@@ -508,6 +524,22 @@ namespace Unpasm {
 				break;
 			case "csv":	File.WriteAllBytes( sPath, _Csv( a ) ); break;
 			case "fpr":	File.WriteAllBytes( sPath, Master.FprVersion < Mst.FPR_VERSION_RETAIL ? _Fpr7To8( a ) : a ); break;
+			case "rdg":		// (a GameCube master's: the file as it was, pasm copies it in)
+				File.WriteAllBytes( sPath, a );
+				if( GcSound.IsLoadOrder( Master, Entry ) && a.Length % 4 == 0 ) {
+					// (and as the Xbox's pasm takes it: the same numbers, the other way round)
+					string sRdx = Entry.Base + ".rdx", sRdxDir = Path.Combine( _sOutRoot, OutLayout.Folder( sRdx, "RDX" ) );
+					byte[] b = new byte[a.Length];
+					for( int i = 0; i < a.Length; i++ ) b[i] = a[i ^ 3];
+					Directory.CreateDirectory( sRdxDir );
+					File.WriteAllBytes( Path.Combine( sRdxDir, sRdx ), b );
+				} else if( GcSound.IsBank( Master, Entry ) ) {
+					string sWvb = Entry.Base + ".wvb", sWvbDir = Path.Combine( _sOutRoot, OutLayout.Folder( sWvb, "WVB" ) );
+					byte[] b = _WvbOfRdg( Master, a );
+					Directory.CreateDirectory( sWvbDir );
+					File.WriteAllBytes( Path.Combine( sWvbDir, sWvb ), b );
+				}
+				break;
 			case "rdx":	File.WriteAllBytes( sPath, a ); break;
 			case "wvb":	File.WriteAllBytes( sPath, _Wvb( a ) ); break;
 			case "sfb":	File.WriteAllBytes( sPath, _Sfb( a, Entry.Name ) ); break;
@@ -791,7 +823,27 @@ namespace Unpasm {
 				Channels.Add( nChannels );
 				Rates.Add( nRate );
 			}
+			return _WavBank( Names, Secs, Channels, Rates, Wavs );
+		}
 
+		// (a GameCube master's bank, GcSound.cs...)
+		static GcSound _Sounds;
+		static Mst _SoundsOf;
+		static byte[] _WvbOfRdg( Mst Master, byte[] a ) {
+			if( _SoundsOf != Master ) {
+				_Sounds = new GcSound( Master );
+				_SoundsOf = Master;
+			}
+			List<string> Names = new List<string>();
+			List<float> Secs = new List<float>();
+			List<int> Channels = new List<int>(), Rates = new List<int>();
+			List<byte[]> Wavs = new List<byte[]>();
+			_Sounds.Bank( a, Names, Secs, Channels, Rates, Wavs );
+			return _WavBank( Names, Secs, Channels, Rates, Wavs );
+		}
+
+		static byte[] _WavBank( List<string> Names, List<float> Secs, List<int> Channels, List<int> Rates, List<byte[]> Wavs ) {
+			int nWaves = Wavs.Count;
 			BinWriter W = new BinWriter();
 			int nTotal = _WAVBANK_HEADER + nWaves * _WAVBANK_ENTRY + Wavs.Sum( x => x.Length );
 			W.U32( _FANG );
@@ -1099,6 +1151,15 @@ namespace Unpasm {
 				XbTex Tex = XbTex.Decode( Master.Read( Page ) );
 				PageW[p] = Tex.Width;
 				PageH[p] = Tex.Height;
+				if( Master.IsGameCube ) {
+					// (pasm halved the page for the GameCube, not the font: its pixels are of the page it was drawn on, whose size
+					// is in its letters)
+					int nW = _FntPageSize( a, nLettersAt, nLetters, p, 12, 28 ), nH = _FntPageSize( a, nLettersAt, nLetters, p, 16, 32 );
+					if( nW > 0 && nH > 0 ) {
+						PageW[p] = nW;
+						PageH[p] = nH;
+					}
+				}
 			}
 
 			StringBuilder sb = new StringBuilder();

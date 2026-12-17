@@ -20,6 +20,11 @@
 //                   treats as a cutout itself).  bump: not written: the compiled texture is the
 //                   normal map pasm made from a height map, so it's compiled as it is (a note says so).
 //   dither, bump_scale, bump_wrap, gc_*: no trace in an Xbox texture.
+// From a GameCube master the same keys, with the Xbox format its own stands for (GcTex.cs XboxFormat), and:
+//   gc_tex_format   The GameCube's format, where its "auto" would give another.
+//   gc_tex_scale    0 where pasm would halve the (already halved) texture again.
+//   bump_scale      A guess (half of pasm's own 600 / width, for a map it had most likely halved): the GameCube's bump maps
+//                   do not use it, so the master holds no trace of it.
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -129,6 +134,17 @@ namespace Unpasm {
 			if( Texels != null ) {
 				Texels( Tex );
 			}
+			if( nUsage == Usage.Bump && Tex.GcFormat.HasValue ) {
+				// (steps between heights: the height map is worked back out of them, GcTex.cs.  The Xbox's conversion of one scales
+				// its slopes by 600 / width where the .aid has no bump_scale, so a map pasm had halved would come out twice as
+				// steep to the eye: half that, where it was)
+				a.Append( "texture_usage=bump\r\n" );
+				if( Math.Min( Tex.Width, Tex.Height ) >= 16 && Math.Max( Tex.Width, Tex.Height ) > 32 ) {
+					a.Append( string.Format( System.Globalization.CultureInfo.InvariantCulture, "bump_scale={0:0.####}\r\n", 300.0 / Tex.Width ) );
+				}
+				_GcKeys( a, Tex, GcMaster.TexFmt.IA8 );
+				return a.ToString();
+			}
 			if( nUsage == Usage.Bump ) {
 				a.Append( "# bump map: this is the normal map pasm made from the art's height map, so it's compiled as it is (no texture_usage=bump)\r\n" );
 			}
@@ -138,17 +154,19 @@ namespace Unpasm {
 			// alpha is (24-bit isn't, whatever GetFormatFromString()'s comment says), else DXT3.  (The TGA is written 24-bit
 			// when its alpha is all 255.)
 			XbTex.Fmt nAuto = (nUsage != Usage.Detail && bAlpha && bBinary) ? XbTex.Fmt.DXT1 : XbTex.Fmt.DXT3;
-			string sFormat = _FormatName( Tex.Format );
+			// (a GameCube master's: what its own format says of the picture, as the Xbox's pasm would have it)
+			XbTex.Fmt nFormat = Tex.GcFormat.HasValue ? GcMaster.XboxFormat( Tex.GcFormat.Value ) : Tex.Format;
+			string sFormat = _FormatName( nFormat );
 			if( sFormat == null ) {
-				a.Append( "# format " + Tex.Format + " (bump data) has no xb_tex_format name\r\n" );
-			} else if( Tex.Format != nAuto || nUsage == Usage.Bump || bLightMap ) {
+				a.Append( "# format " + nFormat + " (bump data) has no xb_tex_format name\r\n" );
+			} else if( nFormat != nAuto || nUsage == Usage.Bump || bLightMap ) {
 				a.Append( "xb_tex_format=" + sFormat + "\r\n" );
 			}
 
 			// Only the top level, where pasm would have made more...
 			int nLastW, nLastH;
 			Tex.LevelSize( 1, out nLastW, out nLastH );
-			bool bCouldMip = Tex.IsDXT ? (Tex.Width >= 8 && Tex.Height >= 8) : (Tex.Width > 1 || Tex.Height > 1);
+			bool bCouldMip = Tex.GcFormat.HasValue ? GcMaster.CouldMip( Tex.GcFormat.Value, Tex.Width, Tex.Height ) : Tex.IsDXT ? (Tex.Width >= 8 && Tex.Height >= 8) : (Tex.Width > 1 || Tex.Height > 1);
 			if( Tex.LodCount == 1 && bCouldMip ) {
 				a.Append( "generate_mips=0\r\n" );
 			}
@@ -166,12 +184,32 @@ namespace Unpasm {
 				a.Append( "aniso_filter=1\r\n" );
 			}
 
+			if( Tex.GcFormat.HasValue ) {
+				// ("auto" for the GameCube: s3tca1 for a cutout, s3tc for a 24-bit image, else s3tcx2)
+				_GcKeys( a, Tex, !bAlpha ? GcMaster.TexFmt.S3TC : bBinary && nUsage != Usage.Detail ? GcMaster.TexFmt.S3TCA1 : GcMaster.TexFmt.S3TCx2 );
+			}
+
 			// pasm refuses an .aid of only comments...
 			string sAid = a.ToString();
 			if( sAid != "" && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 				sAid += "generate_mips=" + (Tex.LodCount > 1 ? "1" : "0") + "\r\n";
 			}
 			return sAid;
+		}
+
+		// The GameCube's keys: the format, where pasm's own choice would be another, and the size.  pasm halves a texture for the
+		// GameCube by itself when it is over 64 one way and 32 or more the other (CompileDlg.cpp), and the master's has been
+		// through that: gc_tex_scale=0 keeps it from being halved again...
+		static void _GcKeys( StringBuilder a, XbTex Tex, GcMaster.TexFmt nAuto ) {
+			GcMaster.TexFmt nFmt = Tex.GcFormat.Value;
+			string sName = GcMaster.FormatName( nFmt );
+			// (s3tcx2 and s3tca1 asked of a 24-bit image come out s3tc whatever the .aid says)
+			if( nFmt != nAuto && sName != null && !(nAuto == GcMaster.TexFmt.S3TC && (nFmt == GcMaster.TexFmt.S3TCx2 || nFmt == GcMaster.TexFmt.S3TCA1)) ) {
+				a.Append( "gc_tex_format=" + sName + "\r\n" );
+			}
+			if( Math.Min( Tex.Width, Tex.Height ) >= 32 && Math.Max( Tex.Width, Tex.Height ) > 64 ) {
+				a.Append( "gc_tex_scale=0\r\n" );
+			}
 		}
 
 		// Which textures materials use as detail and bump maps (every mesh, and every world's meshes)...

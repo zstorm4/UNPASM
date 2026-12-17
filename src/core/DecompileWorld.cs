@@ -87,6 +87,9 @@ namespace Unpasm {
 					string sBase = nVolume >= 0 ? string.Format( "vol{0:D2}", nVolume ) : string.Format( "mesh{0:D2}", m );
 					int nFirst = f.Segments.Count;
 					Decompile.DecompileSegments( w.Meshes[m], f );
+					if( w.Meshes[m].GameCube && nVolume >= 0 ) {
+						_SnapToVolume( w, w.Volumes[nVolume], w.Meshes[m], f.Segments.Skip( nFirst ) );
+					}
 					for( int s = nFirst; s < f.Segments.Count; s++ ) {
 						f.Segments[s].Name = s == nFirst && f.Segments.Count == nFirst + 1 ? sBase : sBase + "_" + (s - nFirst);
 						f.Segments[s].Skinned = 0;
@@ -133,6 +136,9 @@ namespace Unpasm {
 			StringBuilder Lighting = new StringBuilder();
 			Lighting.AppendLine( "; Each placed object's baked lighting from the shipped " + sName + ", by its index in the .wld's objects." );
 			Lighting.AppendLine( "; object <index> <mesh>: lightmaps <name>/<motif> ...; colors <VB index> <count> <ARGB hex ...>" );
+			if( w.Meshes.Any( m => m.GameCube ) ) {
+				Lighting.AppendLine( "; (a GameCube master: one list of colors an object, in the order of its GameCube mesh's own color array, not of a vertex buffer)" );
+			}
 			foreach( int i in Order ) {
 				XbShapeInit s = w.Shapes[i];
 				uint nParent = s.Parent >= 0 && s.Parent < w.Shapes.Count ? (uint)(anNewIndex[s.Parent] + 1) : 0;
@@ -688,6 +694,47 @@ namespace Unpasm {
 				}
 			}
 			return null;
+		}
+
+		// A GameCube master's volume has its corners rounded (a 32nd or a 64th of a foot) but the cells' planes exact, so a
+		// triangle pasm cut at a cell's face comes back a little past it: pasm (KongTriClipper.cpp, 0.001 to either side) then
+		// cuts a sliver off it for the volume behind, and a volume of a few floor triangles can lose them all to its
+		// neighbor.  Corners no further than the rounding from a face of a cell go back onto it: the cells of the volumes
+		// beside it first (a floor cut round a shaft), then its own, which have the last word...
+		static void _SnapToVolume( XbWorld w, XbVisVolume Volume, XbMesh Mesh, IEnumerable<ApeSegment> Segs ) {
+			double fStep = Mesh.VBs.Count > 0 ? Mesh.VBs.Max( b => b.PosStep ) : 0;
+			if( fStep <= 0 ) return;
+			// (volume 0, what lies outside every volume, has no faces to go by but the others')...
+			Func<XbVisVolume, IEnumerable<XbVisCell>> CellsOf = v => w.Cells.Skip( v.CellFirst ).Take( v.CellCount );
+			List<XbVisCell> Cells = w.Volumes.Skip( 1 ).Where( v => v != Volume ).SelectMany( CellsOf ).ToList();
+			if( Volume != w.Volumes[0] ) Cells.AddRange( CellsOf( Volume ) );
+			foreach( ApeSegment s in Segs ) {
+				foreach( ApeVert x in s.Verts ) {
+					double[] p = { x.Pos.X, x.Pos.Y, x.Pos.Z };
+					foreach( XbVisCell c in Cells ) {
+						_SnapToCell( p, c, fStep * 1.01 );
+					}
+					x.Pos = new Vec3( (float)p[0], (float)p[1], (float)p[2] );
+				}
+			}
+		}
+
+		static void _SnapToCell( double[] p, XbVisCell Cell, double fStep ) {
+			Func<XbPlane, double> Dist = q => (p[0] - q.Point.X) * q.Normal.X + (p[1] - q.Point.Y) * q.Normal.Y + (p[2] - q.Point.Z) * q.Normal.Z;
+			Func<XbPlane, double> Reach = q => fStep * (Math.Abs( q.Normal.X ) + Math.Abs( q.Normal.Y ) + Math.Abs( q.Normal.Z ));
+			foreach( XbPlane q in Cell.Planes ) {
+				if( Dist( q ) < -Reach( q ) ) return;		// (not at this cell)...
+			}
+			for( int nPass = 0; nPass < 4; nPass++ ) {		// (a corner of the cell: onto each of its planes by turns)...
+				bool bMoved = false;
+				foreach( XbPlane q in Cell.Planes ) {
+					double d = Dist( q );
+					if( Math.Abs( d ) > Reach( q ) || Math.Abs( d ) < 0.0001 ) continue;
+					p[0] -= d * q.Normal.X; p[1] -= d * q.Normal.Y; p[2] -= d * q.Normal.Z;
+					bMoved = true;
+				}
+				if( !bMoved ) break;
+			}
 		}
 
 		// A cell's corners: where three of its planes meet inside the rest (as _WriteCell)...

@@ -81,7 +81,7 @@ namespace Unpasm {
 		}
 
 		static void _Usage() {
-			_Console.WriteLine( "unpasm: Metal Arms' Xbox master file back into the source files pasm compiles it from." );
+			_Console.WriteLine( "unpasm: Metal Arms' master file (Xbox or GameCube) back into the source files pasm compiles it from." );
 			_Console.WriteLine();
 			_Console.WriteLine( "  Drag a .mst onto unpasm.exe, or:  unpasm [<master .mst>] [<output folder>] [options]" );
 			_Console.WriteLine( "  Without a master or an output folder it asks for them." );
@@ -192,7 +192,7 @@ namespace Unpasm {
 			bool bInteractive = !Console.IsInputRedirected;
 			_bPause = sOut == null && !bYes && bInteractive;
 
-			_Console.WriteLine( "unpasm: Metal Arms' Xbox master file back into pasm's local folder." );
+			_Console.WriteLine( "unpasm: Metal Arms' master file back into pasm's local folder." );
 			_Console.WriteLine();
 			// The master file: the argument (drag and drop passes it), else asked for...
 			while( sMst == null || !File.Exists( sMst ) ) {
@@ -211,13 +211,14 @@ namespace Unpasm {
 				}
 			}
 			sMst = Path.GetFullPath( sMst );
-			// Which build's it is (a GameCube master, or no master, stops here)...
+			// Which build's it is (no master stops here)...
 			string sBuild;
 			int nAnims;
 			using( Mst Master = new Mst( sMst ) ) {
 				sBuild = Master.IsRetail ? "Xbox, retail's pasm build" : Master.IsE3 ? "Xbox, the E3 2003 build (the pasm build before retail's)"
 					: Master.IsReview ? "Xbox, the E3 review build (April 2003)"
-					: "Xbox, an unknown pasm build (compiler versions " + string.Join( " ", Master.CompilerVersions.Select( x => x.ToString( "x" ) ) ) + "): untested, check what comes out";
+					: Master.IsGameCubeRetail ? "GameCube, the release discs' pasm build"
+					: (Master.IsGameCube ? "GameCube" : "Xbox") + ", an unknown pasm build (compiler versions " + string.Join( " ", Master.CompilerVersions.Select( x => x.ToString( "x" ) ) ) + "): untested, check what comes out";
 				nAnims = Master.Entries.Count( x => x.Ext == "mtx" );
 			}
 			// The output folder: asked for on every run that does not name one; Enter takes a folder beside the master...
@@ -319,6 +320,8 @@ namespace Unpasm {
 				Summary = null;
 				nWorst = Math.Max( nWorst, n );
 			}
+			OutLayout.MergeAids( sOut );
+			Console.Out.Flush();
 			Console.SetOut( _Console );
 
 			// What the art changed for pasm's lightmapper, file by file...

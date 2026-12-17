@@ -799,7 +799,7 @@ namespace Unpasm {
 								Vec3 p0 = Mesh.GetVertex( Cluster.VB, Tri[0] ).Pos, p1 = Mesh.GetVertex( Cluster.VB, Tri[1] ).Pos, p2 = Mesh.GetVertex( Cluster.VB, Tri[2] ).Pos;
 								float ax = p0.X - p1.X, ay = p0.Y - p1.Y, az = p0.Z - p1.Z, bx = p0.X - p2.X, by = p0.Y - p2.Y, bz = p0.Z - p2.Z;
 								float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-								if( cx * cx + cy * cy + cz * cz < 0.00001f ) {
+								if( cx * cx + cy * cy + cz * cz < 0.00001f || _MaybeTooSmall( Mesh, Cluster.VB, Tri ) ) {
 									continue;		// (Too small to collide: says nothing)
 								}
 								nColl = -1;
@@ -925,12 +925,14 @@ namespace Unpasm {
 						List<int> CopyOf = new List<int>();
 						List<bool> Flips = new List<bool>();		// (collision wound the triangle's own way: see FindColl)
 						List<long> FlipColls = new List<long>();
+						List<string> FlipKeys = new List<string>();	// (a flipped strip triangle's collision, for a GameCube master; else null)
 						foreach( XbCluster Cluster in Mtl.Clusters.Where( c => c.Seg == s && c.LOD == nLOD ) ) {
 							// Which of the VB's lightmap UV sets this material's lightmap uses (its ST index counts the
 							// base UV sets too)...
 							XbVB ClusterVB = Mesh.VBs[Cluster.VB];
 							_nLMSet = (KeepLightMaps && Mtl.LightMaps.Count > 0 && ClusterVB.LMTCCount > 0)
 								? Math.Max( 0, Math.Min( ClusterVB.LMTCCount - 1, (int)Mtl.LightMaps[0].STIndex - ClusterVB.TCCount ) ) : -1;
+							int nInCluster = 0;
 							foreach( int[] Tri in Mesh.Triangles( Cluster ) ) {
 								uint[] anTri = new uint[3];
 								for( int c = 0; c < 3; c++ ) {
@@ -945,6 +947,8 @@ namespace Unpasm {
 								Hits.Add( bHit || bFlipped );
 								Flips.Add( bFlipped );
 								FlipColls.Add( nFlipColl );
+								FlipKeys.Add( bFlipped && Mesh.GameCube && nInCluster >= Cluster.ListTriCount ? _OrientKey( Mesh, Cluster.VB, Tri ) : null );
+								nInCluster++;
 							nColl = nFound;
 							if( !bHit ) {
 									// Not in collision.  pasm only built it for the collision LOD of segments with fewer than two
@@ -954,7 +958,7 @@ namespace Unpasm {
 									// It also left out triangles with |cross|^2 under 0.00001 (too small to collide)...
 									// (The size test is on the VB's positions, in the segment's bone space as pasm had them: a
 									// scaled bone makes model-space sizes differ: grdhshady01's arms)...
-									bool bCouldCollide = !bRigid || nLOD != nCollLOD || Mesh.CollTrees.Count == 0 || _VBCrossMag2( Mesh, Cluster.VB, Tri ) < 0.00001f;
+									bool bCouldCollide = !bRigid || nLOD != nCollLOD || Mesh.CollTrees.Count == 0 || _VBCrossMag2( Mesh, Cluster.VB, Tri ) < 0.00001f || _MaybeTooSmall( Mesh, Cluster.VB, Tri );
 									long nUsual;
 									long nFallback = MtlCollUsual.TryGetValue( nMtl, out nUsual ) ? nUsual : (nMtlColl >= 0 ? nMtlColl : 0xffff0000L);
 									// A *nocoll material (FMESH_MTLFLAG_NOCOLLIDE) has no collision anywhere, so its mask is
@@ -1031,7 +1035,24 @@ namespace Unpasm {
 #else
 							bool bAnyFlip = abFlip.Any( b => b );
 #endif
-							if( bOrder && bAnyFlip && Enumerable.Range( 0, Tris.Count ).Select( t => abFlip[t] ? FlipColls[t] : Colls[t] ).Distinct().Count() == 1 ) {
+							if( FlipKeys.Any( k => k != null ) ) {
+								// (the GameCube's stripper flipped them; its order is not looked for, so they go out as the art had them)
+								for( int t = 0; t < Tris.Count; t++ ) {
+									if( FlipKeys[t] == null ) continue;
+									Tris[t] = new[] { Tris[t][0], Tris[t][2], Tris[t][1] };
+									Colls[t] = FlipColls[t];
+									if( ClaimedByFlip.Add( FlipKeys[t] ) ) {
+										// (and the copies the stripper dropped, as for the others)
+										int nColls = Mesh.CollTris.Count( c => _OrientKey( Mesh, c.VB, c.Idx ) == FlipKeys[t] );
+										for( int k = FlipKeys.Count( s2 => s2 == FlipKeys[t] ); k < nColls; k++ ) {
+											Copies.Add( (uint[])Tris[t].Clone() );
+											CopyOf.Add( t );
+											CopiesWritten++;
+										}
+									}
+									FlipsWritten++;
+								}
+							} else if( bOrder && bAnyFlip && Enumerable.Range( 0, Tris.Count ).Select( t => abFlip[t] ? FlipColls[t] : Colls[t] ).Distinct().Count() == 1 ) {
 								List<int[]> VBTris = Mesh.Triangles( Group[0] );
 								if( _ReorderForStripper( Mesh, Group[0], Tris, abFlip ) ) {
 									for( int t = 0; t < abFlip.Length; t++ ) {
@@ -1304,7 +1325,8 @@ namespace Unpasm {
 		// A model-space position pasm turns back into exactly the compiled bone-space one: pasm welds bone-space
 		// vertices that are bit for bit equal across segments (copies on different bones), so a float's difference
 		// splits them (gorm_gen's 588 shared vertices).  The plain transform first, then a few float steps around it...
-		static Vec3 _ExactModelPos( Mtx43 BoneToModel, Mtx43 ModelToBone, Vec3 pBone ) {
+		// (bRounded: a GameCube master's position, rounded as it was compiled, which need not have come from any: no search)...
+		static Vec3 _ExactModelPos( Mtx43 BoneToModel, Mtx43 ModelToBone, Vec3 pBone, bool bRounded = false ) {
 			Vec3 p = _Xform( BoneToModel, pBone );
 			Func<Vec3, bool> Hit = q => { Vec3 b = _PasmToBone( ModelToBone, q ); return b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z; };
 			if( Hit( p ) ) return p;
@@ -1330,6 +1352,9 @@ namespace Unpasm {
 						}
 					}
 				}
+			}
+			if( bRounded ) {
+				return pStart;
 			}
 			// Where a model coordinate is much smaller than the others, its float steps are finer than a bone-space
 			// step mapped back, and the art's position can be many of them away: around the corrected position, each
@@ -1411,7 +1436,10 @@ namespace Unpasm {
 #if LMTOOLS
 			int nAlready0 = StripOrder.Already, nVB0 = StripOrder.FromVB, nFULeft0 = StripOrder.FULeft, nFUSolved0 = StripOrder.FUSolved;
 #endif
-			StripOrder.FirstUseWanted = !KeepLightMaps;
+			// (a GameCube master's strips are of a longer vertex cache and leave runs of 5 and more to a strip: no order makes
+			// the Xbox's stripper give them, so none is searched for, and the order in its buffer is not pasm's)
+			if( Mesh.GameCube && !abFlip.Any( b => b ) ) nBudget = 0;
+			StripOrder.FirstUseWanted = !KeepLightMaps && !Mesh.GameCube;
 			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null );
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_ORDERDIAG" ) != null ) {
@@ -1484,7 +1512,7 @@ namespace Unpasm {
 		// rigid: nothing to tell)...
 		static bool _ExactFor( XbMesh Mesh, int s, Vec3 p ) {
 			XbSeg Seg = Mesh.Segs[s];
-			if( Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return true;
+			if( Mesh.GameCube || Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return true;
 			XbBone b = Mesh.Bones[Seg.BoneMtxIndex[0]];
 			int nMisses = ExactMisses, nWide = ExactWide;
 			_ExactModelPos( b.BoneToModel, b.ModelToBone, p );
@@ -1640,6 +1668,19 @@ namespace Unpasm {
 			m.FirstIndex = nFirst; m.NumIndices = nCount; m.LODIndex = nLOD;
 			for( int i = 0; i < anIDs.Length; i++ ) m.Layers[i].Commands.ID = anIDs[i];
 			return Convert.ToBase64String( W.ToArray() );
+		}
+
+		// Might this triangle have been too small to collide, as far as a GameCube master's rounded positions tell?  (Corners up
+		// to half a step off each way, so edges up to a step...)
+		static bool _MaybeTooSmall( XbMesh Mesh, int nVB, int[] anTri ) {
+			float fStep = Mesh.GameCube ? Mesh.VBs[nVB].PosStep : 0;
+			if( fStep == 0 ) {
+				return false;
+			}
+			Vec3 a = Mesh.GetVertex( nVB, anTri[0] ).Pos, b = Mesh.GetVertex( nVB, anTri[1] ).Pos, c = Mesh.GetVertex( nVB, anTri[2] ).Pos;
+			double fAB = Math.Sqrt( Math.Pow( a.X - b.X, 2 ) + Math.Pow( a.Y - b.Y, 2 ) + Math.Pow( a.Z - b.Z, 2 ) );
+			double fAC = Math.Sqrt( Math.Pow( a.X - c.X, 2 ) + Math.Pow( a.Y - c.Y, 2 ) + Math.Pow( a.Z - c.Z, 2 ) );
+			return Math.Sqrt( _VBCrossMag2( Mesh, nVB, anTri ) ) - Math.Sqrt( 3 ) * fStep * (fAB + fAC) < Math.Sqrt( 0.00001 );
 		}
 
 		// |cross|^2 of a triangle on its VB positions (pasm's collision size test, MLMesh_Coll.cpp)...
@@ -1886,7 +1927,7 @@ namespace Unpasm {
 				a[k] = BitConverter.ToInt32( BitConverter.GetBytes( p.X ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Y ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Z ), 0 ).ToString( "x8" );
 			}
 			Array.Sort( a, StringComparer.Ordinal );
-			return nVB + ":" + a[0] + "," + a[1] + "," + a[2];
+			return Mesh.BufferOf( nVB ) + ":" + a[0] + "," + a[1] + "," + a[2];
 		}
 
 		// A triangle as its corner positions (exact) in order, from the least: the same for each rotation, not the
@@ -1899,7 +1940,7 @@ namespace Unpasm {
 			}
 			int n0 = 0;
 			for( int k = 1; k < 3; k++ ) if( string.CompareOrdinal( a[k], a[n0] ) < 0 ) n0 = k;
-			return "o" + nVB + ":" + a[n0] + "," + a[(n0 + 1) % 3] + "," + a[(n0 + 2) % 3];
+			return "o" + Mesh.BufferOf( nVB ) + ":" + a[n0] + "," + a[(n0 + 1) % 3] + "," + a[(n0 + 2) % 3];
 		}
 
 		// A material's collision settings: -1 none (FCOLL_MASK_NONE, left out of collision), else nCollMask << 16 |
@@ -2073,7 +2114,7 @@ namespace Unpasm {
 			ApeVert v = new ApeVert();
 			if( bRigid && nSegBone >= 0 ) {
 				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
-				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos );
+				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
 				v.Norm = _Rotate( m, x.Norm );
 				// Unit again: the Max exporter normalized every normal (DoExport.cpp FNormalize), and a bone matrix with a
 				// little scale in it lengthens it here, which pasm keeps (gocff_asmbl's 1.000122: vertices it then

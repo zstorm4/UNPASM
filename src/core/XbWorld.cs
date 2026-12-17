@@ -155,7 +155,9 @@ namespace Unpasm {
 		}
 
 		public static XbWorld Read( Mst Master, MstEntry Entry ) {
-			return Read( Master.Read( Entry ), Master.ApeVersion );
+			XbWorld w = Read( Master.Read( Entry ), Master.ApeVersion );
+			foreach( XbMesh m in w.Meshes ) m.GameCube = Master.IsGameCube;
+			return w;
 		}
 
 		// nApeVersion: the .ape compiler version in the master's header (it covers .wld files too)...

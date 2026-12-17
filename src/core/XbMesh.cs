@@ -13,6 +13,9 @@
 //   FMesh_t 136, FMeshSeg_t 24, FMeshBone_t 320 (CFMtx43A are 64), FMeshLight_t 156,
 //   FMeshMaterial_t 72, FMeshTexLayerID_t 24, FDX8Mesh_t 44, FDX8MeshCluster_t 24,
 //   FDX8MeshStrip_t 8, FDX8VB_t 48, FShTexInst_t 28 (its name offset at +24).
+// Up to the master header's .ape compiler version 0x42 (Mst.APE_VERSION_REVIEW) FMeshMaterial_t is 68 bytes: no
+// nDrawKey, and nCompressedRadius is unset padding.  FDX8MeshCluster_t is 20 bytes there: no pPushBuffer, and where
+// nFlags is now it has the material's index.  Everything else is the same.
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -251,10 +254,24 @@ namespace Unpasm {
 			return Light;
 		}
 
-		public static XbMesh Read( byte[] aData ) {
+		// nApeVersion: the .ape compiler version in the header of the master the mesh is from (Mst.ApeVersion)...
+		public static XbMesh Read( byte[] aData, uint nApeVersion ) {
 			XbMesh Mesh = new XbMesh();
+			Mesh._bOldLayout = nApeVersion <= Mst.APE_VERSION_REVIEW;
 			Mesh._Read( aData );
 			return Mesh;
+		}
+
+		public static XbMesh Read( Mst Master, MstEntry Entry ) {
+			return Read( Master.Read( Entry ), Master.ApeVersion );
+		}
+
+		bool _bOldLayout;		// 68-byte materials, 20-byte clusters
+
+		// Did pasm make lightmap UVs for this mesh?  Its entry's APE_ENTRY_FLAGS_LIGHTMAPUV, or in a file version without entry
+		// flags the UVs themselves (every mesh of the masters that have the flag has it exactly when it has them)...
+		public bool MadeLightmapUVs( Mst Master, MstEntry Entry ) {
+			return Master.HasEntryFlags ? (Entry.Flags & 0x2) != 0 : VBs.Exists( v => v.LMOffset != 0 );
 		}
 
 		void _Read( byte[] a ) {
@@ -391,8 +408,9 @@ namespace Unpasm {
 				IBs.Add( anIndices );
 			}
 
+			int nMtlBytes = _bOldLayout ? 68 : 72;
 			for( int i = 0; i < nMaterialCount; i++ ) {
-				Materials.Add( _ReadMaterial( (int)nMtls + i * 72 ) );
+				Materials.Add( _ReadMaterial( (int)nMtls + i * nMtlBytes, nMtlBytes ) );
 			}
 
 			_ReadCollision( Bin.U32( a, 124 ) );
@@ -460,9 +478,10 @@ namespace Unpasm {
 			}
 		}
 
-		XbMaterial _ReadMaterial( int n ) {
+		XbMaterial _ReadMaterial( int n, int nMtlBytes ) {
 			byte[] a = Data;
-			_Check( (uint)n, 72, "material" );
+			_Check( (uint)n, nMtlBytes, "material" );
+			bool bOld = _bOldLayout;
 			XbMaterial Mtl = new XbMaterial();
 			uint nLightRegs = Bin.U32( a, n ), nSurfRegs = Bin.U32( a, n + 4 );
 			Mtl.LightShader = a[n + 8];
@@ -482,12 +501,13 @@ namespace Unpasm {
 				Mtl.AffectNormal[j] = (sbyte)a[n + 32 + j];
 			}
 			Mtl.AffectBone = (sbyte)a[n + 35];
-			Mtl.CompressedRadius = a[n + 36];
+			Mtl.CompressedRadius = bOld ? 0 : a[n + 36];
 			Mtl.MtlFlags = Bin.U16( a, n + 38 );
-			Mtl.DrawKey = Bin.U32( a, n + 40 );
-			Mtl.Tint = Vec3.Read( a, n + 44 );
-			Mtl.AveragePos = Vec3.Read( a, n + 56 );
-			Mtl.DLHashKey = Bin.U32( a, n + 68 );
+			Mtl.DrawKey = bOld ? 0 : Bin.U32( a, n + 40 );
+			int nTint = bOld ? n + 40 : n + 44;
+			Mtl.Tint = Vec3.Read( a, nTint );
+			Mtl.AveragePos = Vec3.Read( a, nTint + 12 );
+			Mtl.DLHashKey = Bin.U32( a, nTint + 24 );
 
 			// Surface registers (FShaders_aShaderRegs)...
 			if( Mtl.SurfaceShader >= Shaders.Surface.Length ) {
@@ -554,22 +574,23 @@ namespace Unpasm {
 			_Check( nPlatform, 8, "FDX8MeshMaterial_t" );
 			uint nClusters = Bin.U32( a, (int)nPlatform ), nClusterCount = Bin.U32( a, (int)nPlatform + 4 );
 			for( int c = 0; c < nClusterCount; c++ ) {
-				int k = (int)nClusters + c * 24;
-				_Check( (uint)k, 24, "cluster" );
+				int k = (int)nClusters + c * (bOld ? 20 : 24);
+				_Check( (uint)k, bOld ? 20 : 24, "cluster" );
 				XbCluster Cluster = new XbCluster();
 				Cluster.StripCount = Bin.U16( a, k );
-				Cluster.Flags = a[k + 2];
+				Cluster.Flags = bOld ? 0 : a[k + 2];
 				Cluster.Seg = a[k + 3];
 				Cluster.VB = a[k + 4];
 				Cluster.IB = a[k + 5];
 				Cluster.Part = a[k + 6];
 				Cluster.LOD = a[k + 7];
-				Cluster.PushBuffer = Bin.U32( a, k + 8 );
-				Cluster.ListTriCount = Bin.U16( a, k + 12 );
-				Cluster.ListStart = Bin.U16( a, k + 14 );
-				Cluster.ListMin = Bin.U16( a, k + 16 );
-				Cluster.ListRange = Bin.U16( a, k + 18 );
-				uint nStrips = Bin.U32( a, k + 20 );
+				Cluster.PushBuffer = bOld ? 0 : Bin.U32( a, k + 8 );
+				int nList = bOld ? k + 8 : k + 12;
+				Cluster.ListTriCount = Bin.U16( a, nList );
+				Cluster.ListStart = Bin.U16( a, nList + 2 );
+				Cluster.ListMin = Bin.U16( a, nList + 4 );
+				Cluster.ListRange = Bin.U16( a, nList + 6 );
+				uint nStrips = Bin.U32( a, nList + 8 );
 				for( int s = 0; s < Cluster.StripCount; s++ ) {
 					int m = (int)nStrips + s * 8;
 					_Check( (uint)m, 8, "strip" );

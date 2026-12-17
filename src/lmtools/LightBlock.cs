@@ -246,7 +246,7 @@ namespace Unpasm {
 			string sRef = Opt( "-ref" ), sFit = Opt( "-lights" );
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				MstEntry e = Master.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sWorld, StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( Master.Read( e ) );
+				XbWorld w = XbWorld.Read( Master, e );
 				List<XbShapeInit> Placed = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).ToList();
 				LmScene S = LmScene.Build( Master, w, Placed.Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ), nSamples );
 				List<LmLight> Lights; int[] Floor; double[] SkyH, SkyZ;

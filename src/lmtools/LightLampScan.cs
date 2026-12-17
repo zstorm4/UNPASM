@@ -40,8 +40,8 @@ namespace Unpasm {
 			int nTop = Opt( "-top" ) != null ? int.Parse( Opt( "-top" ) ) : 12;
 			using( Mst R = new Mst( asArgs[1] ) )
 			using( Mst B = new Mst( asArgs[2] ) ) {
-				XbWorld wr = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[3], StringComparison.OrdinalIgnoreCase ) ) ) );
-				XbWorld wb = XbWorld.Read( B.Read( B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[4], StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld wr = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[3], StringComparison.OrdinalIgnoreCase ) ) );
+				XbWorld wb = XbWorld.Read( B, B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[4], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = wr.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				LmScene S = LmScene.Build( R, wr, Objects, nSamples );
 				if( Opt( "-source" ) != null ) S.Bvh.Off = LightBlock.SourceOff( S, wr, ApeFile.Read( File.ReadAllBytes( Opt( "-source" ) ) ) );

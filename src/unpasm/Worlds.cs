@@ -69,7 +69,7 @@ namespace Unpasm {
 						// folder; the reports beside them stay in Worlds\<world>\)
 						string sWldDir = Path.Combine( sOut, OutLayout.Folder( sWorld + ".wld", Path.Combine( "Worlds", sWorld ) ) );
 						Directory.CreateDirectory( sWldDir );
-						XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+						XbWorld w = XbWorld.Read( Master, Entry );
 						// (the world's data file: the lightmap-only lights, sky, ambient floor, non-blocking occluders, art colours,
 						// triangle order.  None for these bytes: the world as the master alone gives it, and the user is told)
 						LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) );

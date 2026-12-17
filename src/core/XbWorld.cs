@@ -154,7 +154,12 @@ namespace Unpasm {
 			return b;
 		}
 
-		public static XbWorld Read( byte[] a ) {
+		public static XbWorld Read( Mst Master, MstEntry Entry ) {
+			return Read( Master.Read( Entry ), Master.ApeVersion );
+		}
+
+		// nApeVersion: the .ape compiler version in the master's header (it covers .wld files too)...
+		public static XbWorld Read( byte[] a, uint nApeVersion ) {
 			XbWorld w = new XbWorld();
 			if( Bin.U32( a, 0 ) != a.Length ) {
 				throw new FormatException( "the world header's size isn't the file's" );
@@ -166,7 +171,7 @@ namespace Unpasm {
 			for( int i = 0; i < nMeshes; i++ ) {
 				uint nOffset = Bin.U32( a, (int)nMeshOffsets + i * 4 ), nSize = Bin.U32( a, (int)nMeshSizes + i * 4 );
 				try {
-					w.Meshes.Add( XbMesh.Read( _Slice( a, nOffset, nSize ) ) );
+					w.Meshes.Add( XbMesh.Read( _Slice( a, nOffset, nSize ), nApeVersion ) );
 				} catch( FormatException e ) {
 					throw new FormatException( "volume mesh " + i + ": " + e.Message );
 				}

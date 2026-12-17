@@ -689,7 +689,7 @@ namespace Unpasm {
 				MstEntry e = Master.Find( o.Item1 + ".ape" );
 				if( e == null ) continue;
 				XbMesh m;
-				try { m = XbMesh.Read( Master.Read( e ) ); } catch { continue; }
+				try { m = XbMesh.Read( Master, e ); } catch { continue; }
 				int nGroup = S.GroupNames.Count;
 				S.GroupNames.Add( string.Format( "obj{0:000} {1}", nObj, o.Item1 ) );
 				S.GroupWorld.Add( Tuple.Create( -1, nObj ) );
@@ -963,7 +963,7 @@ namespace Unpasm {
 			ApeFile f = ApeFile.Read( File.ReadAllBytes( sWld ) );
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				MstEntry e = Master.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sBase, StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( Master.Read( e ) );
+				XbWorld w = XbWorld.Read( Master, e );
 				var Objects = f.Objects.Where( o => (o.Flags & 0x1) != 0 && (o.Flags & 0x8100) == 0 ).Select( o => Tuple.Create( o.Name, o.Orientation ) ).ToList();
 				DateTime t0 = DateTime.Now;
 				LmScene S = LmScene.Build( Master, w, Objects, nMax );

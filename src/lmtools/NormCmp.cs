@@ -32,7 +32,7 @@ namespace Unpasm {
 				using( Mst M = new Mst( p.Item1 ) ) {
 					MstEntry e = M.Entries.FirstOrDefault( q => q.Ext == "wld" && string.Equals( q.Base, p.Item2, StringComparison.OrdinalIgnoreCase ) );
 					if( e == null ) { Console.WriteLine( "{0}: no {1}", p.Item1, p.Item2 ); return 1; }
-					XbWorld w = XbWorld.Read( M.Read( e ) );
+					XbWorld w = XbWorld.Read( M, e );
 					for( int nM = 0; nM < w.Meshes.Count; nM++ ) {
 						XbMesh m = w.Meshes[nM];
 						for( int nT = 0; nT < m.Materials.Count; nT++ ) {

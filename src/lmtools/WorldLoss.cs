@@ -63,7 +63,7 @@ namespace Unpasm {
 					MstEntry e = Master.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sBase, StringComparison.OrdinalIgnoreCase ) );
 					if( e == null ) { S.AppendLine( sName + ": not in the master file" ); continue; }
 					ApeFile f = ApeFile.Read( File.ReadAllBytes( sSource ) );
-					XbWorld w = XbWorld.Read( Master.Read( e ) );
+					XbWorld w = XbWorld.Read( Master, e );
 					List<XbLight> Kept = w.Lights.Concat( w.Meshes.SelectMany( m => m.Lights ) ).ToList();
 
 					S.AppendFormat( "== {0} ({1})\r\n", sBase, sSource == sFile ? "current" : Path.GetFileName( Path.GetDirectoryName( sSource ) ) );

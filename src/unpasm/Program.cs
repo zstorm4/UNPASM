@@ -216,6 +216,7 @@ namespace Unpasm {
 			int nAnims;
 			using( Mst Master = new Mst( sMst ) ) {
 				sBuild = Master.IsRetail ? "Xbox, retail's pasm build" : Master.IsE3 ? "Xbox, the E3 2003 build (the pasm build before retail's)"
+					: Master.IsReview ? "Xbox, the E3 review build (April 2003)"
 					: "Xbox, an unknown pasm build (compiler versions " + string.Join( " ", Master.CompilerVersions.Select( x => x.ToString( "x" ) ) ) + "): untested, check what comes out";
 				nAnims = Master.Entries.Count( x => x.Ext == "mtx" );
 			}

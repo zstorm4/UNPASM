@@ -33,6 +33,7 @@ namespace Unpasm {
 	class Mst : IDisposable {
 		const int _HEADER_BYTES = 0x6C;
 		const int _ENTRY_BYTES = 36;
+		const int _OLD_ENTRY_BYTES = 32;		// (before file version 1.8: no flags)...
 		const uint _SIGNATURE = 0x474e4146;		// "FANG"
 		const uint _SIGNATURE_GC = 0x46414e47;	// "GNAF": the same, written big-endian (a GameCube master)
 
@@ -40,12 +41,28 @@ namespace Unpasm {
 		// fpr cam (fdata.h's FDATA_PRJFILE_XB_* enum, which keeps the earlier build's numbers in a comment)...
 		static readonly uint[] _RETAIL_VERSIONS = { 0x10, 0x45, 0x15, 0x0C, 0x0B, 4, 0x0C, 4, 4, 1 };
 		static readonly uint[] _E3_VERSIONS = { 0x10, 0x44, 0x14, 0x0B, 0x0A, 3, 0x0A, 3, 3, 0 };
+		static readonly uint[] _REVIEW_VERSIONS = { 0x10, 0x42, 0x14, 0x0B, 0x0A, 3, 0x0A, 3, 3, 0 };
+
+		// Where a format changed, by the header's versions: everything that differs between masters is chosen by these, never by
+		// the look of the data...
+		public const uint APE_VERSION_REVIEW = 0x42;	// .ape and .wld up to this: the older material and cluster records (XbMesh.cs)
+														// and pasm's older animation threshold (Assets.cs; the .mtx version did not change)
+		public const uint GT_VERSION_RETAIL = 0x0C;		// .gt from this: 128-byte vertices, 160 before (Assets.cs)
+		public const uint FPR_VERSION_RETAIL = 4;		// .fpr from this: particle struct version 8, 7 before (Assets.cs)
+		const uint _FILE_VERSION_FLAGS = 0x0800;		// The file's own version 1.8: its entries have flags
 
 		FileStream _File;
 		public uint Version;
 		public uint[] CompilerVersions = new uint[10];
+		// (the version's low bytes are its minor and sub numbers: 0x09010800 is 1.8.0)
+		public bool HasEntryFlags { get { return (Version & 0xffff) >= _FILE_VERSION_FLAGS; } }
+		public uint ApeVersion { get { return CompilerVersions[1]; } }
+		public uint GtVersion { get { return CompilerVersions[6]; } }
+		public uint FprVersion { get { return CompilerVersions[8]; } }
 		// (pasm's build before retail's: the 2003 E3 master)
 		public bool IsE3 { get { return _Same( CompilerVersions, _E3_VERSIONS ); } }
+		// (the build of 5/2003 before that one: the E3 review master, file version 1.7)
+		public bool IsReview { get { return _Same( CompilerVersions, _REVIEW_VERSIONS ); } }
 		public bool IsRetail { get { return _Same( CompilerVersions, _RETAIL_VERSIONS ); } }
 		public List<MstEntry> Entries = new List<MstEntry>();
 		Dictionary<string, MstEntry> _ByName = new Dictionary<string, MstEntry>( StringComparer.OrdinalIgnoreCase );
@@ -65,17 +82,19 @@ namespace Unpasm {
 				CompilerVersions[i] = Bin.U32( aHeader, 32 + i * 4 );
 			}
 			uint nEntries = Bin.U32( aHeader, 12 );
-			byte[] aDir = new byte[nEntries * _ENTRY_BYTES];
+			bool bFlags = HasEntryFlags;
+			int nEntryBytes = bFlags ? _ENTRY_BYTES : _OLD_ENTRY_BYTES, nAfter = bFlags ? 20 : 16;
+			byte[] aDir = new byte[nEntries * nEntryBytes];
 			_ReadAt( _HEADER_BYTES, aDir );
 			for( int i = 0; i < nEntries; i++ ) {
-				int n = i * _ENTRY_BYTES;
+				int n = i * nEntryBytes;
 				MstEntry Entry = new MstEntry();
 				Entry.Name = Bin.Str( aDir, n, 16 );
-				Entry.Flags = Bin.U32( aDir, n + 16 );
-				Entry.Offset = Bin.U32( aDir, n + 20 );
-				Entry.Bytes = Bin.U32( aDir, n + 24 );
-				Entry.Time = Bin.U32( aDir, n + 28 );
-				Entry.Crc = Bin.U32( aDir, n + 32 );
+				Entry.Flags = bFlags ? Bin.U32( aDir, n + 16 ) : 0;
+				Entry.Offset = Bin.U32( aDir, n + nAfter );
+				Entry.Bytes = Bin.U32( aDir, n + nAfter + 4 );
+				Entry.Time = Bin.U32( aDir, n + nAfter + 8 );
+				Entry.Crc = Bin.U32( aDir, n + nAfter + 12 );
 				Entries.Add( Entry );
 				_ByName[Entry.Name] = Entry;
 			}

@@ -61,7 +61,7 @@ namespace Unpasm {
 					MstEntry er = R.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, p[0], StringComparison.OrdinalIgnoreCase ) );
 					MstEntry eb = B.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, p[1], StringComparison.OrdinalIgnoreCase ) );
 					if( er == null || eb == null ) { Console.WriteLine( "{0}={1}: not in both master files", p[0], p[1] ); continue; }
-					XbWorld wr = XbWorld.Read( R.Read( er ) ), wb = XbWorld.Read( B.Read( eb ) );
+					XbWorld wr = XbWorld.Read( R, er ), wb = XbWorld.Read( B, eb );
 					var Objects = wr.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 					LmScene S = LmScene.Build( R, wr, Objects, nSamples );
 					var Lit = LightRefine.Lit( B, wb );

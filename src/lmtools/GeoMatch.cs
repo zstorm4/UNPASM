@@ -107,7 +107,7 @@ namespace Unpasm {
 		static World _Load( Mst M, MstEntry e, double fCell ) {
 			World W = new World();
 			W.Name = e.Base;
-			XbWorld w = XbWorld.Read( M.Read( e ) );
+			XbWorld w = XbWorld.Read( M, e );
 			foreach( XbMesh Mesh in w.Meshes ) {
 				foreach( XbMaterial Mtl in Mesh.Materials ) {
 					if( (Mtl.LODMask & 1) == 0 && Mtl.LODMask != 0 ) continue;

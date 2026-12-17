@@ -399,7 +399,7 @@ namespace Unpasm {
 					MstEntry ea = A.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sA, StringComparison.OrdinalIgnoreCase ) );
 					MstEntry eb = B.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sB, StringComparison.OrdinalIgnoreCase ) );
 					if( ea == null || eb == null ) { Console.WriteLine( "{0}: not in both", sArg ); continue; }
-					XbWorld wa = XbWorld.Read( A.Read( ea ) ), wb = XbWorld.Read( B.Read( eb ) );
+					XbWorld wa = XbWorld.Read( A, ea ), wb = XbWorld.Read( B, eb );
 					Func<XbMesh.Vertex, string, string> Key = ( v, t ) => string.Format( IC, "{0}|{1:F2},{2:F2},{3:F2}|{4:F3},{5:F3}", t, v.Pos.X, v.Pos.Y, v.Pos.Z, v.U[0], v.V[0] );
 					var InB = new Dictionary<string, Queue<uint>>();
 					foreach( XbMesh m in wb.Meshes ) foreach( XbMaterial x in m.Materials ) {
@@ -548,14 +548,14 @@ namespace Unpasm {
 						MstEntry o = B.Find( e.Name );
 						if( o == null ) { nMissing++; Rep.AppendLine( e.Base + ": not in the rebuilt master" ); continue; }
 						XbMesh ma, mb;
-						try { ma = XbMesh.Read( A.Read( e ) ); mb = XbMesh.Read( B.Read( o ) ); } catch( Exception x ) { nFailed++; Rep.AppendLine( e.Base + ": couldn't read: " + x.Message ); continue; }
+						try { ma = XbMesh.Read( A, e ); mb = XbMesh.Read( B, o ); } catch( Exception x ) { nFailed++; Rep.AppendLine( e.Base + ": couldn't read: " + x.Message ); continue; }
 						Add( e.Base, Cmp( ma, mb, null ) );
 					}
 				} else {
 					foreach( MstEntry e in A.Entries.Where( x => x.Ext == "wld" ).OrderBy( x => x.Name ) ) {
 						MstEntry o = B.Find( e.Name );
 						if( o == null ) { nMissing++; continue; }
-						XbWorld wa = XbWorld.Read( A.Read( e ) ), wb = XbWorld.Read( B.Read( o ) );
+						XbWorld wa = XbWorld.Read( A, e ), wb = XbWorld.Read( B, o );
 						// (a world's volumes are cut alike in both, but pair the vertices over the whole world to be safe: one mesh of all...)
 						foreach( bool bLM in new[] { true, false } ) {
 							double[] s = new double[9];
@@ -619,7 +619,7 @@ namespace Unpasm {
 					MstEntry ea = A.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sA, StringComparison.OrdinalIgnoreCase ) );
 					MstEntry eb = B.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sB, StringComparison.OrdinalIgnoreCase ) );
 					if( ea == null || eb == null ) { Console.WriteLine( "{0}: not in both", sArg ); continue; }
-					XbWorld wa = XbWorld.Read( A.Read( ea ) ), wb = XbWorld.Read( B.Read( eb ) );
+					XbWorld wa = XbWorld.Read( A, ea ), wb = XbWorld.Read( B, eb );
 					Func<XbShapeInit, string> Kind = p => p.LightMaps.Any( x => !string.IsNullOrEmpty( x ) ) ? "L" : p.ColorStreams.Count > 0 ? "V" : "-";
 					List<XbShapeInit> Pa = wa.Shapes.Where( p => p.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( p.MeshName ) ).ToList();
 					List<XbShapeInit> Pb = wb.Shapes.Where( p => p.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( p.MeshName ) ).ToList();
@@ -952,7 +952,7 @@ namespace Unpasm {
 			var Place = new Dictionary<string, Queue<double>>();
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				MstEntry e = M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( M.Read( e ) );
+				XbWorld w = XbWorld.Read( M, e );
 				for( int nVol = 0; nVol < w.Meshes.Count; nVol++ ) {
 					XbMesh Mesh = w.Meshes[nVol];
 					foreach( XbMaterial x in Mesh.Materials ) foreach( XbCluster c in x.Clusters ) foreach( int[] t in Mesh.Triangles( c ) ) {
@@ -1010,7 +1010,7 @@ namespace Unpasm {
 			XbWorld w;
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				MstEntry e = M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) );
-				w = XbWorld.Read( M.Read( e ) );
+				w = XbWorld.Read( M, e );
 			}
 			for( int nVol = 0; nVol < w.Meshes.Count; nVol++ ) {
 				XbMesh Mesh = w.Meshes[nVol];
@@ -1797,7 +1797,7 @@ namespace Unpasm {
 			Func<Vec3, string> V = v => string.Format( IC, "({0:0.###}, {1:0.###}, {2:0.###})", v.X, v.Y, v.Z );
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				MstEntry e = M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( M.Read( e ) );
+				XbWorld w = XbWorld.Read( M, e );
 				for( int nVol = 0; nVol < w.Meshes.Count; nVol++ ) {
 					XbMesh Mesh = w.Meshes[nVol];
 					for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
@@ -1915,7 +1915,7 @@ namespace Unpasm {
 			string sData = asArgs.Length > 4 && !asArgs[4].StartsWith( "-" ) ? asArgs[4] : null;
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				MstEntry e = M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( M.Read( e ) );
+				XbWorld w = XbWorld.Read( M, e );
 				string sWorld = e.Base.ToLowerInvariant();
 				ApeFile Have = LmRecovery.DecompileWith( w, sWorld, sData != null ? LmRecovery.FromFile( w, sData ) : null ).Ape;
 				string sNote;
@@ -1954,7 +1954,7 @@ namespace Unpasm {
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				MstEntry e = Master.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) );
 				byte[] aWorld = Master.Read( e );
-				XbWorld w = XbWorld.Read( aWorld );
+				XbWorld w = XbWorld.Read( aWorld, Master.ApeVersion );
 				string sWorld = e.Base.ToLowerInvariant();
 
 				// What there is without the source: the master alone decompiled, or the .wld to check...

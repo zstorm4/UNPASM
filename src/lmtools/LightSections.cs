@@ -50,8 +50,8 @@ namespace Unpasm {
 			string sWorldR = asArgs[3], sWorldB = asArgs[4];
 			using( Mst R = new Mst( asArgs[1] ) )
 			using( Mst B = new Mst( asArgs[2] ) ) {
-				XbWorld wr = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorldR, StringComparison.OrdinalIgnoreCase ) ) ) );
-				XbWorld wb = XbWorld.Read( B.Read( B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorldB, StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld wr = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorldR, StringComparison.OrdinalIgnoreCase ) ) );
+				XbWorld wb = XbWorld.Read( B, B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorldB, StringComparison.OrdinalIgnoreCase ) ) );
 				LmScene S = LmScene.Build( R, wr, new List<Tuple<string, Mtx43>>(), nSamples );
 				var Lit = LightRefine.Lit( B, wb );
 				var Cells = new Dictionary<string, Cell>();

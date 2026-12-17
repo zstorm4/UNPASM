@@ -75,7 +75,7 @@ namespace Unpasm {
 			double fMerge = Opt( "-merge" ) != null ? double.Parse( Opt( "-merge" ), IC ) : 4;
 			double fOff = Opt( "-off" ) != null ? double.Parse( Opt( "-off" ), IC ) : -1;
 			using( Mst R = new Mst( asArgs[1] ) ) {
-				XbWorld w = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				LmScene S = LmScene.Build( R, w, new List<Tuple<string, Mtx43>>(), 0 );
 				List<LmSample> Hot = S.Samples.Where( s => Math.Max( s.R, Math.Max( s.G, s.B ) ) >= nLevel ).ToList();
 				Console.WriteLine( "{0}: {1} texels, {2} at {3} or more", asArgs[2], S.Samples.Count, Hot.Count, nLevel );

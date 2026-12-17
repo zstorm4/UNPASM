@@ -45,7 +45,7 @@ namespace Unpasm {
 				Dictionary<string, string> DrawnAs = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
 				HashSet<string> BakedInRetail = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" ) ) {
-					XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+					XbWorld w = XbWorld.Read( Master, Entry );
 					string sWorld = Entry.Base.ToLowerInvariant();
 					foreach( XbShapeInit s in w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ) ) {
 						var Mesh = s.Data == null ? default( KeyValuePair<string, List<GameField>> ) : s.Data.Tables.FirstOrDefault( t => t.Key.Equals( "mesh", StringComparison.OrdinalIgnoreCase ) && t.Value.Count > 0 && t.Value[0].IsString );
@@ -101,7 +101,7 @@ namespace Unpasm {
 				}
 				Func<string, ApeFile> Decompiled = sName => {
 					string sNoAid;
-					return Decompile.Mesh( XbMesh.Read( Master.Read( Master.Find( sName + ".ape" ) ) ), out sNoAid );
+					return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );
 				};
 
 				List<KeyValuePair<string, MstEntry>> Jobs = Master.Entries.Where( e => e.Ext == "ape" )
@@ -124,7 +124,9 @@ namespace Unpasm {
 					Program.Progress( "{0} ({1} of {2})", Job.Key, nWritten + nFailed + 1, nJobs );
 					try {
 						string sAid;
-						ApeFile Ape = Decompile.Mesh( XbMesh.Read( Master.Read( Entry ) ), out sAid );
+						XbMesh Compiled = XbMesh.Read( Master, Entry );
+						bool bLmUvs = Compiled.MadeLightmapUVs( Master, Entry );
+						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
 							Ape = StandIn.Build( Recipe, Decompiled );
@@ -145,7 +147,7 @@ namespace Unpasm {
 						}
 						// Lightmap UVs pasm made for this mesh (the master file entry's APE_ENTRY_FLAGS_LIGHTMAPUV): the
 						// .aid asks for them again, so a level can lightmap its instances...
-						if( (Entry.Flags & 0x2) != 0 ) {
+						if( bLmUvs ) {
 							sAid += "generate_lightmap_uvs=1\r\n";
 						}
 						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm's .aid has no key for it (it comes from pasm's
@@ -153,7 +155,7 @@ namespace Unpasm {
 						if( (Entry.Flags & 0x1) != 0 ) {
 							sAid += "# vertex radiosity: the shipped mesh was built for it (master file APE_ENTRY_FLAGS_VERTRAD); turn on pasm's vertex radiosity setting\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
-							if( (Entry.Flags & 0x2) == 0 && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
+							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";
 							}
 						}

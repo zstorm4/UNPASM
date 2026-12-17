@@ -192,7 +192,7 @@ namespace Unpasm {
 			int nSamples = Opt( "-samples" ) != null ? int.Parse( Opt( "-samples" ) ) : 300000;
 			bool bTexelsOnly = asArgs.Contains( "-texelsonly" );
 			using( Mst R = new Mst( asArgs[1] ) ) {
-				XbWorld w = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime tAll = DateTime.Now;
 				LmScene S = LmScene.Build( R, w, Objects, nSamples );
@@ -303,7 +303,7 @@ namespace Unpasm {
 			LmLight.KeepDuplicates = asArgs.Contains( "-keepdups" );
 			ShowShots = asArgs.Contains( "-shooters" );
 			using( Mst R = new Mst( asArgs[1] ) ) {
-				XbWorld w = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime t0 = DateTime.Now;
 				LmScene S = LmScene.Build( R, w, Objects, nSamples );
@@ -468,7 +468,7 @@ namespace Unpasm {
 				}
 				if( nReb > 0 ) {
 					using( Mst B = new Mst( asArgs[nReb + 1] ) ) {
-						XbWorld wb = XbWorld.Read( B.Read( B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[nReb + 2], StringComparison.OrdinalIgnoreCase ) ) ) );
+						XbWorld wb = XbWorld.Read( B, B.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[nReb + 2], StringComparison.OrdinalIgnoreCase ) ) );
 						var Lit = LightRefine.Lit( B, wb );
 						int[][] P = new int[N][];
 						for( int k = 0; k < N; k++ ) {

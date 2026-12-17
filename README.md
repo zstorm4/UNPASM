@@ -4,7 +4,8 @@ unpasm turns Metal Arms' Xbox master file (`mettlearms_xb.mst`) back into the so
 **pasm**, the studio's asset compiler, builds that master from. Point pasm at unpasm's output and it
 can compile the game's assets again, lightmaps included.
 
-It reads two Xbox masters: the retail game's, and the E3 2003 build's (see "The E3 2003 master" below).
+It reads Metal Arms' Xbox masters: the retail game's, the E3 2003 build's (see "The E3 2003 master" below), and the
+E3 review and demo discs' (see "Other Xbox masters").
 It says at the start which one it was given. GameCube masters are refused; any other Xbox build is
 tried, with a warning that it is untested.
 
@@ -98,6 +99,25 @@ Its recovered data is in `Worlds\E3\`. What to know about it:
 - Four fonts (`tfh1ar18`, `tfh1ar24`, `tfh1msgxb0`, `tfh1test26`) have no page texture in that master. They are
   written without it. Some twenty textures that its assets name are not in it either, and pasm's log says so.
 - What pasm compiles is in retail's format. Whether the E3 game itself can load it is untested.
+
+## Other Xbox masters
+
+What differs between masters is chosen by the versions in the master's own header, never guessed from the data
+(`src\core\Mst.cs`):
+
+| Header field | Value | What changes |
+|---|---|---|
+| file version | before 1.8 | directory entries are 32 bytes, without flags |
+| `.ape` compiler (also `.wld`) | 0x42 | older material and cluster records; animations are tried at pasm's older key threshold too |
+| `.gt` compiler | before 0x0C | 160-byte graph vertices |
+| `.fpr` compiler | before 4 | particle files of version 7, converted to 8 |
+
+- **E3 review** (file version 1.7, `.ape` 0x42, spring 2003): `we01multi01`, `we02multi02`, `we_e3_01`, `we_e3_02`, `we_e3_03`
+  and `wfhu_droid`. Everything extracts and compiles.
+- **Demo** (retail's versions, August 2003): `we_e3_01` and `wfhu_droid`. Its `wfhu_droid` is retail's own, byte for byte,
+  so retail's recovered lights apply and it bakes the same.
+- **No recovered lightmap data** exists for the rest of these levels, so they bake dark, and `we_e3_02` and `wfhu_droid` of
+  the review master get no lightmaps at all.
 
 ## What pasm needs
 

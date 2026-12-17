@@ -336,9 +336,9 @@ namespace Unpasm {
 			foreach( MstEntry e in Master.Entries ) {
 				try {
 					if( e.Ext == "wld" ) {
-						foreach( XbMesh m in XbWorld.Read( Master.Read( e ) ).Meshes ) Add( m );
+						foreach( XbMesh m in XbWorld.Read( Master, e ).Meshes ) Add( m );
 					} else if( e.Ext == "ape" ) {
-						Add( XbMesh.Read( Master.Read( e ) ) );
+						Add( XbMesh.Read( Master, e ) );
 					}
 				} catch( Exception ) {
 					// (an entry that doesn't parse names no masks)

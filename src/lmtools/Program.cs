@@ -176,7 +176,7 @@ namespace Unpasm {
 					// light (their colors are the art's) and on those it did...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" ) ) {
-							XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+							XbWorld w = XbWorld.Read( Master, Entry );
 							bool bLit = w.Meshes.Any( m => m.Materials.Any( x => x.LightMaps.Count > 0 ) );
 							long nArt = 0, nArtRGB = 0, nRad = 0, nRadAlphaNot01 = 0;
 							Dictionary<uint, int> ArtColors = new Dictionary<uint, int>();
@@ -228,7 +228,7 @@ namespace Unpasm {
 					Dictionary<string, string> Example = new Dictionary<string, string>();
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" ) ) {
-							XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+							XbWorld w = XbWorld.Read( Master, Entry );
 							foreach( XbMesh m in w.Meshes ) {
 								foreach( XbMaterial x in m.Materials.Where( x => x.LightMaps.Count > 0 ) ) {
 									foreach( XbCluster c in x.Clusters ) {
@@ -459,7 +459,7 @@ namespace Unpasm {
 						int nAll = 0, nSame = 0;
 						List<string> Off = new List<string>();
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) ).OrderBy( e => e.Name ) ) {
-							XbMesh ma = XbMesh.Read( A.Read( a ) ), mb = XbMesh.Read( B.Read( ByName[a.Name] ) );
+							XbMesh ma = XbMesh.Read( A, a ), mb = XbMesh.Read( B, ByName[a.Name] );
 							nAll++;
 							int nOff = 0;
 							for( int v = 0; v < Math.Max( ma.VBs.Count, mb.VBs.Count ); v++ ) {
@@ -486,7 +486,7 @@ namespace Unpasm {
 					// compiled VB positions (exact bits)...
 					ApeFile f = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
 					using( Mst Master = new Mst( asArgs[2] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[3] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[3] + ".ape" ) );
 						HashSet<string> VB = new HashSet<string>();
 						for( int v = 0; v < Mesh.VBs.Count; v++ ) for( int i = 0; i < Mesh.VBs[v].VtxCount; i++ ) { Vec3 p = Mesh.GetVertex( v, i ).Pos; VB.Add( _Bits( p.X ) + _Bits( p.Y ) + _Bits( p.Z ) ); }
 						int nTried = 0, nA = 0, nB = 0, nNone = 0, nC = 0, nBC = 0;
@@ -526,7 +526,7 @@ namespace Unpasm {
 				case "bonesfor": {
 					// The rigid segments whose bone gives a VB vertex an exact model-space position: bonesfor <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						for( int k = 4; k < asArgs.Length; k++ ) {
 							Vec3 t = Mesh.GetVertex( int.Parse( asArgs[3] ), int.Parse( asArgs[k] ) ).Pos;
 							List<string> Hits = new List<string>();
@@ -548,7 +548,7 @@ namespace Unpasm {
 					// transform: posprobe <mst> <mesh> <vb> <index> <seg> [radius].  Counts hits within the radius (float steps
 					// a axis) for double rounded once in two orders and exact (decimal) rounded once...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						Vec3 t = Mesh.GetVertex( int.Parse( asArgs[3] ), int.Parse( asArgs[4] ) ).Pos;
 						XbSeg Seg = Mesh.Segs[int.Parse( asArgs[5] )];
 						int nRadius = asArgs.Length > 6 ? int.Parse( asArgs[6] ) : 12;
@@ -582,7 +582,7 @@ namespace Unpasm {
 					// Compiled triangles that repeat another's three VB indices (any order), per mesh...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( string sName in asArgs.Skip( 2 ) ) {
-							XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( sName + ".ape" ) ) );
+							XbMesh Mesh = XbMesh.Read( Master, Master.Find( sName + ".ape" ) );
 							Dictionary<string, int> Seen = new Dictionary<string, int>();
 							int nTris = 0;
 							foreach( XbMaterial m in Mesh.Materials ) foreach( XbCluster c in m.Clusters ) foreach( int[] t in Mesh.Triangles( c ) ) {
@@ -600,7 +600,7 @@ namespace Unpasm {
 					// across segments)...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( string sName in asArgs.Skip( 2 ) ) {
-							XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( sName + ".ape" ) ) );
+							XbMesh Mesh = XbMesh.Read( Master, Master.Find( sName + ".ape" ) );
 							Dictionary<long, HashSet<int>> SegsOf = new Dictionary<long, HashSet<int>>();
 							foreach( XbMaterial m in Mesh.Materials ) {
 								foreach( XbCluster c in m.Clusters ) {
@@ -620,7 +620,7 @@ namespace Unpasm {
 				case "normlen": {
 					// How long a mesh's VB normals are (rounded to 1e-5), as counts; with an .ape too, its normals...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						Dictionary<string, int> Lens = new Dictionary<string, int>();
 						for( int v = 0; v < Mesh.VBs.Count; v++ ) {
 							for( int i = 0; i < Mesh.VBs[v].VtxCount; i++ ) {
@@ -645,7 +645,7 @@ namespace Unpasm {
 				case "bonemtx": {
 					// A mesh's bones: each matrix's row lengths (scale) and the product of the two (identity if inverses)...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						Func<Vec3, string> Len = v => Math.Sqrt( v.X * v.X + v.Y * v.Y + v.Z * v.Z ).ToString( "R" );
 						foreach( var b in Mesh.Bones.Take( 6 ) ) {
 							Console.WriteLine( "{0}: B2M rows {1} {2} {3}; M2B rows {4} {5} {6}", b.Name, Len( b.BoneToModel.Right ), Len( b.BoneToModel.Up ), Len( b.BoneToModel.Front ),
@@ -657,7 +657,7 @@ namespace Unpasm {
 				case "vtx": {
 					// One VB vertex at full precision: vtx <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						XbMesh.Vertex x = Mesh.GetVertex( int.Parse( asArgs[3] ), int.Parse( asArgs[4] ) );
 						double fLen = Math.Sqrt( x.Norm.X * x.Norm.X + x.Norm.Y * x.Norm.Y + x.Norm.Z * x.Norm.Z );
 						Console.WriteLine( "pos {0:R} {1:R} {2:R}  norm {3:R} {4:R} {5:R} (length {6:R})  uv {7:R} {8:R}  color {9:x8}",
@@ -669,7 +669,7 @@ namespace Unpasm {
 					// Every drawn triangle (and collision triangle) on the given corners, by position to 1e-3, with its winding
 					// against the first's: trisat <mst> <mesh> x,y,z x,y,z x,y,z...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						Vec3[] P = asArgs.Skip( 3 ).Take( 3 ).Select( s => { float[] f = s.Split( ',' ).Select( x => float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); return new Vec3( f[0], f[1], f[2] ); } ).ToArray();
 						Func<Vec3, Vec3, bool> Eq = ( u, v ) => Math.Abs( u.X - v.X ) < 2e-3 && Math.Abs( u.Y - v.Y ) < 2e-3 && Math.Abs( u.Z - v.Z ) < 2e-3;
 						Func<Vec3[], string> Wind = q => {
@@ -698,7 +698,7 @@ namespace Unpasm {
 				case "tris": {
 					// The drawn and collision triangles that use any of the given VB vertices: tris <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						int nVB = int.Parse( asArgs[3] );
 						HashSet<int> Want = new HashSet<int>( asArgs.Skip( 4 ).Select( int.Parse ) );
 						for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
@@ -723,7 +723,7 @@ namespace Unpasm {
 					// normdump <mst> <world> <x> <y> <z> <r>...
 					var Inv = System.Globalization.CultureInfo.InvariantCulture;
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbWorld w = XbWorld.Read( Master.Read( Master.Find( asArgs[2] + ".wld" ) ) );
+						XbWorld w = XbWorld.Read( Master, Master.Find( asArgs[2] + ".wld" ) );
 						double cx = double.Parse( asArgs[3], Inv ), cy = double.Parse( asArgs[4], Inv ), cz = double.Parse( asArgs[5], Inv ), cr = double.Parse( asArgs[6], Inv );
 						for( int nM = 0; nM < w.Meshes.Count; nM++ ) {
 							XbMesh Mesh = w.Meshes[nM];
@@ -753,7 +753,7 @@ namespace Unpasm {
 					// What a compiled world gives the renderer besides its meshes: ambient, fog, streaming, each light (every
 					// field), each placed shape (mesh, place, tint, instance flags, cull distance, lightmaps, colour streams)...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbWorld w = XbWorld.Read( Master.Read( Master.Find( asArgs[2] + ".wld" ) ) );
+						XbWorld w = XbWorld.Read( Master, Master.Find( asArgs[2] + ".wld" ) );
 						var Inv = System.Globalization.CultureInfo.InvariantCulture;
 						Console.WriteLine( string.Format( Inv, "ambient {0} x{1}; fog {2}-{3} {4}; streaming {5}", w.Ambient, w.AmbientIntensity, w.FogStart, w.FogEnd, w.FogMotif, w.StreamingBytes ) );
 						foreach( XbLight l in w.Lights ) {
@@ -830,7 +830,7 @@ namespace Unpasm {
 					// flags, the mesh's entry flags and VB sizes, each colour stream (VB, colours, mean RGB as ARGB)...
 					// vrcompare <mst a> <mst b> <world>
 					using( Mst A = new Mst( asArgs[1] ), B = new Mst( asArgs[2] ) ) {
-						Func<Mst, List<XbShapeInit>> Shapes = m => XbWorld.Read( m.Read( m.Find( asArgs[3] + ".wld" ) ) ).Shapes.Where( s => s.MeshName != null ).ToList();
+						Func<Mst, List<XbShapeInit>> Shapes = m => XbWorld.Read( m, m.Find( asArgs[3] + ".wld" ) ).Shapes.Where( s => s.MeshName != null ).ToList();
 						List<XbShapeInit> La = Shapes( A ), Lb = Shapes( B );
 						Dictionary<string, string> MeshInfo = new Dictionary<string, string>();
 						Func<Mst, string, string> Info = ( m, sMesh ) => {
@@ -843,7 +843,7 @@ namespace Unpasm {
 							if( e == null ) {
 								s = "(no mesh)";
 							} else {
-								XbMesh Mesh = XbMesh.Read( m.Read( e ) );
+								XbMesh Mesh = XbMesh.Read( m, e );
 								double vr = 0, vg = 0, vb = 0;
 								int vn = 0;
 								for( int v = 0; v < Mesh.VBs.Count; v++ ) {
@@ -892,7 +892,7 @@ namespace Unpasm {
 							if( bOk ) {
 								// Each vertex's colour, matched by position and normal: how far b's are from a's...
 								Func<Mst, XbShapeInit, Dictionary<string, List<uint>>> ByPos = ( m, s ) => {
-									XbMesh Mesh = XbMesh.Read( m.Read( m.Find( s.MeshName + ".ape" ) ) );
+									XbMesh Mesh = XbMesh.Read( m, m.Find( s.MeshName + ".ape" ) );
 									Dictionary<string, List<uint>> d = new Dictionary<string, List<uint>>();
 									foreach( var cs in s.ColorStreams ) {
 										for( int v = 0; v < cs.Value.Length && v < Mesh.VBs[cs.Key].VtxCount; v++ ) {
@@ -985,7 +985,7 @@ namespace Unpasm {
 							if( T == null ) {
 								return s.LightMaps[0] + " (missing)";
 							}
-							XbMesh Mesh = XbMesh.Read( m.Read( m.Find( s.MeshName + ".ape" ) ) );
+							XbMesh Mesh = XbMesh.Read( m, m.Find( s.MeshName + ".ape" ) );
 							double r = 0, g = 0, b = 0;
 							int n = 0;
 							for( int v = 0; v < Mesh.VBs.Count; v++ ) {
@@ -1021,9 +1021,9 @@ namespace Unpasm {
 								Console.WriteLine( "  mesh {0} missing from b", sMesh );
 								continue;
 							}
-							CheckTex( XbMesh.Read( B.Read( e ) ), sMesh );
+							CheckTex( XbMesh.Read( B, e ), sMesh );
 						}
-						foreach( XbMesh Mesh in XbWorld.Read( B.Read( B.Find( asArgs[3] + ".wld" ) ) ).Meshes ) {
+						foreach( XbMesh Mesh in XbWorld.Read( B, B.Find( asArgs[3] + ".wld" ) ).Meshes ) {
 							CheckTex( Mesh, "the world" );
 						}
 						Console.WriteLine( "{0} missing", Missing.Count );
@@ -1195,7 +1195,7 @@ namespace Unpasm {
 						if( M == null ) return null;
 						string k = M.GetHashCode() + "|" + s.ToLowerInvariant();
 						XbMesh m;
-						if( !MCache.TryGetValue( k, out m ) ) { MstEntry me = M.Find( s + ".ape" ); try { m = me != null ? XbMesh.Read( M.Read( me ) ) : null; } catch { m = null; } MCache[k] = m; }
+						if( !MCache.TryGetValue( k, out m ) ) { MstEntry me = M.Find( s + ".ape" ); try { m = me != null ? XbMesh.Read( M, me ) : null; } catch { m = null; } MCache[k] = m; }
 						return m;
 					};
 					// key -> summed colour and count, from a placement's streams over its mesh's VBs...
@@ -1219,8 +1219,8 @@ namespace Unpasm {
 						foreach( MstEntry e in R.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
 							MstEntry eb = B.Find( (CopyOf.ContainsKey( e.Base ) ? CopyOf[e.Base] : e.Base) + ".wld" );
 							if( eb == null ) continue;
-							List<XbShapeInit> Lr = XbWorld.Read( R.Read( e ) ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && s.MeshName != null ).ToList();
-							List<XbShapeInit> Lb = XbWorld.Read( B.Read( eb ) ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && s.MeshName != null ).ToList();
+							List<XbShapeInit> Lr = XbWorld.Read( R, e ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && s.MeshName != null ).ToList();
+							List<XbShapeInit> Lb = XbWorld.Read( B, eb ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && s.MeshName != null ).ToList();
 							HashSet<XbShapeInit> Used = new HashSet<XbShapeInit>();
 							foreach( XbShapeInit a in Lr.Where( s => s.ColorStreams.Count > 0 ) ) {
 								XbShapeInit b = Lb.FirstOrDefault( s => !Used.Contains( s ) && s.MeshName.Equals( a.MeshName, StringComparison.OrdinalIgnoreCase ) &&
@@ -1298,7 +1298,7 @@ namespace Unpasm {
 							XbMesh m;
 							if( !Cache.TryGetValue( k, out m ) ) {
 								MstEntry e = M.Find( s + ".ape" );
-								try { m = e != null ? XbMesh.Read( M.Read( e ) ) : null; } catch { m = null; }
+								try { m = e != null ? XbMesh.Read( M, e ) : null; } catch { m = null; }
 								Cache[k] = m;
 							}
 							return m;
@@ -1325,9 +1325,9 @@ namespace Unpasm {
 						var RW = new Dictionary<string, List<XbShapeInit>>( StringComparer.OrdinalIgnoreCase );
 						var BW = new Dictionary<string, List<XbShapeInit>>( StringComparer.OrdinalIgnoreCase );
 						foreach( MstEntry e in R.Entries.Where( x => x.Ext == "wld" ) ) {
-							RW[e.Base] = XbWorld.Read( R.Read( e ) ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ).ToList();
+							RW[e.Base] = XbWorld.Read( R, e ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ).ToList();
 							MstEntry eb = B.Find( e.Base + ".wld" );
-							if( eb != null ) BW[e.Base] = XbWorld.Read( B.Read( eb ) ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ).ToList();
+							if( eb != null ) BW[e.Base] = XbWorld.Read( B, eb ).Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ).ToList();
 						}
 
 						// 1. Each placed mesh...
@@ -1424,7 +1424,7 @@ namespace Unpasm {
 						Dictionary<string, SortedSet<string>> ByWorld = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );
 						Dictionary<string, SortedSet<string>> ByMask = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );
 						foreach( MstEntry e in Master.Entries.Where( x => x.Ext == "wld" ) ) {
-							XbWorld w = XbWorld.Read( Master.Read( e ) );
+							XbWorld w = XbWorld.Read( Master, e );
 							SortedSet<string> Masks = new SortedSet<string>( StringComparer.OrdinalIgnoreCase );
 							Action<XbMesh> Add = m => {
 								foreach( XbMaterial x in m.Materials ) {
@@ -1440,7 +1440,7 @@ namespace Unpasm {
 								XbMesh m;
 								if( !MeshCache.TryGetValue( sMesh, out m ) ) {
 									MstEntry a = Master.Find( sMesh + ".ape" );
-									MeshCache[sMesh] = m = a != null ? XbMesh.Read( Master.Read( a ) ) : null;
+									MeshCache[sMesh] = m = a != null ? XbMesh.Read( Master, a ) : null;
 								}
 								if( m != null ) {
 									Add( m );
@@ -1471,7 +1471,7 @@ namespace Unpasm {
 						MstEntry Ape = Master.Find( asArgs[2] + ".ape" );
 						Console.WriteLine( "{0}: master entry flags 0x{1:x}", asArgs[2], Ape != null ? Ape.Flags : 0 );
 						foreach( MstEntry e in Master.Entries.Where( x => x.Ext == "wld" ) ) {
-							XbWorld w = XbWorld.Read( Master.Read( e ) );
+							XbWorld w = XbWorld.Read( Master, e );
 							foreach( XbShapeInit s in w.Shapes.Where( x => x.MeshName != null && x.MeshName.Equals( asArgs[2], StringComparison.OrdinalIgnoreCase ) ) ) {
 								Console.WriteLine( "  {0}: flags 0x{1:x}, colour streams {2}", e.Base, s.MeshInstFlags,
 									string.Join( " ", s.ColorStreams.Select( cs => string.Format( "VB {0}: {1} ({2} not black)", cs.Key, cs.Value.Length, cs.Value.Count( c => (c & 0xffffff) != 0 ) ) ) ) );
@@ -1508,7 +1508,7 @@ namespace Unpasm {
 					// objlist <mst> <world>... -> "<world> objNNN <mesh> <instance flags>" a line...
 					using( Mst M = new Mst( asArgs[1] ) ) {
 						foreach( string sWorld in asArgs.Skip( 2 ) ) {
-							XbWorld w = XbWorld.Read( M.Read( M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorld, StringComparison.OrdinalIgnoreCase ) ) ) );
+							XbWorld w = XbWorld.Read( M, M.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, sWorld, StringComparison.OrdinalIgnoreCase ) ) );
 							int n = 0;
 							foreach( XbShapeInit s in w.Shapes ) {
 								if( s.Type != XbWorld.SHAPE_MESH || string.IsNullOrEmpty( s.MeshName ) || (s.MeshInstFlags & 0x8) == 0 ) continue;
@@ -1548,7 +1548,7 @@ namespace Unpasm {
 						foreach( var Job in Jobs ) {
 							MstEntry a = Job.Item1;
 							string sLabel = Job.Item3;
-							XbWorld wa = XbWorld.Read( A.Read( a ) ), wb = XbWorld.Read( B.Read( Job.Item2 ) );
+							XbWorld wa = XbWorld.Read( A, a ), wb = XbWorld.Read( B, Job.Item2 );
 							Dictionary<string, XbTex> CacheA = new Dictionary<string, XbTex>( StringComparer.OrdinalIgnoreCase ), CacheB = new Dictionary<string, XbTex>( StringComparer.OrdinalIgnoreCase );
 							Func<Mst, Dictionary<string, XbTex>, string, XbTex> Tex = ( m, c, s ) => {
 								XbTex t;
@@ -1774,7 +1774,7 @@ namespace Unpasm {
 						int[] anSame = new int[asKinds.Length], anChecked = new int[asKinds.Length];
 						List<string> Lines = new List<string>();
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) ).OrderBy( e => e.Name ) ) {
-							XbMesh ma = XbMesh.Read( A.Read( a ) ), mb = XbMesh.Read( B.Read( ByName[a.Name] ) );
+							XbMesh ma = XbMesh.Read( A, a ), mb = XbMesh.Read( B, ByName[a.Name] );
 							nMeshes++;
 							List<string> Why = new List<string>();
 							Action<int, bool, string> Note = ( k, bSame, s ) => { anChecked[k]++; if( bSame ) anSame[k]++; else Why.Add( asKinds[k] + ": " + s ); };
@@ -1954,7 +1954,7 @@ namespace Unpasm {
 						int[] nMotifMore = new int[2];
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) && (Only.Count == 0 || Only.Contains( e.Base )) ).OrderBy( e => e.Name ) ) {
 							byte[] da = A.Read( a ), db = B.Read( ByName[a.Name] );
-							XbMesh ma = XbMesh.Read( da ), mb = XbMesh.Read( db );
+							XbMesh ma = XbMesh.Read( da, A.ApeVersion ), mb = XbMesh.Read( db, B.ApeVersion );
 							if( da.Length != db.Length ) nSize++;
 							// The motif area's slots (from the first motif to the first register) against the motifs used...
 							int[] anSpare = new int[2];
@@ -2016,7 +2016,7 @@ namespace Unpasm {
 						int nClusters = 0, nAlready = 0, nSolved = 0;
 						Random Rng = new Random( 1 );
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && (Only.Count == 0 || Only.Contains( e.Base )) ).OrderBy( e => e.Name ) ) {
-							XbMesh ma = XbMesh.Read( A.Read( a ) );
+							XbMesh ma = XbMesh.Read( A, a );
 							foreach( XbMaterial m in ma.Materials ) {
 								foreach( XbCluster c in m.Clusters ) {
 									ushort[] anIB = ma.IBs[c.IB];
@@ -2096,7 +2096,7 @@ namespace Unpasm {
 						int nClusters = 0, nListOk = 0, nStripOk = 0, nBothOk = 0, nSkipped = 0;
 						int nShown = 0;
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) && (Only.Count == 0 || Only.Contains( e.Base )) ).OrderBy( e => e.Name ) ) {
-							XbMesh ma = XbMesh.Read( A.Read( a ) ), mb = XbMesh.Read( B.Read( ByName[a.Name] ) );
+							XbMesh ma = XbMesh.Read( A, a ), mb = XbMesh.Read( B, ByName[a.Name] );
 							if( ma.Materials.Count != mb.Materials.Count ) continue;
 							for( int nMtl = 0; nMtl < ma.Materials.Count; nMtl++ ) {
 								if( ma.Materials[nMtl].Clusters.Count != mb.Materials[nMtl].Clusters.Count ) { nSkipped++; continue; }
@@ -2180,7 +2180,7 @@ namespace Unpasm {
 						} ) ) ) );
 						List<string> Lines = new List<string>();
 						foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) && (Only.Count == 0 || Only.Contains( e.Base )) ).OrderBy( e => e.Name ) ) {
-							XbMesh xa = XbMesh.Read( A.Read( a ) ), xb = XbMesh.Read( B.Read( ByName[a.Name] ) );
+							XbMesh xa = XbMesh.Read( A, a ), xb = XbMesh.Read( B, ByName[a.Name] );
 							List<List<string>> ta = Tris( xa ), tb = Tris( xb );
 							if( VBSeq( xa ) == VBSeq( xb ) ) nVBOrder++;
 							for( int i = 0; i < Math.Min( ta.Count, tb.Count ); i++ ) {
@@ -2251,7 +2251,7 @@ namespace Unpasm {
 					// only one has...
 					using( Mst A = new Mst( asArgs[1] ) )
 					using( Mst B = new Mst( asArgs[2] ) ) {
-						XbMesh ma = XbMesh.Read( A.Read( A.Find( asArgs[3] + ".ape" ) ) ), mb = XbMesh.Read( B.Read( B.Find( asArgs[3] + ".ape" ) ) );
+						XbMesh ma = XbMesh.Read( A, A.Find( asArgs[3] + ".ape" ) ), mb = XbMesh.Read( B, B.Find( asArgs[3] + ".ape" ) );
 						Func<XbMesh, int, int, string> Key = ( m, v, i ) => {
 							XbMesh.Vertex x = m.GetVertex( v, i );
 							// (UNPASM_NONORMAL: normals left out, positions to the bit, as vbcompare...)
@@ -2277,7 +2277,7 @@ namespace Unpasm {
 					// Vertices of one VB that are the same in everything pasm welds on (position, normal, color, UVs)...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( string sName in asArgs.Skip( 2 ) ) {
-							XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( sName + ".ape" ) ) );
+							XbMesh Mesh = XbMesh.Read( Master, Master.Find( sName + ".ape" ) );
 							for( int v = 0; v < Mesh.VBs.Count; v++ ) {
 								Dictionary<string, List<int>> Seen = new Dictionary<string, List<int>>();
 								for( int i = 0; i < Mesh.VBs[v].VtxCount; i++ ) {
@@ -2394,7 +2394,7 @@ namespace Unpasm {
 							if( Only.Count > 0 && !Only.Contains( Entry.Base ) ) continue;
 							List<XbMesh> Meshes;
 							try {
-								Meshes = Entry.Ext == "wld" ? XbWorld.Read( Master.Read( Entry ) ).Meshes : new List<XbMesh> { XbMesh.Read( Master.Read( Entry ) ) };
+								Meshes = Entry.Ext == "wld" ? XbWorld.Read( Master, Entry ).Meshes : new List<XbMesh> { XbMesh.Read( Master, Entry ) };
 							} catch( Exception e ) {
 								Console.Error.WriteLine( "mtlst: {0}: {1}", Entry.Name, e.Message );
 								continue;
@@ -2449,7 +2449,7 @@ namespace Unpasm {
 				case "mtldump": {
 					// Every field of a mesh's compiled materials (reflection), and each one's triangles' collision...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
-						XbMesh Mesh = XbMesh.Read( Master.Read( Master.Find( asArgs[2] + ".ape" ) ) );
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
 						Dictionary<string, long> CollByTri = new Dictionary<string, long>();
 						foreach( XbCollTri t in Mesh.CollTris ) {
 							CollByTri[t.VB + ":" + string.Join( ",", t.Idx.OrderBy( i => i ) )] = ((long)t.Mask << 16) | (long)t.Type;
@@ -2481,7 +2481,7 @@ namespace Unpasm {
 					int nMeshes = 0;
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "ape" ) ) {
-							XbMesh Mesh = XbMesh.Read( Master.Read( Entry ) );
+							XbMesh Mesh = XbMesh.Read( Master, Entry );
 							Dictionary<int, HashSet<int>> Used = new Dictionary<int, HashSet<int>>();
 							HashSet<int> SegsUsed = new HashSet<int>();
 							foreach( XbMaterial m in Mesh.Materials ) {
@@ -2821,9 +2821,9 @@ namespace Unpasm {
 			foreach( MstEntry e in Master.Entries ) {
 				try {
 					if( e.Ext == "wld" ) {
-						foreach( XbMesh m in XbWorld.Read( Master.Read( e ) ).Meshes ) Add( m );
+						foreach( XbMesh m in XbWorld.Read( Master, e ).Meshes ) Add( m );
 					} else if( e.Ext == "ape" ) {
-						Add( XbMesh.Read( Master.Read( e ) ) );
+						Add( XbMesh.Read( Master, e ) );
 					}
 				} catch( Exception ) {
 					// (an entry that doesn't parse names no masks)
@@ -2955,8 +2955,8 @@ namespace Unpasm {
 				foreach( MstEntry a in A.Entries.Where( e => e.Ext == "ape" && ByName.ContainsKey( e.Name ) ).OrderBy( e => e.Name ) ) {
 					XbMesh ma, mb;
 					try {
-						ma = XbMesh.Read( A.Read( a ) );
-						mb = XbMesh.Read( B.Read( ByName[a.Name] ) );
+						ma = XbMesh.Read( A, a );
+						mb = XbMesh.Read( B, ByName[a.Name] );
 					} catch( Exception e ) {
 						Report.AppendLine( a.Base + ": couldn't read: " + e.Message );
 						nFailed++;
@@ -3009,7 +3009,7 @@ namespace Unpasm {
 					}
 					XbMesh Mesh;
 					try {
-						Mesh = XbMesh.Read( Master.Read( Entry ) );
+						Mesh = XbMesh.Read( Master, Entry );
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );
 						nFailed++;
@@ -3522,7 +3522,7 @@ namespace Unpasm {
 						// folder; the reports beside them stay in Worlds\<world>\)
 						string sWldDir = Path.Combine( asArgs[2], OutLayout.Folder( sWorld + ".wld", Path.Combine( "Worlds", sWorld ) ) );
 						Directory.CreateDirectory( sWldDir );
-						XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+						XbWorld w = XbWorld.Read( Master, Entry );
 						// (--recover: the lightmap-only lights, sky, ambient floor and non-blocking occluders, from the lightmaps)
 						LmRecovery Rec = !bRecover ? null : (bRefit ? null : LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) )) ?? LmRecovery.Run( Master, w, 300000 );
 						DecompileWorld.Result r = LmRecovery.DecompileWith( w, sWorld, Rec );
@@ -3673,7 +3673,7 @@ namespace Unpasm {
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base.ToLowerInvariant() )) ) ) {
 					byte[] aWorld = Master.Read( Entry );
-					XbWorld w = XbWorld.Read( aWorld );
+					XbWorld w = XbWorld.Read( aWorld, Master.ApeVersion );
 					LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, aWorld );
 					Decompile.VrFloors Floors = Decompile.WorldVrFloor( w );
 					int[] anFloor = Floors.For( null );
@@ -3717,7 +3717,7 @@ namespace Unpasm {
 				int nWLit = 0, nWUnlitFlat = 0, nWUnlitVaried = 0, nWSkipped = 0, nMulti = 0, nMultiSameUV = 0;
 				Dictionary<string, int> LMCounts = new Dictionary<string, int>(), Motifs = new Dictionary<string, int>();
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" ) ) {
-					XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+					XbWorld w = XbWorld.Read( Master, Entry );
 					foreach( XbMesh m in w.Meshes ) {
 						foreach( XbMaterial x in m.Materials ) {
 							string sSurf = Shaders.Surface[x.SurfaceShader].Name;
@@ -3776,7 +3776,7 @@ namespace Unpasm {
 				int nMeshes = 0, nWith = 0, nWithout = 0;
 				Dictionary<string, int> Names = new Dictionary<string, int>();
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "ape" && (e.Flags & 0x2) != 0 ) ) {
-					XbMesh m = XbMesh.Read( Master.Read( Entry ) );
+					XbMesh m = XbMesh.Read( Master, Entry );
 					nMeshes++;
 					foreach( XbMaterial x in m.Materials ) {
 						if( x.LightMaps.Count > 0 ) {
@@ -3808,7 +3808,7 @@ namespace Unpasm {
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) ) ) {
-					LightMapSettings s = LightMapSettings.Measure( XbWorld.Read( Master.Read( Entry ) ), Sizes );
+					LightMapSettings s = LightMapSettings.Measure( XbWorld.Read( Master, Entry ), Sizes );
 					if( !s.HasLightMaps ) {
 						Console.WriteLine( "{0,-14} no lightmaps", Entry.Base );
 						continue;
@@ -3874,12 +3874,12 @@ namespace Unpasm {
 			using( Mst B = new Mst( asArgs[2] ) ) {
 				Dictionary<string, int[]> SizesA = LightMapSettings.LightMapSizes( A ), SizesB = LightMapSettings.LightMapSizes( B );
 				foreach( MstEntry Ea in A.Entries.Where( e => e.Ext == "wld" ).OrderBy( e => e.Base ) ) {
-					LightMapSettings a = LightMapSettings.Measure( XbWorld.Read( A.Read( Ea ) ), SizesA );
+					LightMapSettings a = LightMapSettings.Measure( XbWorld.Read( A, Ea ), SizesA );
 					if( !a.HasLightMaps ) {
 						continue;
 					}
 					MstEntry Eb = B.Find( Pairs.ContainsKey( Ea.Base ) ? Pairs[Ea.Base] + ".wld" : Ea.Name );
-					LightMapSettings b = Eb != null ? LightMapSettings.Measure( XbWorld.Read( B.Read( Eb ) ), SizesB ) : null;
+					LightMapSettings b = Eb != null ? LightMapSettings.Measure( XbWorld.Read( B, Eb ), SizesB ) : null;
 					double fMin = a.MBMin, fMax = a.MBMax;
 					string sB = Eb == null ? "not in the rebuilt file" : !b.HasLightMaps ? "rebuilt unlit" : "";
 					if( b != null && b.HasLightMaps ) {
@@ -3914,7 +3914,7 @@ namespace Unpasm {
 					}
 					XbWorld w;
 					try {
-						w = XbWorld.Read( Master.Read( Entry ) );
+						w = XbWorld.Read( Master, Entry );
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );
 						nFailed++;
@@ -4083,7 +4083,7 @@ namespace Unpasm {
 				Dictionary<string, string> DrawnAs = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
 				HashSet<string> BakedInRetail = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" ) ) {
-					XbWorld w = XbWorld.Read( Master.Read( Entry ) );
+					XbWorld w = XbWorld.Read( Master, Entry );
 					string sWorld = Entry.Base.ToLowerInvariant();
 					WorldMeshes[sWorld] = new SortedSet<string>( StringComparer.OrdinalIgnoreCase );
 					foreach( XbShapeInit s in w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) ) ) {
@@ -4166,7 +4166,7 @@ namespace Unpasm {
 				}
 				Func<string, ApeFile> Decompiled = sName => {
 					string sNoAid;
-					return Decompile.Mesh( XbMesh.Read( Master.Read( Master.Find( sName + ".ape" ) ) ), out sNoAid );
+					return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );
 				};
 
 				List<KeyValuePair<string, MstEntry>> Jobs = Master.Entries.Where( e => e.Ext == "ape" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) )
@@ -4187,7 +4187,9 @@ namespace Unpasm {
 					bool bStandIn = !Job.Key.Equals( Entry.Base, StringComparison.OrdinalIgnoreCase );
 					try {
 						string sAid;
-						ApeFile Ape = Decompile.Mesh( XbMesh.Read( Master.Read( Entry ) ), out sAid );
+						XbMesh Compiled = XbMesh.Read( Master, Entry );
+						bool bLmUvs = Compiled.MadeLightmapUVs( Master, Entry );
+						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
 							Ape = StandIn.Build( Recipe, Decompiled );
@@ -4208,7 +4210,7 @@ namespace Unpasm {
 						}
 						// Lightmap UVs pasm made for this mesh (the master file entry's APE_ENTRY_FLAGS_LIGHTMAPUV): the
 						// .aid asks for them again, so a level can lightmap its instances...
-						if( (Entry.Flags & 0x2) != 0 ) {
+						if( bLmUvs ) {
 							sAid += "generate_lightmap_uvs=1\r\n";
 						}
 						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm's .aid has no key for it (it comes from pasm's
@@ -4216,7 +4218,7 @@ namespace Unpasm {
 						if( (Entry.Flags & 0x1) != 0 ) {
 							sAid += "# vertex radiosity: the shipped mesh was built for it (master file APE_ENTRY_FLAGS_VERTRAD); turn on pasm's vertex radiosity setting\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
-							if( (Entry.Flags & 0x2) == 0 && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
+							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";
 							}
 						}

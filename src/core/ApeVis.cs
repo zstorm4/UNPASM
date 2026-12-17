@@ -100,7 +100,7 @@ namespace Unpasm {
 				Console.Error.WriteLine( "usage: lmtools visportals <mst a> <world a> <mst b> <world b>" );
 				return 1;
 			}
-			Func<string, string, XbWorld> Load = ( m, n ) => { using( Mst M = new Mst( m ) ) return XbWorld.Read( M.Read( M.Find( n + ".wld" ) ) ); };
+			Func<string, string, XbWorld> Load = ( m, n ) => { using( Mst M = new Mst( m ) ) return XbWorld.Read( M, M.Find( n + ".wld" ) ); };
 			XbWorld a = Load( asArgs[1], asArgs[2] ), b = Load( asArgs[3], asArgs[4] );
 			Func<XbVisPortal, Vec3> Cen = p => { double x = 0, y = 0, z = 0; for( int i = 0; i < p.VertCount; i++ ) { x += p.Verts[i].X; y += p.Verts[i].Y; z += p.Verts[i].Z; } return new Vec3( (float)(x / p.VertCount), (float)(y / p.VertCount), (float)(z / p.VertCount) ); };
 			Func<XbVisPortal, XbVisPortal, bool> Same = ( p, q ) => {
@@ -132,7 +132,7 @@ namespace Unpasm {
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				var MeshUses = new Dictionary<string, bool>( StringComparer.OrdinalIgnoreCase );
 				foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" ) ) {
-					XbWorld w = XbWorld.Read( M.Read( e ) );
+					XbWorld w = XbWorld.Read( M, e );
 					HashSet<string> Clear = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 					string sFile = sData != null ? Path.Combine( sData, e.Base.ToLowerInvariant() + ".txt" ) : null;
 					if( sFile != null && File.Exists( sFile ) ) {
@@ -156,7 +156,7 @@ namespace Unpasm {
 						bool bUses;
 						if( !MeshUses.TryGetValue( s.MeshName, out bUses ) ) {
 							MstEntry a = M.Find( s.MeshName + ".ape" );
-							bUses = a != null && XbMesh.Read( M.Read( a ) ).Materials.Any( Uses );
+							bUses = a != null && XbMesh.Read( M, a ).Materials.Any( Uses );
 							MeshUses[s.MeshName] = bUses;
 						}
 						if( !bUses ) continue;
@@ -182,7 +182,7 @@ namespace Unpasm {
 				return 1;
 			}
 			XbWorld w;
-			using( Mst M = new Mst( asArgs[1] ) ) w = XbWorld.Read( M.Read( M.Find( asArgs[2] + ".wld" ) ) );
+			using( Mst M = new Mst( asArgs[1] ) ) w = XbWorld.Read( M, M.Find( asArgs[2] + ".wld" ) );
 			var IC = System.Globalization.CultureInfo.InvariantCulture;
 			var List = Enumerable.Range( 0, w.Shapes.Count ).Where( i => w.Shapes[i].Type == XbWorld.SHAPE_MESH && (w.Shapes[i].MeshInstFlags & 0x18004) != 0 ).ToList();
 			Console.WriteLine( "{0}: {1} poster placements of {2}", asArgs[2], List.Count, w.Shapes.Count( s => s.Type == XbWorld.SHAPE_MESH ) );

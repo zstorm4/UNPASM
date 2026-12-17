@@ -1117,7 +1117,7 @@ namespace Unpasm {
 			string sRef = Opt( "-ref" ), sOut = Opt( "-out" );
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				MstEntry e = Master.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sWorld, StringComparison.OrdinalIgnoreCase ) );
-				XbWorld w = XbWorld.Read( Master.Read( e ) );
+				XbWorld w = XbWorld.Read( Master, e );
 				// Casters: static placements (inst flag 0x8)...
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime t0 = DateTime.Now;

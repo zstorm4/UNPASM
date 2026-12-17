@@ -189,9 +189,9 @@ namespace Unpasm {
 			};
 			foreach( MstEntry Entry in Master.Entries ) {
 				if( Entry.Ext == "ape" ) {
-					Scan( XbMesh.Read( Master.Read( Entry ) ) );
+					Scan( XbMesh.Read( Master, Entry ) );
 				} else if( Entry.Ext == "wld" ) {
-					foreach( XbMesh Mesh in XbWorld.Read( Master.Read( Entry ) ).Meshes ) {
+					foreach( XbMesh Mesh in XbWorld.Read( Master, Entry ).Meshes ) {
 						Scan( Mesh );
 					}
 				}

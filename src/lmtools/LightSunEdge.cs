@@ -93,7 +93,7 @@ namespace Unpasm {
 			double[] d0 = _Unit( new[] { double.Parse( F0[5], IC ), double.Parse( F0[6], IC ), double.Parse( F0[7], IC ) } );
 
 			using( Mst R = new Mst( asArgs[1] ) ) {
-				XbWorld w = XbWorld.Read( R.Read( R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) ) );
+				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime t0 = DateTime.Now;
 				LmScene S = LmScene.Build( R, w, Objects, 0 );

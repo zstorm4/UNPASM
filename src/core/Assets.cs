@@ -415,6 +415,11 @@ namespace Unpasm {
 			switch( Entry.Ext ) {
 			case "mtx": {
 				XbAnim Anim = XbAnim.Read( a );
+				// pasm's default orientation threshold was 1 before it was 0.9995 (ConvertMtxFiles.h keeps the old line), and the
+				// masters of .ape version 0x42 (the .mtx version didn't change) hold animations of both: an exact source is tried
+				// at each there.  The .aid's threshold=0 asks pasm for the older one...
+				float[] afThresholds = Master.ApeVersion <= Mst.APE_VERSION_REVIEW ? new float[] { 0.0f, -1.0f } : new float[] { -1.0f };
+				float fExactThreshold = -1.0f;
 				// Built against pasm's compressor (PasmAnim.cs) to play like retail whatever CPU pasm
 				// runs on: frames at retail's key times, the rest on retail's path, and threshold=0 in
 				// the .aid so pasm keeps every frame whose orientation steps change...
@@ -444,9 +449,21 @@ namespace Unpasm {
 				double fDeg, fDist, fScale, fExactDeg = 999, fExactDist = 999;
 				string sWorst;
 				if( bTryExact ) {
-					Exact = PasmAnim.Build( Anim, new PasmAnimOptions { CompressAnim = Anim.CompO, CompressTime = Anim.TimeBits != 32, Functional = false } );
-					if( Exact.Rebuilt != null ) {
-						_Playback( Anim, Exact.Rebuilt, out fExactDeg, out fExactDist, out fScale, out sWorst );
+					foreach( float fThreshold in afThresholds ) {
+						PasmAnim.BuildResult Try = PasmAnim.Build( Anim, new PasmAnimOptions { CompressAnim = Anim.CompO, CompressTime = Anim.TimeBits != 32, Functional = false, Threshold = fThreshold } );
+						double fTryDeg = 999, fTryDist = 999;
+						if( Try.Rebuilt != null ) {
+							_Playback( Anim, Try.Rebuilt, out fTryDeg, out fTryDist, out fScale, out sWorst );
+						}
+						if( Exact == null || Try.Difference == null || fTryDeg < fExactDeg ) {
+							Exact = Try;
+							fExactDeg = fTryDeg;
+							fExactDist = fTryDist;
+							fExactThreshold = fThreshold;
+						}
+						if( Exact.Difference == null ) {
+							break;
+						}
 					}
 					if( bExactOnly || Exact.Difference == null || fExactDeg < _MTX_EXACT_ENOUGH ) {
 						Built = Exact;
@@ -472,7 +489,7 @@ namespace Unpasm {
 				lock( AnimReport ) {
 					AnimReport.Add( string.Format( "{0,-16} {1}", Entry.Name, Built.Difference == null ? "same as retail" : sKind + Built.Difference ) );
 				}
-				string sAid = AnimDecompile.AidText( Anim ) + (Anim.CompO && !bExact ? "threshold=0\r\n" : "");
+				string sAid = AnimDecompile.AidText( Anim ) + ((bExact ? fExactThreshold == 0.0f : Anim.CompO) ? "threshold=0\r\n" : "");
 				string sAidFile = Path.Combine( sOut, Entry.Base + ".aid" );
 				if( sAid.Length > 0 ) {
 					File.WriteAllText( sAidFile, sAid );
@@ -490,11 +507,11 @@ namespace Unpasm {
 				}
 				break;
 			case "csv":	File.WriteAllBytes( sPath, _Csv( a ) ); break;
-			case "fpr":	File.WriteAllBytes( sPath, _Fpr( a ) ); break;
+			case "fpr":	File.WriteAllBytes( sPath, Master.FprVersion < Mst.FPR_VERSION_RETAIL ? _Fpr7To8( a ) : a ); break;
 			case "rdx":	File.WriteAllBytes( sPath, a ); break;
 			case "wvb":	File.WriteAllBytes( sPath, _Wvb( a ) ); break;
 			case "sfb":	File.WriteAllBytes( sPath, _Sfb( a, Entry.Name ) ); break;
-			case "gt":	File.WriteAllText( sPath, _Gt( a ), Encoding.ASCII ); break;
+			case "gt":	File.WriteAllText( sPath, _Gt( a, Master.GtVersion ), Encoding.ASCII ); break;
 			case "fnt":	File.WriteAllBytes( sPath, _Fnt( a, Entry.Base, Master ) ); break;
 			case "sma": {
 				SmallDecompileResult R = _DecompileScript( a, Entry.Name );
@@ -919,9 +936,9 @@ namespace Unpasm {
 
 		const int _FPR_7_BYTES = 1148, _FPR_7_CHUNK1 = 76, _FPR_7_CHUNK2 = 348;
 
-		static byte[] _Fpr( byte[] a ) {
+		static byte[] _Fpr7To8( byte[] a ) {
 			if( a.Length != _FPR_7_BYTES || Bin.U32( a, 0 ) != 7 ) {
-				return a;
+				throw new InvalidDataException( "not a version 7 particle file, though the master's header says so" );
 			}
 			BinWriter W = new BinWriter();
 			W.U32( 8 );
@@ -938,7 +955,7 @@ namespace Unpasm {
 		//==============================================================================
 		// .gt: CAIGraph's binary (48-byte CAIGraph, 128-byte GraphVert slots (160 in the E3
 		// build's, the same fields and then 32 bytes more), 8-byte
-		// CGraphPoi slots, hazard name pointers and names) back to MAI's text, written
+		// CGraphPoi in 16-byte slots, hazard name pointers and names) back to MAI's text, written
 		// as CAIGraph::SaveToAsciiFile() lays it out.
 		//==============================================================================
 
@@ -949,10 +966,11 @@ namespace Unpasm {
 			return (float)double.Parse( s, _Inv ) == f ? s : f.ToString( "R", _Inv );
 		}
 
-		static string _Gt( byte[] a ) {
+		static string _Gt( byte[] a, uint nGtVersion ) {
 			int nVerts = Bin.U16( a, 0 ), nPoi = Bin.U16( a, 2 ), nHaz = Bin.U16( a, 8 );
-			int nVertBytes, nPoiBytes;
-			_GtSizes( a, nVerts, nPoi, nHaz, out nVertBytes, out nPoiBytes );
+			int nVertBytes = nGtVersion >= Mst.GT_VERSION_RETAIL ? 128 : 160;
+			const int nPoiBytes = 16;			// (8 bytes of data in a class declared 16-byte aligned)
+			_GtCheck( a, _GT_HEADER + nVerts * nVertBytes + nPoi * nPoiBytes + nHaz * 4, nHaz );
 			StringBuilder sb = new StringBuilder();
 			string sIn1 = "    ", sIn2 = "        ";
 			for( int v = 0; v < nVerts; v++ ) {
@@ -1027,24 +1045,14 @@ namespace Unpasm {
 			return sb.ToString();
 		}
 
-		// CGraphPoi is 8 bytes of data in a class declared 16-byte aligned: which it was in
-		// the file shows in the size, as which build's GraphVert it has does...
-		static void _GtSizes( byte[] a, int nVerts, int nPoi, int nHaz, out int nVertBytes, out int nPoiBytes ) {
-			for( int i = 0; i < 4; i++ ) {
-				nVertBytes = i < 2 ? 128 : 160;
-				nPoiBytes = (i & 1) == 0 ? 16 : 8;
-				int nAt = _GT_HEADER + nVerts * nVertBytes + nPoi * nPoiBytes + nHaz * 4;
-				bool bReadable = true;
-				for( int h = 0; h < nHaz && nAt < a.Length; h++ ) {
-					string s = Bin.Str( a, nAt, 64 );
-					bReadable &= s.Length > 0 && s.All( c => c > ' ' && c < 127 );
-					nAt += s.Length + 1;
-				}
-				if( bReadable && nAt == a.Length ) {
-					return;
-				}
+		// The sizes the master's version gives must end on the file's last hazard name...
+		static void _GtCheck( byte[] a, int nAt, int nHaz ) {
+			for( int h = 0; h < nHaz && nAt < a.Length; h++ ) {
+				nAt += Bin.Str( a, nAt, 64 ).Length + 1;
 			}
-			throw new InvalidDataException( "can't tell the vertex and POI sizes" );
+			if( nAt != a.Length ) {
+				throw new InvalidDataException( "its size isn't what the master's .gt version gives" );
+			}
 		}
 
 		//==============================================================================

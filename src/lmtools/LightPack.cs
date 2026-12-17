@@ -374,7 +374,7 @@ namespace Unpasm {
 				using( Mst M = new Mst( asArgs[Opt( "-check" ) + 1] ) ) {
 					MstEntry e = M.Find( asArgs[Opt( "-check" ) + 2] + ".wld" );
 					if( e == null ) { Console.Error.WriteLine( "lmpack: no {0}.wld in {1}", asArgs[Opt( "-check" ) + 2], asArgs[Opt( "-check" ) + 1] ); return 1; }
-					Lit = _Lit( M, XbWorld.Read( M.Read( e ) ) );
+					Lit = _Lit( M, XbWorld.Read( M, e ) );
 				}
 			}
 			StreamWriter Out = Opt( "-out" ) > 0 ? new StreamWriter( asArgs[Opt( "-out" ) + 1] ) : null;

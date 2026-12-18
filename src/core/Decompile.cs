@@ -34,6 +34,7 @@
 //                      NOORDER, NOFLIP, TURNFOLD_OWN, the *DIAG prints), VrGuessOf, StepFloat and ExactModelPos behind LMTOOLS.
 // 12/17/26 unpasm      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
 // 12/17/26 unpasm      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
+// 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -2159,6 +2160,12 @@ namespace Unpasm {
 			return string.CompareOrdinal( s2, sMin ) < 0 ? s2 : sMin;
 		}
 
+		// (off: the normals as before 12/18, the plain rotation)
+		public static bool ExactNormals = true;
+		static XbMesh _NormRowsMesh;
+		static int _nNormRowsBone;
+		static float[][] _aNormRows;
+
 		static ApeVert _Vert( XbMesh Mesh, XbMesh.Vertex x, XbSeg Seg, bool bRigid, int nSegBone ) {
 			ApeVert v = new ApeVert();
 			if( bRigid && nSegBone >= 0 ) {
@@ -2171,6 +2178,16 @@ namespace Unpasm {
 				double fLen = Math.Sqrt( v.Norm.X * v.Norm.X + v.Norm.Y * v.Norm.Y + v.Norm.Z * v.Norm.Z );
 				if( fLen > 0 && Math.Abs( fLen - 1.0 ) > 1e-5 ) {
 					v.Norm = new Vec3( (float)(v.Norm.X / fLen), (float)(v.Norm.Y / fLen), (float)(v.Norm.Z / fLen) );
+				}
+				// ...and the one pasm brings back to exactly the compiled normal, where there is one (PasmNormal.cs: its
+				// rsqrtss steps sit right where a unit normal lands, so the last bit decides 1.00000 or 1.00024 long)...
+				if( ExactNormals && !Mesh.GameCube && fLen > 0 ) {
+					if( _NormRowsMesh != Mesh || _nNormRowsBone != nSegBone ) {
+						_NormRowsMesh = Mesh; _nNormRowsBone = nSegBone;
+						_aNormRows = PasmNormal.Rows( m );
+					}
+					bool bFound;
+					v.Norm = PasmNormal.ModelNormal( _aNormRows, x.Norm, v.Norm, out bFound );
 				}
 			} else {
 				v.Pos = x.Pos;

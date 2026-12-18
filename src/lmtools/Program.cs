@@ -1943,6 +1943,42 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "normemu": {
+					// Does PasmNormal.Compile give what pasm made?  Each mesh's .ape normals (rigid vertices: one weight) through
+					// it with the compiled mesh's bone matrices, against the compiled normals of its VBs without weights, as sets of bits.
+					// normemu <APE folder> <folder of raw compiled .ape> [mesh...]
+					int nAll = 0, nHit = 0, nMeshes = 0, nMeshesAll = 0;
+					foreach( string sFile in Directory.GetFiles( asArgs[2], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						string sApe = Path.Combine( asArgs[1], sName + ".ape" );
+						if( !File.Exists( sApe ) ) continue;
+						XbMesh m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue );
+						if( m.Bones.Count == 0 ) continue;
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
+						Dictionary<string, XbBone> ByName = new Dictionary<string, XbBone>();
+						foreach( XbBone b in m.Bones ) ByName[b.Name] = b;
+						HashSet<string> Made = new HashSet<string>();
+						Func<Vec3, string> Bits = v => BitConverter.ToInt32( BitConverter.GetBytes( v.X ), 0 ) + "," + BitConverter.ToInt32( BitConverter.GetBytes( v.Y ), 0 ) + "," + BitConverter.ToInt32( BitConverter.GetBytes( v.Z ), 0 );
+						foreach( ApeSegment Seg in f.Segments ) {
+							foreach( ApeVert v in Seg.Verts ) {
+								int nBone = (int)v.BoneIndex[0];
+								XbBone b;
+								if( nBone < 0 || nBone >= f.Bones.Count || !ByName.TryGetValue( f.Bones[nBone].Name, out b ) ) continue;
+								Made.Add( Bits( PasmNormal.Compile( PasmNormal.Rows( b.BoneToModel ), v.Norm ) ) );
+							}
+						}
+						int nM = 0, nH = 0;
+						for( int nVB = 0; nVB < m.VBs.Count; nVB++ ) {
+							if( m.VBs[nVB].WeightCount > 0 || m.VBs[nVB].OffsetNorm < 0 ) continue;
+							for( int i = 0; i < m.VBs[nVB].VtxCount; i++ ) { nM++; if( Made.Contains( Bits( m.GetVertex( nVB, i ).Norm ) ) ) nH++; }
+						}
+						nAll += nM; nHit += nH; nMeshesAll++;
+						if( nM == nH ) nMeshes++; else if( asArgs.Length > 3 || nMeshesAll - nMeshes <= 12 ) Console.WriteLine( "  {0}: {1} of {2}", sName, nH, nM );
+					}
+					Console.WriteLine( "{0} of {1} compiled normals as emulated; {2} of {3} meshes whole", nHit, nAll, nMeshes, nMeshesAll );
+					return 0;
+				}
 				case "secdump": {
 					// Every piece of every compiled mesh in a folder of raw .ape entries, as lines "mesh kind offset bytes" (and the file's size as kind "file")...
 					// secdump <folder> <out.tsv>
@@ -4105,6 +4141,8 @@ namespace Unpasm {
 			string sClaimDir = null, sChildNo = null;
 			HashSet<string> Wanted = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			for( int i = 3; i < asArgs.Length; i++ ) {
+				if( asArgs[i] == "--nocollorder" ) { Decompile.CollOrder = false; continue; }		// (the triangle order without the collision data's: StripOrder.Refine)
+				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }
 				if( asArgs[i] == "--child" && i + 2 < asArgs.Length ) { sClaimDir = asArgs[++i]; sChildNo = asArgs[++i]; continue; }
 				if( !asArgs[i].StartsWith( "--" ) ) Wanted.Add( asArgs[i] );

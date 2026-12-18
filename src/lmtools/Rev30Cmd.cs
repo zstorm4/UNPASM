@@ -34,6 +34,8 @@ namespace Unpasm {
 			if( Arg( "-thr" ) != null ) Rev30._Thrs = Arg( "-thr" ).Split( ',' ).Select( t => float.Parse( t, _Inv ) ).ToArray();		// (the thresholds tried, in order)
 			Rev30.DbgBone = Arg( "-bone" );
 			if( Arg( "-cands" ) != null ) Rev30.CandCount = int.Parse( Arg( "-cands" ) );
+			if( asArgs.Contains( "-nolen" ) ) Rev30.LenAllOn = false;		// (without the search for the scaled bones' one row length)
+			Rev30.DbgLen = bVerbose;
 			if( asArgs.Contains( "-noaxis" ) ) Rev30.AxisScale = false;		// (without the uneven-scale bones)
 			Rev30.BoneWork = Arg( "-bonework" ) != null ? long.Parse( Arg( "-bonework" ) ) * 1000000 : 0;
 			Rev30.MaxWork = Arg( "-maxwork" ) != null ? long.Parse( Arg( "-maxwork" ) ) * 1000000 : 0;

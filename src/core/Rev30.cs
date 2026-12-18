@@ -16,6 +16,8 @@
 //                      (SureDrops); a key's candidates that no whole choice of keys can use found exactly (the tests form a tree)
 //                      and the key whose frames are wrong named at once; a step limit a bone (BoneWork); copies of the key before
 //                      in a run of frames (as the exporter writes them).
+// 12/17/26 unpasm      The scaled bones' one row length (_BuildLenAll): found from the keys when the search fails with the middle
+//                      of pasm's scale band, and saved in the line (len=).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;
@@ -106,6 +108,17 @@ namespace Unpasm {
 		}
 		public static int CandCount = 24;		// rotations tried for a key (mtx30 -cands)
 		public static bool ScaleScan = true;
+		public static bool DbgLen;
+		public static bool LenAllOn = true;		// (mtx30 -nolen: without the search for the scaled bones' one row length)
+		// The one row length of an animation's scaled bones (0: not known; each scale then takes the middle of its band, and
+		// the lengths at nine places in it for the exact solver).  Changing it empties everything made with the old one...
+		[ThreadStatic] static double _LenAll;
+		static void SetLenAll( double L ) {
+			if( _LenAll == L ) return;
+			_LenAll = L; _SCacheT = null; _CandMemo = null; _Exact = null;
+			bool bNF = Rev30Solve.NoFlip; Rev30Solve.Reset(); Rev30Solve.NoFlip = bNF;
+			float fS = _Scale; _Scale = 1.0f; ScaleLen = 1.0; ScaleLens = new List<double>(); if( fS != 1.0f ) Scale = fS;
+		}
 		[ThreadStatic] static double[] _RowS;		// each row's length for such a node (null: 1)
 		[ThreadStatic] static double[] _SeedQ;		// a rotation found for the key _SeedK by RowSolve: MatchKey's first answer for that key
 		[ThreadStatic] static int[] _SeedK;
@@ -245,6 +258,8 @@ namespace Unpasm {
 					ScaleLen = Math.Sqrt( hits[hits.Count / 2] );
 					for( int i = 0; i < 9; i++ ) ScaleLens.Add( Math.Sqrt( hits[(int)((hits.Count - 1) * (0.02 + 0.96 * i / 8.0))] ) );
 				}
+				// (the animation's one row length, when it has been found and pasm measures it as this scale)
+				if( _LenAll > 0 && PasmMath.Sqrt( (float)(_LenAll * _LenAll) ) == value ) { ScaleLen = _LenAll; ScaleLens.Clear(); ScaleLens.Add( _LenAll ); }
 				_SCache[value] = Tuple.Create( ScaleLen, new List<double>( ScaleLens ) );
 			}
 		}
@@ -418,7 +433,7 @@ namespace Unpasm {
 				// A scaled node: pasm's measure of the scale takes one value for a whole band of row lengths, and what it makes
 				// of a rotation moves with the length inside the band.  The node had ONE length: look for the length in the
 				// band at which every key is a rotation's (the keys that failed first, then the whole bone)...
-				if( ScaleScan && Scale != 1.0f && UseCO && X.O.Fixed != null ) {
+				if( ScaleScan && Scale != 1.0f && UseCO && X.O.Fixed != null && !(_LenAll > 0 && ScaleLen == _LenAll) ) {
 					float fS = Scale;
 					var Hits = new List<double>();
 					int b0 = Bits( (float)((double)fS * fS * (1 - 3e-3)) ), b1 = Bits( (float)((double)fS * fS * (1 + 3e-3)) );
@@ -1377,8 +1392,122 @@ namespace Unpasm {
 				if( Res.Values.Where( r => r.Fail != null ).All( r => !r.Fail.StartsWith( "O " ) ) ) break;
 			}
 			SetThr( -1.0f );
+			if( nBest < A.Bones.Count && LenAllOn && A.CompO && Best != null ) {
+				float fT2; var R2 = _BuildLenAll( A, grid, Best, out fT2 );
+				if( R2 != null ) { Best = R2; fBest = fT2; }
+			}
 			fThr = fBest;
 			return Best;
+		}
+		//==============================================================================
+		// The scaled bones' one row length.
+		//
+		// pasm measures a scaled node's row length with an approximate square root that gives one value for a whole band
+		// of lengths (16,384 floats wide at 0.494), divides the rows by that value, and builds its quaternion from what is
+		// left: a rotation times (true length / measured length).  So the quaternion pasm holds for a frame is longer or
+		// shorter than a unit one by where the node's true length lies in the band, and pasm's key test turns on those
+		// lengths (its slerp takes the plain mean only of two quaternions close to unit length, and the dot product it
+		// compares with the threshold is of the compressed, unnormalised points).  A node animated under one scale has ONE
+		// length in every frame, and so have all the bones scaled together: with the right one, each key is a plain
+		// rotation's and the key test gives retail's keys from frames chosen the ordinary way; with another (the middle
+		// of the band, the search's first assumption) keys that repeat a value cannot be had at all.
+		//
+		// The length is found from the keys alone: first the part of the band where every key of every scaled bone is a
+		// plain rotation's (counted at 256 places, by MatchKey's first, cheap way), then each length there in turn, at
+		// each threshold, bones that failed before first, until every bone builds.  Null when none does...
+		//==============================================================================
+		public static float[] _LenThrs = { -1.0f, 0.0f, 0.5f, 0.6f, 0.7f, 0.25f, 0.8f, 0.4f, 0.9f, 1.0f };
+		const long LEN_BONE_WORK = 300000, LEN_WORK = 150000000;
+		static bool _Plain( int[] K ) {
+			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
+			double[] q = Norm( Kc ); float[] zero = new float[3];
+			for( int it = 0; it < 30; it++ ) {
+				float[] r = Signed( BQ( Mtx( q, zero ) ), K );
+				if( Miss( r, K ) == 0 ) return true;
+				double[] qn = new double[4];
+				for( int i = 0; i < 4; i++ ) qn[i] = q[i] + (Kc[i] - (double)r[i]);
+				q = Norm( qn );
+			}
+			return false;
+		}
+		static Dictionary<XbAnimBone, Result> _BuildLenAll( XbAnim A, List<float> grid, Dictionary<XbAnimBone, Result> Best, out float fThr ) {
+			fThr = -1.0f;
+			var Scaled = A.Bones.Where( X => X.O.Fixed != null && X.S.Unit.Length == 2 && X.S.Val[1][0] == X.S.Val[0][0] && X.S.Val[0][0] != 1.0f ).ToList();
+			if( Scaled.Count == 0 ) return null;
+			float fS = Scaled.GroupBy( X => X.S.Val[0][0] ).OrderByDescending( g => g.Count() ).ThenBy( g => g.Key ).First().Key;
+			Scaled = Scaled.Where( X => X.S.Val[0][0] == fS ).ToList();
+			if( !Scaled.Any( X => Best[X].Fail != null && Best[X].Fail.StartsWith( "O " ) ) ) return null;
+			long nEnd = Work + LEN_WORK * Effort, nStopWas = _WorkStop;
+			var Hits = new List<float>();
+			int b0 = Bits( (float)((double)fS * fS * (1 - 3e-3)) ), b1 = Bits( (float)((double)fS * fS * (1 + 3e-3)) );
+			for( int b = b0; b <= b1; b++ ) { float x = FromBits( b ); if( PasmMath.Sqrt( x ) == fS ) Hits.Add( x ); }
+			Did( (b1 - b0) / 4 );
+			if( Hits.Count < 2 ) return null;
+			var Keys = new List<int[]>(); var Seen = new HashSet<string>();
+			foreach( XbAnimBone X in Scaled ) foreach( int[] K in X.O.Fixed ) if( Seen.Add( string.Join( ",", K ) ) ) Keys.Add( K );
+			bool bFound = false;
+			try {
+				// Where in the band every key is a plain rotation's (nearly every: the cheap way misses a few)...
+				int nStep = Math.Max( 1, Hits.Count / 256 );
+				var At = new List<int>(); var Cnt = new List<int>();
+				bool bCO = UseCO; UseCO = true; Scale = fS;
+				try {
+					for( int i = 0; i < Hits.Count; i += nStep ) {
+						ScaleLen = Math.Sqrt( Hits[i] );
+						int n = 0; foreach( int[] K in Keys ) if( _Plain( K ) ) n++;
+						At.Add( i ); Cnt.Add( n );
+					}
+				} finally { UseCO = bCO; Scale = 1.0f; }
+				int nMax = Cnt.Max(), nNeed = nMax - Math.Max( 1, Keys.Count / 50 );
+				if( DbgBone != null || DbgLen ) Console.Error.WriteLine( "   [row length: scale {0:R}, band of {1}, {2} bones, {3} keys; plain at most {4}; counts {5}]", fS, Hits.Count, Scaled.Count, Keys.Count, nMax, string.Join( " ", Cnt ) );
+				int iA = Cnt.FindIndex( n => n >= nNeed ), iB = Cnt.FindLastIndex( n => n >= nNeed );
+				int iFrom = Math.Max( 0, At[iA] - nStep ), iTo = Math.Min( Hits.Count - 1, At[iB] + nStep );
+				// Each length there, at each threshold: the bones that failed before first, and on to the next at the first
+				// that fails...
+				var Order = A.Bones.OrderBy( X => Best[X].Fail == null ? 1 : 0 ).ToList();
+				int nPass = 0;
+				for( int i = iFrom; i <= iTo; i++ ) {
+					if( Work > nEnd ) return null;
+					SetLenAll( Math.Sqrt( Hits[i] ) );
+					// (only a length at which EVERY key is a rotation's, by the exact solver where the cheap way misses; the
+					// key that ruled out the last length first)
+					{
+						bool bAllK = true; bCO = UseCO; UseCO = true; Scale = fS;
+						try {
+							for( int k = 0; k < Keys.Count; k++ ) {
+								float[] ms;
+								if( _Plain( Keys[k] ) || Rev30Solve.Solve( Keys[k], null, out ms ) != null ) continue;
+								bAllK = false; int[] Kh = Keys[k]; Keys.RemoveAt( k ); Keys.Insert( 0, Kh ); break;
+							}
+						} finally { UseCO = bCO; Scale = 1.0f; }
+						if( !bAllK ) continue;
+					}
+					nPass++;
+					if( DbgLen ) Console.Error.WriteLine( "   [row length {0:R} (place {1} of the band): every key a rotation's; {2} steps so far]", Math.Sqrt( Hits[i] ), i, Work );
+					foreach( float t in _LenThrs ) {
+						if( Work > nEnd ) return null;
+						SetThr( t );
+						var Res = new Dictionary<XbAnimBone, Result>(); XbAnimBone Bad = null;
+						foreach( XbAnimBone X in Order ) {
+							Result R;
+							_WorkStop = Math.Min( nStopWas, Work + LEN_BONE_WORK );
+							try { R = BuildFull( A, X, grid ); }
+							catch( OverWork ) {
+								if( Work > nStopWas ) throw;
+								_CandMemo = null; Scale = 1.0f; Mirror = false; FrameS = null;
+								R = new Result { Fail = "O search given up" };
+							}
+							finally { _WorkStop = nStopWas; }
+							if( R.Fail != null ) { Bad = X; break; }
+							Res[X] = R;
+						}
+						if( Bad == null ) { fThr = t; bFound = true; return Res; }
+						Order.Remove( Bad ); Order.Insert( 0, Bad );
+					}
+				}
+				return null;
+			}
+			finally { _WorkStop = nStopWas; SetThr( -1.0f ); if( !bFound ) SetLenAll( 0 ); }
 		}
 		static Result Try( XbAnim A, XbAnimBone X, List<float> grid ) {
 			try { return BuildBone( A, X, grid ); } catch( OverWork ) { throw; } catch( Exception ex ) { return new Result { Fail = "exception " + ex.StackTrace.Replace( "\n", " | " ) }; }
@@ -1386,8 +1515,8 @@ namespace Unpasm {
 		//==============================================================================
 		// What a search found, in a line, so that the animation can be built again without searching: the .aid's threshold
 		// and, for each bone whose left-out frames are not just its held poses (HoldFrames, the search's first try), the
-		// frames left out:  "<threshold> [<bone index>:<frame>[-<frame>][,...] ...]"  ("-": no frame left out; threshold
-		// -1: pasm's own).  Everything else of the build follows from the animation itself...
+		// frames left out:  "<threshold> [len=<row length>] [<bone index>:<frame>[-<frame>][,...] ...]"  ("-": no frame left
+		// out; threshold -1: pasm's own; len: the scaled bones' one row length, when the search had to find it).  Everything else of the build follows from the animation itself...
 		//==============================================================================
 		static string _Ranges( IEnumerable<int> Set ) {
 			var sb = new System.Text.StringBuilder(); int[] a = Set.OrderBy( v => v ).ToArray();
@@ -1411,6 +1540,7 @@ namespace Unpasm {
 		}
 		static string _Hint( XbAnim A, List<float> grid, Dictionary<XbAnimBone, Result> Res, float fThr ) {
 			var sb = new System.Text.StringBuilder( fThr.ToString( "R", _Inv ) );
+			if( _LenAll > 0 ) sb.Append( " len=" ).Append( _LenAll.ToString( "R", _Inv ) );
 			for( int b = 0; b < A.Bones.Count; b++ ) {
 				XbAnimBone X = A.Bones[b]; Result R = Res[X];
 				if( R.Fail != null || R.Drops == null ) return null;
@@ -1444,7 +1574,10 @@ namespace Unpasm {
 				string[] a = sHint.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
 				fThr = float.Parse( a[0], _Inv );
 				var Drops = new Dictionary<int, HashSet<int>>();
-				foreach( string p in a.Skip( 1 ) ) { int c = p.IndexOf( ':' ); Drops[int.Parse( p.Substring( 0, c ), _Inv )] = _FromRanges( p.Substring( c + 1 ) ); }
+				foreach( string p in a.Skip( 1 ) ) {
+					if( p.StartsWith( "len=" ) ) { double dL = double.Parse( p.Substring( 4 ), _Inv ); if( !(dL > 0) ) return null; SetLenAll( dL ); continue; }
+					int c = p.IndexOf( ':' ); Drops[int.Parse( p.Substring( 0, c ), _Inv )] = _FromRanges( p.Substring( c + 1 ) );
+				}
 				if( Drops.Keys.Any( b => b < 0 || b >= A.Bones.Count ) ) return null;
 				SetThr( fThr );
 				var Res = new Dictionary<XbAnimBone, Result>();
@@ -1478,7 +1611,7 @@ namespace Unpasm {
 		static void _Fresh() {
 			Init();
 			_CandMemo = null; _Exact = null; _SCacheT = null; Rev30Solve.Reset(); Rev30U.Reset();
-			_Scale = 1.0f; ScaleLen = 1.0; ScaleLens = new List<double>(); Mirror = false; FrameS = null;
+			_Scale = 1.0f; ScaleLen = 1.0; ScaleLens = new List<double>(); Mirror = false; FrameS = null; _LenAll = 0;
 			Work = 0; _WorkStop = MaxWork > 0 ? MaxWork : long.MaxValue;
 			KeySearches = KeyMisses = 0;
 		}

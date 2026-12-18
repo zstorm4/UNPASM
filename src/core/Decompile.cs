@@ -35,7 +35,7 @@
 // 12/17/26 unpasm      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
 // 12/17/26 unpasm      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
 // 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
-//                      and for one that gives the material's average position (its Sum).
+//                      and for one that gives the material's average position (its Sum) and the segment's sphere centre (_SegmentSum).
 // 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
@@ -893,6 +893,7 @@ namespace Unpasm {
 				Ape.Skinned = (uint)(Mesh.Bones.Count > 0 ? 1 : 0);
 				Dictionary<long, int> VertMap = new Dictionary<long, int>();
 				HashSet<string> TrisSeen = new HashSet<string>();		// (the segment's drawn triangles' vertex sets)
+				List<_Redo> Redos = new List<_Redo>();		// (its display lists whose order was searched: _SegmentSum)
 				Func<int, int, int> ApeVertex = ( nVB, nIdx ) => {
 					long nKey = ((long)nVB << 32) | (uint)nIdx;
 					int nVert;
@@ -1009,6 +1010,7 @@ namespace Unpasm {
 						int[] anPartner;
 						List<int> Kept = _FoldTwoSided( Ape.Verts, Tris, out abTwoSided, out anPartner );
 						bool[] abApart = new bool[Tris.Count];		// (written in a material of their own: see _ReorderForStripper)
+						_Redo Pend = null;
 						bool bStrips = Mtl.Clusters.Any( c => c.Seg == s && c.LOD == nLOD && c.StripCount > 0 );
 #if LMTOOLS
 						if( Environment.GetEnvironmentVariable( "UNPASM_FOLDDIAG" ) != null && Kept.Count < Tris.Count ) {
@@ -1076,7 +1078,8 @@ namespace Unpasm {
 								}
 							} else if( bOrder && Colls.Distinct().Count() == 1 ) {
 								ApartTris.Clear();
-								_ReorderForStripper( Mesh, Group[0], Tris, null, Hits.ToArray() );
+								List<uint[]> Orig = Tris.Select( t => (uint[])t.Clone() ).ToList();
+								if( _ReorderForStripper( Mesh, Group[0], Tris, null, Hits.ToArray() ) ) Pend = new _Redo { Cluster = Group[0], Orig = Orig, InColl = Hits.ToArray() };
 								foreach( int t in ApartTris ) abApart[t] = true;
 								ApartTris.Clear();
 							}
@@ -1183,6 +1186,10 @@ namespace Unpasm {
 							}
 							m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
 							Ape.Materials.Add( m );
+							if( Pend != null && m.NumIndices == Tris.Count * 3 && Enumerable.Range( 0, Tris.Count ).All( t => Ape.Indices[(int)m.FirstIndex + t * 3] == Tris[t][0] && Ape.Indices[(int)m.FirstIndex + t * 3 + 1] == Tris[t][1] && Ape.Indices[(int)m.FirstIndex + t * 3 + 2] == Tris[t][2] ) ) {
+								Pend.Mtl = m;
+								Redos.Add( Pend );
+							}
 							if( UnderKeys != null && UnderKeys.Count > 0 ) VrSplits.Add( new VrSplit { Seg = Ape, Mtl = m, Under = UnderKeys, Floor = anVrFloor } );
 						}
 					}
@@ -1282,11 +1289,89 @@ namespace Unpasm {
 					}
 				}
 
+				if( SumOrder && Redos.Count > 0 && Mesh.Bones.Count == 0 && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
 				}
 			}
 			return nCollLOD;
+		}
+
+		// A display list whose triangle order was searched: its cluster, its triangles as they went into the search, and the
+		// material they were written to...
+		class _Redo {
+			public XbCluster Cluster;
+			public List<uint[]> Orig;
+			public bool[] InColl;
+			public ApeMaterial Mtl;
+		}
+		static Func<List<int[]>, bool> _ExtraSum;
+		public static int SegSumSolved, SegSumLeft;
+
+		// The segment's sphere centre is a sum too: pasm adds every corner of every triangle of the segment's materials, in
+		// their order, and multiplies by rcpss( count ) (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris; CFVec3's
+		// /= is a multiply by fmath_Inv), unless the box's sphere is the smaller.  Where the segment as written doesn't give
+		// the compiled centre, one of its searched display lists has another order than the art's: each in turn is searched
+		// again for an order that gives the segment's sum too (and its material's, as before), and kept if the segment then
+		// comes out right.  Meshes without bones only (model space is the VB's)...
+		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
+			if( Ape.Indices.Count == 0 ) return;
+			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
+			float fR = IntelSse.Rcp( (float)Ape.Indices.Count );
+			Func<bool> Right = () => {
+				float fX = 0, fY = 0, fZ = 0;
+				foreach( uint i in Ape.Indices ) {
+					Vec3 p = Ape.Verts[(int)i].Pos;
+					fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+				}
+				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+			};
+			if( Right() ) return;
+			// (the box's centre: nothing to find)
+			Vec3 Min = Ape.Verts[(int)Ape.Indices[0]].Pos, Max = Min;
+			foreach( uint i in Ape.Indices ) {
+				Vec3 p = Ape.Verts[(int)i].Pos;
+				Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+				Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+			}
+			if( Want.X == (float)((float)(Min.X + Max.X) * 0.5f) && Want.Y == (float)((float)(Min.Y + Max.Y) * 0.5f) && Want.Z == (float)((float)(Min.Z + Max.Z) * 0.5f) ) return;
+			foreach( _Redo r in Redos ) {
+				int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
+				float fPX = 0, fPY = 0, fPZ = 0;
+				for( int k = 0; k < nFirst; k++ ) {
+					Vec3 p = Ape.Verts[(int)Ape.Indices[k]].Pos;
+					fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z);
+				}
+				List<Vec3> After = new List<Vec3>();
+				for( int k = nFirst + nNum; k < Ape.Indices.Count; k++ ) After.Add( Ape.Verts[(int)Ape.Indices[k]].Pos );
+				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
+				XbCluster c = r.Cluster;
+				_ExtraSum = Order => {
+					float fX = fPX, fY = fPY, fZ = fPZ;
+					foreach( int[] f in Order ) {
+						foreach( int i in f ) {
+							Vec3 p;
+							if( !Pos.TryGetValue( i, out p ) ) Pos[i] = p = Mesh.GetVertex( c.VB, i ).Pos;
+							fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+						}
+					}
+					foreach( Vec3 p in After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+				};
+				List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+				bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
+				_ExtraSum = null;
+				ApartTris.Clear();
+				if( !bOK || T2.Count * 3 != nNum ) continue;
+				List<uint> Was = Ape.Indices.GetRange( nFirst, nNum );
+				for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
+				if( Right() ) {
+					SegSumSolved++;
+					return;
+				}
+				for( int k = 0; k < nNum; k++ ) Ape.Indices[nFirst + k] = Was[k];
+			}
+			SegSumLeft++;
 		}
 
 		// pasm's bone-space transform of a rigid segment's positions (MLSegment.h TransformVerts(): CFMtx44::MultPoint
@@ -1520,6 +1605,11 @@ namespace Unpasm {
 					}
 					return (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z;
 				};
+			}
+			if( _ExtraSum != null ) {
+				// (and the segment's: _SegmentSum)
+				Func<List<int[]>, bool> Own = Sum, Extra = _ExtraSum;
+				Sum = Order => (Own == null || Own( Order )) && Extra( Order );
 			}
 			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 #if LMTOOLS

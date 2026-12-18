@@ -4204,7 +4204,8 @@ namespace Unpasm {
 			return new[] { Decompile.ExactMisses, Decompile.ExactWide, Decompile.ColorNudges, Decompile.OrphansUncovered, StripOrder.Solved, StripOrder.Already,
 				StripOrder.Unsolved, StripOrder.FromVB, StripOrder.FUSolved, StripOrder.FULeft, Decompile.FlipsWritten, Decompile.FlipsLeft,
 				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten,
-				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone };
+				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone,
+				Decompile.SegSumSolved, Decompile.SegSumLeft };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -4212,6 +4213,7 @@ namespace Unpasm {
 			StripOrder.FUSolved += a[8]; StripOrder.FULeft += a[9]; Decompile.FlipsWritten += a[10]; Decompile.FlipsLeft += a[11];
 			StripOrder.WindingFixed += a[12]; StripOrder.WindingLeft += a[13]; Decompile.FacesKeptApart += a[14]; Decompile.CopiesWritten += a[15];
 			if( a.Length > 21 ) { StripOrder.SumSolved += a[16]; StripOrder.SumLeft += a[17]; StripOrder.FromVBSearch += a[18]; StripOrder.FromVBSearchColl += a[19]; StripOrder.VBSearchLeft += a[20]; StripOrder.VBSkeletonNone += a[21]; }
+			if( a.Length > 23 ) { Decompile.SegSumSolved += a[22]; Decompile.SegSumLeft += a[23]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -4532,6 +4534,7 @@ namespace Unpasm {
 			if( !bGameCube ) {
 				Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
 				if( StripOrder.SumSolved + StripOrder.SumLeft > 0 ) Console.WriteLine( "unpasm: triangle order by the average position: {0} display lists give it, {1} not; first-use searches {2} solved ({3} in the collision order), {4} not, {5} with no first-use order", StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone );
+				if( Decompile.SegSumSolved + Decompile.SegSumLeft > 0 ) Console.WriteLine( "unpasm: segments whose sphere centre the triangle order did not give: {0} put right by a display list searched again, {1} not", Decompile.SegSumSolved, Decompile.SegSumLeft );
 			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );

@@ -101,10 +101,51 @@ namespace Unpasm {
 		static double AxisK { get { return _AxisSet ? _AxisK : 1.0; } set { _AxisK = value; _AxisSet = value != 1.0; _CandMemo = null; } }
 		static float[] _Ax( float[] m ) {
 			if( _AxisSet ) for( int i = 3; i < 9; i++ ) m[i] = (float)((double)m[i] * _AxisK);
+			if( _RowS != null ) for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * _RowS[i / 3]);
 			return m;
 		}
 		public static int CandCount = 24;		// rotations tried for a key (mtx30 -cands)
 		public static bool ScaleScan = true;
+		[ThreadStatic] static double[] _RowS;		// each row's length for such a node (null: 1)
+		[ThreadStatic] static double[] _SeedQ;		// a rotation found for the key _SeedK by RowSolve: MatchKey's first answer for that key
+		[ThreadStatic] static int[] _SeedK;
+		// How far pasm's quaternion r is outside the key's compression steps (0: inside all four).  pasm rounds
+		// (int)( v + 0.5 ), toward zero: a negative K holds ( K - 1.5, K - 0.5 ]...
+		static double CellMiss( float[] r, int[] K ) {
+			double d = 0;
+			for( int c = 0; c < 4; c++ ) {
+				double v = (double)r[c] * 16384.0, mid = K[c] > 0 ? K[c] : K[c] < 0 ? K[c] - 1.0 : -0.5, half = K[c] == 0 ? 1.0 : 0.5;
+				d += Math.Max( 0.0, Math.Abs( v - mid ) - half );
+			}
+			return d;
+		}
+		// A node pasm measures as scale 1 whose three axes are not exactly 1 long (pasm reads every length from 0.99 to 1.01
+		// as 1): a rotation near the key's own and one length for each row within 0.001 of 1, both moved at random ever closer
+		// around the best so far.  Returns the three lengths, the rotation in _SeedQ; null when none gives the key...
+		static double[] RowSolve( int[] K ) {
+			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
+			double[] q0 = Norm( Kc );
+			float[] zero = new float[3];
+			var rnd = new Random( K[0] * 7919 + K[1] * 31 + K[2] * 7 + K[3] );
+			try {
+				for( int start = 0; start < 16; start++ ) {
+					double[] kB = { 1.0, 1.0, 1.0 }, qB = q0; double dB = double.MaxValue;
+					for( int it = 0; it < 8000; it++ ) {
+						double rad = it == 0 ? 0.0 : 5e-4 * Math.Pow( 0.999, it ), radQ = it == 0 ? 0.0 : 3e-4 * Math.Pow( 0.999, it );
+						double[] k = { kB[0] + (rnd.NextDouble() * 2 - 1) * rad, kB[1] + (rnd.NextDouble() * 2 - 1) * rad, kB[2] + (rnd.NextDouble() * 2 - 1) * rad };
+						if( k.Any( v => v < 0.999 || v > 1.001 ) ) continue;
+						double[] qn = Norm( new[] { qB[0] + (rnd.NextDouble() * 2 - 1) * radQ, qB[1] + (rnd.NextDouble() * 2 - 1) * radQ, qB[2] + (rnd.NextDouble() * 2 - 1) * radQ, qB[3] + (rnd.NextDouble() * 2 - 1) * radQ } );
+						_RowS = k;
+						float[] r = Signed( BQ( Mtx( qn, zero ) ), K );
+						double d = CellMiss( r, K );
+						if( d < dB ) { dB = d; kB = k; qB = qn; }
+						if( d == 0.0 && Miss( r, K ) == 0 ) { _SeedQ = qn; _SeedK = K; return k; }
+					}
+					if( DbgBone != null ) Console.Error.WriteLine( "   [start {0}: nearest {1:F3} steps outside the key at row lengths {2:F6} {3:F6} {4:F6}]", start, dB, kB[0], kB[1], kB[2] );
+				}
+				return null;
+			} finally { _RowS = null; }
+		}
 		public static bool AxisScale = true;		// (false: such bones stay unsolved, as before)
 		// The factor for which a rotation gives pasm the bone's first key: by halving on the key's length, then the
 		// nearest values either side...
@@ -252,6 +293,7 @@ namespace Unpasm {
 		[ThreadStatic] public static int KeyTries, KeySearches, KeyMisses;
 		public static double[] MatchKey( int[] K, double[] qHint ) {
 			if( Mirror ) return MatchKeyM( K, qHint );
+			if( _SeedQ != null && _SeedK != null && K.SequenceEqual( _SeedK ) && Miss( Signed( BQ( Mtx( _SeedQ, new float[3] ) ), K ), K ) == 0 ) return _SeedQ;
 			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
 			double[] q = Norm( qHint ?? Kc );
 			if( DotD( q, Kc ) < 0 ) q = Neg( q );
@@ -333,7 +375,7 @@ namespace Unpasm {
 			public float s = 1.0f;		// the frame's scale (pasm's measure of row 0)
 		}
 
-		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; public double AxisK, ScaleLen; }
+		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; public double AxisK, ScaleLen; public double[] RowS; }
 
 		static int FrameFor( int nUnit, bool bLast, List<float> grid, float fTotal, int nBits ) {
 			if( bLast ) return grid.Count - 1;
@@ -414,7 +456,19 @@ namespace Unpasm {
 				// Nor a mirror: a rotation of a node scaled unevenly (one constant factor on its second and third axes)...
 				if( !AxisScale || !UseCO || X.O.Fixed == null ) return R0;
 				double dK = AxisFit( X.O.Fixed[0] );
-				if( dK == 1.0 ) return R0;
+				if( dK == 1.0 ) {
+					// (...or one with its three axes a hair off 1, each by its own constant)
+					var mR = System.Text.RegularExpressions.Regex.Match( R0.Fail, @"^O key (\d+) not reachable" );
+					double[] kR = mR.Success && FrameS == null ? RowSolve( X.O.Fixed[int.Parse( mR.Groups[1].Value )] ) : null;
+					if( kR == null ) return R0;
+					_RowS = kR; _CandMemo = null;
+					try {
+						Result RR = _BuildBone( A, X, grid, new Result() );
+						if( RR.Fail == null ) { RR.RowS = kR; return RR; }
+						R0.Fail += "; as a rotation with its axes scaled by " + string.Join( " ", kR.Select( v => v.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) ) + ": " + RR.Fail;
+						return R0;
+					} finally { _RowS = null; _SeedQ = null; _SeedK = null; _CandMemo = null; }
+				}
 				AxisK = dK;
 				try {
 					Result RX = _BuildBone( A, X, grid, new Result() );

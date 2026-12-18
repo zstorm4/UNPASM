@@ -4534,6 +4534,7 @@ namespace Unpasm {
 			if( !bGameCube ) {
 				Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
 				if( StripOrder.SumSolved + StripOrder.SumLeft > 0 ) Console.WriteLine( "unpasm: triangle order by the average position: {0} display lists give it, {1} not; first-use searches {2} solved ({3} in the collision order), {4} not, {5} with no first-use order", StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone );
+				if( PasmNormal.VarHits[3] > 0 ) Console.WriteLine( "normvar: {0} missed; float products {1}, double dot + float length {2}, float dot + double length {3}", PasmNormal.VarHits[3], PasmNormal.VarHits[0], PasmNormal.VarHits[1], PasmNormal.VarHits[2] );
 				if( Decompile.SegSumSolved + Decompile.SegSumLeft > 0 ) Console.WriteLine( "unpasm: segments whose sphere centre the triangle order did not give: {0} put right by a display list searched again, {1} not", Decompile.SegSumSolved, Decompile.SegSumLeft );
 			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );

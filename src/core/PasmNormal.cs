@@ -30,6 +30,7 @@ namespace Unpasm {
 	static class PasmNormal {
 
 		public static int Exact, Missed;
+		public static int[] VarHits = new int[4];
 
 		// The bone's rows as pasm unitizes them: [row][x, y, z]...
 		public static float[][] Rows( Mtx43 BoneToModel ) {
@@ -50,8 +51,21 @@ namespace Unpasm {
 			return new[] { v.X * fInv, v.Y * fInv, v.Z * fInv };
 		}
 
+		// (the x87's sums carried wider than a double: three exact products added without rounding between them, to the
+		// nearest double once; what a 64-bit precision control gives but for a tie)
+		public static bool Wide = Environment.GetEnvironmentVariable( "UNPASM_NORMWIDE" ) != null;
+		static double _Sum3( double a, double b, double c ) {
+			if( !Wide ) return a + b + c;
+			double s1 = a + b, t = s1 - a, e1 = (a - (s1 - t)) + (b - t);
+			double s2 = s1 + c, u = s2 - s1, e2 = (s1 - (s2 - u)) + (c - u);
+			return s2 + (e1 + e2);
+		}
+
 		// MultDir of the transposed rows: each component a row's dot product with the normal...
 		static Vec3 _Dir( float[][] aRows, Vec3 n ) {
+			if( Wide ) return new Vec3( (float)_Sum3( (double)aRows[0][0] * n.X, (double)aRows[0][1] * n.Y, (double)aRows[0][2] * n.Z ),
+							 (float)_Sum3( (double)aRows[1][0] * n.X, (double)aRows[1][1] * n.Y, (double)aRows[1][2] * n.Z ),
+							 (float)_Sum3( (double)aRows[2][0] * n.X, (double)aRows[2][1] * n.Y, (double)aRows[2][2] * n.Z ) );
 			return new Vec3( (float)((double)aRows[0][0] * n.X + (double)aRows[0][1] * n.Y + (double)aRows[0][2] * n.Z),
 							 (float)((double)aRows[1][0] * n.X + (double)aRows[1][1] * n.Y + (double)aRows[1][2] * n.Z),
 							 (float)((double)aRows[2][0] * n.X + (double)aRows[2][1] * n.Y + (double)aRows[2][2] * n.Z) );
@@ -119,6 +133,108 @@ namespace Unpasm {
 					}
 				}
 			}
+			// Then with the rows' true inverse (the transpose is off by the rows' skew, more than a small component's float
+			// steps), corrected from what the candidate compiles to (the product before the last multiply against want / value),
+			// and the float steps round each corrected candidate...
+			double[,] R = new double[3, 3], Ri = new double[3, 3];
+			int nBox = 3;
+#if LMTOOLS
+			if( !int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_NORMBOX" ), out nBox ) ) nBox = 3;
+#endif
+			for( int i = 0; i < 3; i++ ) for( int j = 0; j < 3; j++ ) R[i, j] = aRows[i][j];
+			double fDet = R[0, 0] * (R[1, 1] * R[2, 2] - R[1, 2] * R[2, 1]) - R[0, 1] * (R[1, 0] * R[2, 2] - R[1, 2] * R[2, 0]) + R[0, 2] * (R[1, 0] * R[2, 1] - R[1, 1] * R[2, 0]);
+			if( fDet != 0 ) {
+				for( int i = 0; i < 3; i++ ) {
+					for( int j = 0; j < 3; j++ ) {
+						int a = (j + 1) % 3, b = (j + 2) % 3, c2 = (i + 1) % 3, d = (i + 2) % 3;
+						Ri[i, j] = (R[a, c2] * R[b, d] - R[a, d] * R[b, c2]) / fDet;
+					}
+				}
+				for( int t = 0; t < afTable.Length; t++ ) {
+					bool bDone = false;
+					for( int k = 0; k < t; k++ ) if( afTable[k] == afTable[t] ) bDone = true;
+					if( bDone ) continue;
+					double fInv = afTable[t];
+					double[] v = { nBone.X / fInv, nBone.Y / fInv, nBone.Z / fInv };
+					Vec3 c = new Vec3( (float)(Ri[0, 0] * v[0] + Ri[0, 1] * v[1] + Ri[0, 2] * v[2]), (float)(Ri[1, 0] * v[0] + Ri[1, 1] * v[1] + Ri[1, 2] * v[2]), (float)(Ri[2, 0] * v[0] + Ri[2, 1] * v[1] + Ri[2, 2] * v[2]) );
+					for( int nRound = 0; nRound < 4; nRound++ ) {
+						for( int dx = -nBox; dx <= nBox; dx++ ) {
+							for( int dy = -nBox; dy <= nBox; dy++ ) {
+								for( int dz = -nBox; dz <= nBox; dz++ ) {
+									Vec3 q = new Vec3( _Step( c.X, dx ), _Step( c.Y, dy ), _Step( c.Z, dz ) );
+									if( _Same( Compile( aRows, q ), nBone ) ) {
+										Exact++;
+										return q;
+									}
+								}
+							}
+						}
+						// (a component far smaller than the others has float steps far finer than what the others' steps move
+						// it by: for each step of two components the third is solved from one row's product)
+						for( int j = 0; j < 3; j++ ) {
+							int a = (j + 1) % 3, b = (j + 2) % 3;
+							for( int i = 0; i < 3; i++ ) {
+								if( Math.Abs( R[i, j] ) < 0.1 ) continue;
+								for( int da = -3; da <= 3; da++ ) {
+									for( int db = -3; db <= 3; db++ ) {
+										float[] q = { c.X, c.Y, c.Z };
+										q[a] = _Step( q[a], da ); q[b] = _Step( q[b], db );
+										float fJ = (float)((v[i] - R[i, a] * q[a] - R[i, b] * q[b]) / R[i, j]);
+										for( int dj = -1; dj <= 1; dj++ ) {
+											q[j] = _Step( fJ, dj );
+											Vec3 qv = new Vec3( q[0], q[1], q[2] );
+											if( _Same( Compile( aRows, qv ), nBone ) ) {
+												Exact++;
+												return qv;
+											}
+										}
+									}
+								}
+							}
+						}
+						double[] r = { v[0] - (R[0, 0] * c.X + R[0, 1] * c.Y + R[0, 2] * c.Z), v[1] - (R[1, 0] * c.X + R[1, 1] * c.Y + R[1, 2] * c.Z), v[2] - (R[2, 0] * c.X + R[2, 1] * c.Y + R[2, 2] * c.Z) };
+						Vec3 c1 = new Vec3( (float)(c.X + Ri[0, 0] * r[0] + Ri[0, 1] * r[1] + Ri[0, 2] * r[2]), (float)(c.Y + Ri[1, 0] * r[0] + Ri[1, 1] * r[1] + Ri[1, 2] * r[2]), (float)(c.Z + Ri[2, 0] * r[0] + Ri[2, 1] * r[1] + Ri[2, 2] * r[2]) );
+						if( _Same( c1, c ) ) break;
+						c = c1;
+					}
+				}
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_NORMVAR" ) != null && fDet != 0 ) {
+				// (which other arithmetic would have a source normal for these bits: 0 float products and sums, 1 double dot and float length, 2 float dot and double length)
+				for( int nVar = 0; nVar < 3; nVar++ ) {
+					Func<Vec3, Vec3> Comp = n => {
+						float[] o = new float[3];
+						for( int i = 0; i < 3; i++ ) {
+							if( nVar == 1 ) o[i] = (float)((double)aRows[i][0] * n.X + (double)aRows[i][1] * n.Y + (double)aRows[i][2] * n.Z);
+							else { float p0 = (float)(aRows[i][0] * n.X), p1 = (float)(aRows[i][1] * n.Y), p2 = (float)(aRows[i][2] * n.Z); float q0 = (float)(p0 + p1); o[i] = (float)(q0 + p2); }
+						}
+						float fL;
+						if( nVar == 2 ) fL = (float)((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]);
+						else { float x2 = (float)(o[0] * o[0]), y2 = (float)(o[1] * o[1]), z2 = (float)(o[2] * o[2]); float q = (float)(x2 + y2); fL = (float)(q + z2); }
+						float fI = IntelSse.Rsqrt( fL );
+						return new Vec3( (float)(o[0] * fI), (float)(o[1] * fI), (float)(o[2] * fI) );
+					};
+					bool bHit = false;
+					for( int t = 0; t < afTable.Length && !bHit; t++ ) {
+						double fInv = afTable[t];
+						double[] v = { nBone.X / fInv, nBone.Y / fInv, nBone.Z / fInv };
+						Vec3 c = new Vec3( (float)(Ri[0, 0] * v[0] + Ri[0, 1] * v[1] + Ri[0, 2] * v[2]), (float)(Ri[1, 0] * v[0] + Ri[1, 1] * v[1] + Ri[1, 2] * v[2]), (float)(Ri[2, 0] * v[0] + Ri[2, 1] * v[1] + Ri[2, 2] * v[2]) );
+						for( int dx = -5; dx <= 5 && !bHit; dx++ ) for( int dy = -5; dy <= 5 && !bHit; dy++ ) for( int dz = -5; dz <= 5 && !bHit; dz++ )
+							if( _Same( Comp( new Vec3( _Step( c.X, dx ), _Step( c.Y, dy ), _Step( c.Z, dz ) ) ), nBone ) ) bHit = true;
+					}
+					if( bHit ) VarHits[nVar]++;
+				}
+				VarHits[3]++;
+			}
+#endif
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_NORMDIAG" ) != null ) {
+				Vec3 g = Compile( aRows, nPlain );
+				Console.WriteLine( "  normdiag: want {0:R} {1:R} {2:R} (len2 {3:R}) plain gives {4:R} {5:R} {6:R}; rows {7:R} {8:R} {9:R} / {10:R} {11:R} {12:R} / {13:R} {14:R} {15:R}; row len2 {16:R} {17:R} {18:R}", nBone.X, nBone.Y, nBone.Z, fLen2, g.X, g.Y, g.Z,
+					aRows[0][0], aRows[0][1], aRows[0][2], aRows[1][0], aRows[1][1], aRows[1][2], aRows[2][0], aRows[2][1], aRows[2][2], afLen2[0], afLen2[1], afLen2[2] );
+			}
+#endif
 			Missed++;
 			bFound = false;
 			return nPlain;

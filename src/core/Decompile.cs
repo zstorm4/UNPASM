@@ -1539,6 +1539,8 @@ namespace Unpasm {
 			return _CollByFaceVB.TryGetValue( nVB, out R ) ? R : new Dictionary<string, List<XbCollTri>>();
 		}
 
+		// (StripInvert on; the list's first own vertex from the VB's other lists)
+		public static bool Invert = true, InvertLo = true, SegColl = true;
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
@@ -1573,6 +1575,9 @@ namespace Unpasm {
 					string sKey = _RotKey( f[0], f[1], f[2] );
 					List<XbCollTri> L;
 					if( !ByFace.TryGetValue( sKey, out L ) ) return null;
+					// (its own segment's: pasm merges the equal vertices of segments of the same shape, and their faces then lie on the
+					// same VB vertices, each with a collision triangle in its own segment's tree: gorm_gen)
+					if( SegColl && L.Any( t => t.Seg != Cluster.Seg ) ) L = L.Where( t => t.Seg == Cluster.Seg ).ToList();
 					int n;
 					Next.TryGetValue( sKey, out n );
 					if( n >= L.Count ) return null;
@@ -1611,7 +1616,32 @@ namespace Unpasm {
 				Func<List<int[]>, bool> Own = Sum, Extra = _ExtraSum;
 				Sum = Order => (Own == null || Own( Order )) && Extra( Order );
 			}
+			// (for StripInvert: the compiled strips' indices; and the first vertex this list brought into its VB: pasm numbered a VB's
+			// vertices list after list, so it is past every vertex of the lists that end lower)
+			{
+				ushort[] anIB = Mesh.IBs[Cluster.IB];
+				StripOrder.TargetStrips = Cluster.Strips.Select( st => Enumerable.Range( st.Start, st.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList();
+				int nTop = VBTris.Max( f => f.Max() ), nLoOther = -1;
+				foreach( XbMaterial m2 in Mesh.Materials ) {
+					foreach( XbCluster c2 in m2.Clusters ) {
+						if( c2 == Cluster || c2.VB != Cluster.VB ) continue;
+						int nTop2 = Mesh.Triangles( c2 ).Max( f => f.Max() );
+						if( nTop2 < nTop && nTop2 + 1 > nLoOther ) nLoOther = nTop2 + 1;
+					}
+				}
+				StripOrder.LoOverride = InvertLo ? nLoOther : -1;
+				StripOrder.UseInvert = Invert && !Mesh.GameCube;
+#if LMTOOLS
+				StripInvert.Diag = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "2" || Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
+				StripInvert.Diag2 = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
+#endif
+			}
 			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			StripOrder.TargetStrips = null;
+			StripOrder.LoOverride = -1;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null && StripOrder.InvertNote.Length > 0 ) Console.WriteLine( "  invert: {0} cluster at {1} ({2} tris, {3} list, {4} strips): {5}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount, Cluster.Strips.Count, StripOrder.InvertNote );
+#endif
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_ORDERDIAG" ) != null ) {
 				Console.WriteLine( "  order: {0} cluster at {1} ({2} tris, {3} list): {4}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount,

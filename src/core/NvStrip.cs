@@ -21,11 +21,18 @@ namespace Unpasm {
 	// as stored) and strips' faces (corners as sets; a strip doesn't keep the art's rotation), searched for from the
 	// compiled order by moving and rotating the faces at the first place the output differs...
 	static class StripOrder {
-		public static int Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone;
+		public static int Solved, Unsolved, Already, FromVB, FromInvert, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone;
 		// (set by the decompiler: the first-use order is wanted for meshes, not for world volumes, whose data files number
 		// triangles in the decompiled order and set the lightmapped order with their own lines)
 		public static bool FirstUseWanted = true;
 		public static string LastPrefix = "";
+		// (set by the decompiler for StripInvert: the compiled strips' indices, and the first vertex the list brought into its VB
+		// where the other lists of the VB tell it: -1 for the top run of the list's own indices)
+		public static List<int[]> TargetStrips;
+		public static int LoOverride = -1;
+		public static bool UseInvert = true;
+		public static int InvertBudget = 1500;
+		public static string InvertNote = "";
 
 		// How many drawn triangles (strips and list, corners in drawn order, rotation aside) the input's NvTriStrip
 		// output has that the compiled faces don't, plus the reverse: 0 when every face is drawn the way it should be,
@@ -350,6 +357,7 @@ namespace Unpasm {
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
 			_Sum = null;
 			_SumMiss = null;
+			InvertNote = "";
 			bool bLeft = false;		// (the last Final could not put every face the collision data's way)
 			Func<List<int[]>, List<int[]>> Final = x => {
 				bLeft = false;
@@ -424,6 +432,7 @@ namespace Unpasm {
 			HashSet<int> AllV = new HashSet<int>( ListFaces.Concat( StripFaces ).SelectMany( f => f ) );
 			int nLo = AllV.Count > 0 ? AllV.Max() : 0;
 			while( AllV.Contains( nLo - 1 ) ) nLo--;
+			if( LoOverride > nLo ) nLo = LoOverride;
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) {
 				List<int> S0 = new List<int>(); HashSet<int> Seen0 = new HashSet<int>();
@@ -498,6 +507,52 @@ namespace Unpasm {
 					nCur = nSeed2;
 				}
 			}
+			// (each face's collision triangle, once: Chain counts the faces on the same corners as it goes)
+			int[][] aInfoAll = null;
+			if( Chain != null ) {
+				List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+				aInfoAll = new int[FA.Count][];
+				bool bAnyInfo = false;
+				for( int t = 0; t < FA.Count; t++ ) { aInfoAll[t] = Chain( FA[t] ); if( aInfoAll[t] != null ) bAnyInfo = true; }
+				if( !bAnyInfo ) aInfoAll = null;
+			}
+			// The order worked back from the stripper's rounds (StripInvert.cs): with the collision data, then without...
+			InvertNote = "";
+			if( bFU && Input == null && TargetStrips != null && UseInvert ) {
+				for( int nPass = aInfoAll != null ? 0 : 1; nPass < 2; nPass++ ) {
+					bool bGoodI;
+					string sNote;
+					List<int[]> RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
+					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
+					if( RI == null ) continue;
+#if LMTOOLS
+					if( nPass == 1 && aInfoAll != null && Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) {
+						// (how the order found without the collision data stands to it: each packet's faces' places, and the faces not from their corner)
+						List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+						int nRotOff = 0;
+						Dictionary<int, List<int>> Seq = new Dictionary<int, List<int>>();
+						for( int i = 0; i < StripInvert.LastOrd.Length; i++ ) {
+							int id = StripInvert.LastOrd[i];
+							if( aInfoAll[id] == null ) continue;
+							if( RI[i][0] != aInfoAll[id][2] ) nRotOff++;
+							List<int> L;
+							if( !Seq.TryGetValue( aInfoAll[id][0], out L ) ) Seq[aInfoAll[id][0]] = L = new List<int>();
+							L.Add( aInfoAll[id][1] );
+						}
+						InvertNote += string.Format( " [{0} faces not from their collision corner; packets: {1}]", nRotOff, string.Join( " | ", Seq.Values.Select( L => string.Join( ",", L ) ) ) );
+					}
+#endif
+					if( Score( RI ) != nPerfect || FirstUse( RI ) != nFUPerfect ) { InvertNote += " (NvStrip disagrees)"; continue; }
+					if( bGoodI ) {
+						Solved++;
+						FUSolved++;
+						FromInvert++;
+						return RI;
+					}
+					if( _SumMiss == null ) _SumMiss = RI;
+					break;
+				}
+			}
 			Random Rng = new Random( nSeed );
 			// ...and, where that isn't it, a search among the orders whose first uses are all in index order: a face taken out
 			// and put back at another place or turned, kept when the first uses stay right and the strips come no worse.  With
@@ -512,10 +567,8 @@ namespace Unpasm {
 				List<int[]> F0 = ListFaces.Concat( StripFaces ).ToList();
 				int[][] aInfo0 = null;
 				if( nPass == 0 ) {
-					aInfo0 = new int[F0.Count][];
-					bool bAny = false;
-					for( int t = 0; t < F0.Count; t++ ) { aInfo0[t] = Chain( F0[t] ); if( aInfo0[t] != null ) bAny = true; }
-					if( !bAny ) continue;
+					aInfo0 = aInfoAll;
+					if( aInfo0 == null ) continue;
 				}
 				List<int> Id;
 				List<int[]> V = _VBSkeleton( F0, nLo, aInfo0, out Id );

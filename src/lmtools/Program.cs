@@ -1979,6 +1979,75 @@ namespace Unpasm {
 					Console.WriteLine( "{0} of {1} compiled normals as emulated; {2} of {3} meshes whole", nHit, nAll, nMeshes, nMeshesAll );
 					return 0;
 				}
+				case "stripsimcheck": {
+					// StripSim against NvStrip: every display list of 12+ triangles of each compiled mesh, in its compiled order and in
+					// shuffled, turned orders, through both.  stripsimcheck <folder of raw compiled .ape> [shuffles] [mesh...]
+					int nShuffles = asArgs.Length > 2 ? int.Parse( asArgs[2] ) : 3;
+					int nLists = 0, nRuns = 0, nBad = 0;
+					StripSim Sim = new StripSim();
+					Random Rng = new Random( 1 );
+					foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						foreach( XbMaterial Mtl in m.Materials ) {
+							foreach( XbCluster c in Mtl.Clusters ) {
+								List<int[]> T = m.Triangles( c );
+								if( T.Count < 12 ) continue;
+								nLists++;
+								for( int nPass = 0; nPass <= nShuffles; nPass++ ) {
+									List<int[]> P = T.Select( f => (int[])f.Clone() ).ToList();
+									if( nPass > 0 ) {
+										for( int i = P.Count - 1; i > 0; i-- ) { int j = Rng.Next( i + 1 ); int[] t = P[i]; P[i] = P[j]; P[j] = t; }
+										for( int i = 0; i < P.Count; i++ ) { int r = Rng.Next( 3 ); P[i] = new[] { P[i][r], P[i][(r + 1) % 3], P[i][(r + 2) % 3] }; }
+									}
+									int[] anIn = P.SelectMany( f => f ).ToArray();
+									List<List<int[]>> S;
+									List<int[]> L;
+									NvStrip.GenerateDrawn( anIn, 24, 12, out S, out L );
+									string sWant = string.Join( "|", S.Select( s => string.Join( " ", s.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) ) ) + "#" + string.Join( " ", L.Select( f => f[0] + "," + f[1] + "," + f[2] ) );
+									if( !Sim.Run( anIn, P.Count, anIn.Max() ) ) continue;
+									nRuns++;
+									List<string> GS = new List<string>();
+									foreach( int[] I in Sim.OutStrips ) {
+										List<string> D = new List<string>();
+										for( int t = 0; t + 2 < I.Length; t++ ) {
+											int i0 = I[t], i1 = I[t + 1], i2 = I[t + 2];
+											if( i0 == i1 || i1 == i2 || i0 == i2 ) continue;
+											D.Add( (t & 1) == 0 ? i0 + "," + i1 + "," + i2 : i1 + "," + i0 + "," + i2 );
+										}
+										GS.Add( string.Join( " ", D ) );
+									}
+									string sGot = string.Join( "|", GS ) + "#" + string.Join( " ", Sim.OutList.Select( f => anIn[f * 3] + "," + anIn[f * 3 + 1] + "," + anIn[f * 3 + 2] ) );
+									if( sGot != sWant ) { nBad++; if( nBad <= 5 ) Console.WriteLine( "  differs: {0} list at {1} ({2} tris) pass {3}\n    NvStrip {4}\n    StripSim {5}", sName, c.ListStart, T.Count, nPass, sWant, sGot ); }
+								}
+							}
+						}
+					}
+					Console.WriteLine( "{0} lists, {1} runs, {2} differ", nLists, nRuns, nBad );
+					return 0;
+				}
+				case "clusterdump": {
+					// A compiled mesh's display lists: material, segment, LOD, VB, triangles, the VB vertices used, how many of its faces
+					// another list of the VB has too, and how many collision triangles lie on its faces.  clusterdump <raw .ape> [-v]
+					XbMesh m = XbMesh.Read( File.ReadAllBytes( asArgs[1] ), uint.MaxValue );
+					Dictionary<string, int> Coll = new Dictionary<string, int>();
+					Func<int, int, int, int, string> Key = ( vb, a, b, c ) => vb + ":" + ((b < a && b < c) ? b + "," + c + "," + a : (c < a && c < b) ? c + "," + a + "," + b : a + "," + b + "," + c);
+					foreach( XbCollTri t in m.CollTris ) { string k = Key( t.VB, t.Idx[0], t.Idx[2], t.Idx[1] ); int n; Coll.TryGetValue( k, out n ); Coll[k] = n + 1; }
+					Dictionary<string, int> Faces = new Dictionary<string, int>();
+					foreach( XbMaterial Mtl in m.Materials ) foreach( XbCluster c in Mtl.Clusters ) foreach( int[] f in m.Triangles( c ) ) { string k = Key( c.VB, f[0], f[1], f[2] ); int n; Faces.TryGetValue( k, out n ); Faces[k] = n + 1; }
+					Console.WriteLine( "{0}: {1} collision triangles, {2} on no drawn face", Path.GetFileName( asArgs[1] ), m.CollTris.Count, m.CollTris.Count( t => !Faces.ContainsKey( Key( t.VB, t.Idx[0], t.Idx[2], t.Idx[1] ) ) ) );
+					for( int nMtl = 0; nMtl < m.Materials.Count; nMtl++ ) {
+						foreach( XbCluster c in m.Materials[nMtl].Clusters ) {
+							List<int[]> T = m.Triangles( c );
+							if( T.Count == 0 ) continue;
+							int nShared = T.Count( f => Faces[Key( c.VB, f[0], f[1], f[2] )] > 1 ), nColl = T.Count( f => Coll.ContainsKey( Key( c.VB, f[0], f[1], f[2] ) ) ), nMulti = T.Count( f => { int n; return Coll.TryGetValue( Key( c.VB, f[0], f[1], f[2] ), out n ) && n > 1; } );
+							Console.WriteLine( "  mtl {0} seg {1} LOD {2} part {3} VB {4} list at {5}: {6} tris ({7} list, {8} strips), vertices {9}..{10}; {11} faces another list has too; {12} with collision, {13} with several", nMtl, c.Seg, c.LOD, c.Part, c.VB, c.ListStart, T.Count, c.ListTriCount, c.Strips.Count, T.Min( f => f.Min() ), T.Max( f => f.Max() ), nShared, nColl, nMulti );
+						}
+					}
+					return 0;
+				}
 				case "avgemu": {
 					// Is a material's average position (MLMaterial::CalculateBoundingSphere) the float sum of its triangles' corners
 					// in the compiled order?  Each material of each compiled mesh: its stored position against the box centre and
@@ -4296,6 +4365,8 @@ namespace Unpasm {
 			HashSet<string> Wanted = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			for( int i = 3; i < asArgs.Length; i++ ) {
 				if( asArgs[i] == "--nocollorder" ) { Decompile.CollOrder = false; continue; }		// (the triangle order without the collision data's: StripOrder.Refine)
+				if( asArgs[i] == "--noinvert" ) { Decompile.Invert = false; continue; }		// (the triangle order without StripInvert)
+				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)
 				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }

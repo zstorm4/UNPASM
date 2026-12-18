@@ -4,7 +4,8 @@
 //
 //   .mtx  animations      the Max exporter's matrices every 1/30 s (Anim.cs)
 //   .cam  camera paths    the Max exporter's CamInfo_t + CamFrame_t[] (cam_file_def.h),
-//                         rotations chosen so this PC's pasm keeps retail's keys (Cam.cs)
+//                         true rotations that compile back to the master's bytes (CamRev.cs),
+//                         else rotations chosen so this PC's pasm keeps retail's keys (Cam.cs)
 //   .csv  game tables     text (Unicode only when a wide string needs it)
 //   .fpr  particles       pasm copies them as they are, so the bytes are the source (the E3
 //                         build's, version 7, made version 8 as Spit made them)
@@ -39,6 +40,8 @@
 // 11/04/26 3DS port    Created.
 // 12/11/26 unpasm      mtx: the biggest animations first, one at a time to each core (no long one left to run
 //                      alone at the end); UNPASM_MTXTIMES=<file>: each one's build time.
+// 12/17/26 unpasm      cam: each camera rebuilt as true rotations first (CamRev.cs), kept when the port compiles it back to the
+//                      master's bytes; the steered source otherwise; CAM\_cams.txt.
 // 12/17/26 unpasm      mtx: each animation rebuilt as a 30 fps source of true rotations first (Rev30.cs: a saved search result,
 //                      else a search within a limit), kept when the port compiles it back to the master's bytes; --anims search / keys.
 // 12/11/26 unpasm      One source for unpasm and lmtools: the commands (animinfo ... smadiff), UNPASM_ONLY, UNPASM_MTX_EXACT /
@@ -81,6 +84,7 @@ namespace Unpasm {
 			case "mathcheck":	return _MathCheck( asArgs );
 			case "camplay":		return CamCommands.Play( asArgs );	// Cam.cs
 			case "camcompile":	return CamCommands.CompileFolder( asArgs );
+			case "camkeys":		return CamRev.KeysCommand( asArgs );
 			case "smadis":		return _SmaDis( asArgs );
 			case "smadec":		return _SmaDec( asArgs );
 			case "smadiff":		return _SmaDiff( asArgs );
@@ -395,6 +399,15 @@ namespace Unpasm {
 #endif
 						AnimReport.Clear();
 					}
+					if( sType == "cam" && CamReport.Count > 0 ) {
+						int nSame = CamReport.Count( s => s.EndsWith( "same as retail" ) || s.Contains( ": same as retail (" ) );
+						CamReport.Sort( StringComparer.OrdinalIgnoreCase );
+						CamReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss); {2} of them rebuilt as sources of true rotations\r\n", nSame, CamReport.Count,
+							CamReport.Count( s => s.Contains( " rebuilt as true rotations" ) ) ) );
+						File.WriteAllLines( Path.Combine( sOut, "_cams.txt" ), CamReport );
+						Console.WriteLine( "unpasm: cam  " + CamReport[0].Trim() );
+						CamReport.Clear();
+					}
 					if( sType == "sma" && _ScriptReport.Count > 0 ) {
 						int nWhole = _ScriptReport.Count( s => s.Contains( " rebuilt;" ) );
 						int nOnLines = _ScriptReport.Count( s => s.Contains( "; every statement on its line" ) );
@@ -570,7 +583,7 @@ namespace Unpasm {
 				break;
 			}
 			case "cam":
-				File.WriteAllBytes( sPath, _Cam( a ) );
+				File.WriteAllBytes( sPath, _Cam( a, _CamRebuild( Master ), Entry.Name ) );
 				// Every channel keyed at every time only comes from anim_compress=0 (ConvertCamFiles.cpp)...
 				int nTimes = Bin.U16( a, 32 );
 				if( nTimes > 2 && Bin.U16( a, 26 ) == nTimes && Bin.U16( a, 28 ) == nTimes && Bin.U16( a, 30 ) == nTimes ) {
@@ -630,7 +643,21 @@ namespace Unpasm {
 
 		const uint _CAM_VERSION = 0x08010500;		// FVERSION_APE_VERSION, as the exporter wrote it
 
-		static byte[] _Cam( byte[] a ) {
+		// Whether cameras are first rebuilt as true rotations (CamRev.cs): as the animations' rebuild, only on a CPU doing
+		// Intel's arithmetic (the port's answer is pasm's only there), not for a GameCube master, and not when the
+		// older kinds of source are asked for (--anims keys | exact | functional; lmtools: UNPASM_CAM_STEER)...
+		static bool _CamRebuild( Mst Master ) {
+#if LMTOOLS
+			bool bKinds = Environment.GetEnvironmentVariable( "UNPASM_CAM_STEER" ) == null && Environment.GetEnvironmentVariable( "UNPASM_CAM_INTEL" ) == null;
+#else
+			bool bKinds = _sAnims == "auto" || _sAnims == "search";
+#endif
+			return bKinds && !Master.IsGameCube && PasmMath.NativeIntel;
+		}
+
+		static readonly List<string> CamReport = new List<string>();
+
+		static byte[] _Cam( byte[] a, bool bRebuild, string sEntry ) {
 			string sName = Bin.Str( a, 0, 16 );
 			float fTotal = Bin.F32( a, 16 );
 			int nF = Bin.U16( a, 26 ), nT = Bin.U16( a, 28 ), nO = Bin.U16( a, 30 ), nTimes = Bin.U16( a, 32 );
@@ -667,6 +694,29 @@ namespace Unpasm {
 			}
 			bool bCompress = !(nTimes > 2 && nF == nTimes && nT == nTimes && nO == nTimes);
 			bool bWasIntel = PasmMath.Intel;
+			string sWhy = null;
+			if( bRebuild ) {
+				// True rotations that pasm compiles back to these bytes (CamRev.cs), kept only when the port does...
+				PasmMath.Intel = true;
+				try {
+					CamRev.Info I = new CamRev.Info();
+					if( CamRev.Rebuild( Frames, CamAnim.Read( a ), bCompress, I ) ) {
+						if( PasmCam.Compile( sName, Frames, bCompress ).SequenceEqual( a ) ) {
+							CamReport.Add( string.Format( CultureInfo.InvariantCulture, "{0,-16} rebuilt as true rotations: same as retail ({1} orientation keys; {2} frames between them, {3} moved off the played path to pick pasm's rounding, {4} of those by more than 0.0005, at most {5:F4})",
+								sEntry, I.Keys, I.Between, I.Moved, I.Wide, I.Worst ) );
+							return PasmCam.WriteSource( sName, Frames );
+						}
+						sWhy = "the port does not compile the rebuilt source back to the master's bytes";
+					} else {
+						sWhy = I.Why;
+					}
+				} finally {
+					PasmMath.Intel = bWasIntel;
+				}
+				foreach( PasmCam.Frame F in Frames ) {
+					Array.Clear( F.M, 0, 9 );
+				}
+			}
 #if LMTOOLS
 			PasmMath.Intel = Environment.GetEnvironmentVariable( "UNPASM_CAM_INTEL" ) != null;
 #else
@@ -674,6 +724,10 @@ namespace Unpasm {
 #endif
 			try {
 				PasmCam.SteerOrientation( Frames, CamAnim.Read( a ), bCompress );
+				// (what the port, with Intel's tables, makes of it)
+				PasmMath.Intel = true;
+				CamReport.Add( string.Format( "{0,-16} steered for this PC's pasm{1}: {2}", sEntry, sWhy != null ? " (" + sWhy + ")" : "",
+					PasmCam.Compile( sName, Frames, bCompress ).SequenceEqual( a ) ? "same as retail" : "not retail's bytes" ) );
 			} finally {
 				PasmMath.Intel = bWasIntel;
 			}

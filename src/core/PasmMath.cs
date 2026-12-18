@@ -22,6 +22,9 @@
 //                      (_Native); BuildQuatA into a quaternion of the caller's.  The same results, faster.
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_AMD, NativeRsqrt and NativeRcp behind LMTOOLS.
 // 12/17/26 unpasm      NativeIntel: the CPU check asked once.
+// 12/17/26 unpasm      SinD (the camera compiler's slerp): the table index from the scaled angle rounded to a float, as
+//                      fmath_FloatToS32 loads it (cedm_free in real pasm; _SinXD already did).  The camera compiler's
+//                      BuildQuat() and slerp as real pasm runs them: which values it rounds to floats (see Slerp).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -346,7 +349,9 @@ namespace Unpasm {
 				if( m22 > (i == 0 ? m00 : m11) ) { i = 2; }
 				switch( i ) {
 				case 0:
-					fR = Sqrt( (float)((double)m00 - ((double)m11 + m22) + 1.0) );
+					// (this case alone has m11 + m22 rounded to a float first: pasm stores every one of 13,860 test frames so, 323 of
+					// them otherwise; the other two cases and the trace keep the whole sum in the register.  12/17)
+					fR = Sqrt( (float)((double)m00 - (float)((double)m11 + m22) + 1.0) );
 					q[0] = (float)(0.5 * fR);
 					fS = 0.5 / fR;		// kept at double precision in an x87 register (MSVC), not rounded to a float
 					q[1] = (float)(((double)m10 + m01) * fS);
@@ -374,9 +379,9 @@ namespace Unpasm {
 			return q;
 		}
 
-		// fmath_Sin with the angle as the x87 register holds it (double, not rounded to a float)...
-		public static float SinD( double fAngle ) {
-			int nAngle = _FloatToS32( fAngle * _SIN_SCALE );
+		// fmath_Sin with the angle as the x87 register holds it (double, not rounded to a float), and its result left there...
+		public static double SinD( double fAngle ) {
+			int nAngle = _FloatToS32( (float)(fAngle * _SIN_SCALE) );		// (fmath_FloatToS32 takes a float in memory: fld fVal)
 			int i = nAngle & 255;
 			int a1 = nAngle >> 8, a2 = a1 + 1;
 			int i1 = a1 & 16383, i2 = a2 & 16383;
@@ -384,7 +389,7 @@ namespace Unpasm {
 			float v2 = _SinTable[(a2 & 16384) != 0 ? 16384 - i2 : i2];
 			if( (a1 & 32768) != 0 ) { v1 = -v1; }
 			if( (a2 & 32768) != 0 ) { v2 = -v2; }
-			return (float)((double)v1 * _Interp1[i] + (double)v2 * _Interp2[i]);
+			return (double)v1 * _Interp1[i] + (double)v2 * _Interp2[i];
 		}
 
 		// fmath_Atan as the x87 register holds its result (inlined: the interpolation, sign and
@@ -417,24 +422,29 @@ namespace Unpasm {
 		// angle missed 1 of 20 cameras (11/04 sources), rounding the angle 1 of 20 (the steered
 		// ones); 1/sin either way, and the sine's own result either way, gave the same.  The
 		// cosine and the scales are rounded to floats...
+		// 12/17: settled on 168 test cameras compiled by pasm on an Intel PC (864,000 frames of random smooth turning: the
+		// version above matched 118 of 144, this one 144 once BuildQuat()'s case 0 was right): the scaled angle and 1/sin
+		// are rounded to floats (variables stored and read again), the angle is not; the sine's result is not; the first
+		// scale is rounded to a float, the second stays in the register...
 		public static float[] Slerp( float fUnit, float[] q0, float[] q1 ) {
 			float fCos = (float)Dot( q0, q1 );
-			float fScale0, fScale1;
+			float fScale0;
+			double fScale1;
 			if( (float)(1.0 - fCos) > 0.0001f ) {
 				if( fCos < -1.0f ) { fCos = -1.0f; }
 				float fSin = Sqrt( (float)(1.0 - (double)fCos * fCos) );
-				double fOOSin = 1.0 / fSin;
+				float fOOSin = (float)(1.0 / fSin);
 				double fRadians = AtanD( fSin, Math.Abs( fCos ) );
-				double fScaled = fRadians * fUnit;
+				float fScaled = (float)(fRadians * fUnit);
 				fScale0 = (float)(SinD( fRadians - fScaled ) * fOOSin);
-				fScale1 = (float)(SinD( fScaled ) * fOOSin);
+				fScale1 = SinD( fScaled ) * fOOSin;
 			} else {
 				fScale0 = (float)(1.0 - fUnit);
 				fScale1 = fUnit;
 			}
 			float[] q = new float[4];
 			for( int j = 0; j < 4; j++ ) {
-				q[j] = fCos < 0.0f ? (float)((double)fScale0 * q0[j] - (double)fScale1 * q1[j]) : (float)((double)fScale0 * q0[j] + (double)fScale1 * q1[j]);
+				q[j] = fCos < 0.0f ? (float)((double)fScale0 * q0[j] - fScale1 * q1[j]) : (float)((double)fScale0 * q0[j] + fScale1 * q1[j]);
 			}
 			return q;
 		}

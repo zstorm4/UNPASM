@@ -190,7 +190,13 @@ them with Intel's tables. Then, by default (`--anims auto`):
 - **CPU does not:** each animation is written as a *functional* source: built so that pasm on this
   PC produces an animation that plays like retail's, though not byte for byte.
 
-Camera animations are always made for the PC unpasm runs on. So **run unpasm on the PC that will
+Camera paths work the same way. Where the CPU does Intel's arithmetic, each camera is first rebuilt
+as a source of true rotations at every frame (its orientation keys recovered as rotations from the
+keys themselves, the frames between them put on the played path) and kept when unpasm's port of pasm
+compiles it back to the master's own bytes: all 20 of retail's cameras do, and real pasm agrees.
+Otherwise (another CPU, a camera that does not come back, `--anims keys | exact | functional`) the
+camera's rotations are steered for the pasm of the PC unpasm runs on, as before. `CAM\_cams.txt`
+lists every camera and how it was made. So **run unpasm on the PC that will
 run pasm.** `--anims exact` or `--anims functional` force one kind (for example to prepare sources
 on an AMD PC for an Intel one). `unpasm --cpucheck` only prints the check's result.
 `MTX\_anims.txt` in the output lists every animation, how it was made and how close it comes.

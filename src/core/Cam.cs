@@ -29,6 +29,10 @@
 // (key frames: a matrix that makes retail's quaternion, MatrixFor; frames between: on
 // the played path, a few reachable steps longer or shorter, or bent slightly off it,
 // wherever that decides pasm's test; checked two frames ahead).
+//
+// Since 12/17 a camera is first rebuilt as true rotations (CamRev.cs) and SteerOrientation
+// is what is left for one the port does not compile back, and for a PC whose CPU does not
+// do Intel's rcpss / rsqrtss.
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -36,6 +40,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 11/06/26 3DS port    Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: CamCommands, PasmCam.Compile and the trace / steer logs behind LMTOOLS.
+// 12/17/26 unpasm      PasmCam.Compile in both programs: a rebuilt source (CamRev.cs) is kept when it compiles back.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -176,11 +181,11 @@ namespace Unpasm {
 			return Frames;
 		}
 
+#endif
 		static float _Mag( float x, float y, float z ) {
 			return PasmMath.Sqrt( (float)((double)x * x + (double)y * y + (double)z * z) );
 		}
 
-#endif
 		// The orientation test: the frame at fTime (qCur) keeps a key unless the slerp from the
 		// last key (qPrev at fPrevTime) toward the next frame (qNext at fNextTime) lands on it
 		// (dot of the two, unnormalized, at least 0.9999; fDot as x87 holds it)...
@@ -562,7 +567,7 @@ namespace Unpasm {
 			return W.ToArray();
 		}
 
-#if LMTOOLS
+		// The source's frames compiled as pasm does (CompressCamFile() and ConvertFile())...
 		public static byte[] Compile( string sName, List<Frame> Frames, bool bCompress ) {
 			List<float> Times = new List<float>();
 			List<int> FIdx = new List<int>(), TIdx = new List<int>(), OIdx = new List<int>();
@@ -606,9 +611,11 @@ namespace Unpasm {
 					if( KeepOrient( qPrev, fPrevOTime, qCur, fTime, PasmMath.BuildQuat( Next.M, 0 ), fNextTime, out fDot ) ) {
 						bO = true;
 					}
+#if LMTOOLS
 					if( _sTrace != null && sName == _sTrace.Item1 && fTime >= _sTrace.Item2 && fTime <= _sTrace.Item3 ) {
-						Console.WriteLine( "    {0:F4} s  dot {1:R}  {2}", fTime, fDot, bO ? "key" : "" );
+						Console.WriteLine( "    {0:F4} s  dot {1:R}  {2}   last key {3:F4} s, cos to the next frame {4:R}", fTime, fDot, bO ? "key" : "", fPrevOTime, PasmMath.Dot( qPrev, PasmMath.BuildQuat( Next.M, 0 ) ) );
 					}
+#endif
 				}
 				if( bF ) {
 					FIdx.Add( Times.Count ); FKeys.Add( Cur.Fov );
@@ -659,6 +666,7 @@ namespace Unpasm {
 			return b;
 		}
 
+#if LMTOOLS
 		// A .cam source (and the .aid beside it) compiled as pasm would...
 		public static byte[] CompileFile( string sPath ) {
 			byte[] src = File.ReadAllBytes( sPath );

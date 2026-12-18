@@ -227,9 +227,12 @@ writes the lines to save, `-usehints <file or folder>` builds from saved lines, 
 that failed). `lmtools mtxcheck <mst> <folder>` checks a folder of sources against a master: compiled
 the same in the port, frames on the 1/30 s grid, every matrix a rotation.
 
-On the retail master, 546 of the 588 animations come back this way, and pasm.exe compiles all 546 to
-retail's exact bytes; with the ones the older way gets, 556 of 588. Of the other 42, 9 have keys that neither a rotation nor a mirror gives (the
-original node was scaled unevenly) and the rest are cases the search does not solve yet. The frames between keys are
+On the retail master, all 588 animations come back this way, and pasm.exe compiles them to
+retail's exact bytes. Nine of them have a bone (the Miner's bedroll) whose keys neither a rotation nor a mirror gives: its
+node was scaled unevenly, and its source is a rotation with the second and third axes longer by one constant factor;
+one more (`aocf_dstryr`) has a node whose three axes are each a hair off 1. One (`aormbridge`) has 51 bones under one
+scale of 0.494: pasm reads a whole band of row lengths as that scale, and its keys come out right only at the one
+length the bones really had, which the search finds from the keys and the saved line keeps (`len=`). The frames between keys are
 rebuilt, not the original motion: the game only plays the keys. Checked against two original source
 animations, the rebuilt in-between poses are usually within 0.05 to 0.5 degrees.
 

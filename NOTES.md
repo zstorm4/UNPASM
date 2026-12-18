@@ -428,3 +428,20 @@ Measured on retail, real pasm (the 2003 build) compiling unpasm's 588 sources: 5
 of them 30 fps rebuilds. Every file outside `MTX` identical to the build before; the 32 animations not exact are the same
 files as before. unpasm.exe and lmtools.exe write the same 756 files. Older Xbox masters (no saved lines of their own; a line
 applies where the compiled bytes are retail's): demo 209 exact of 226 (163 before), E3 review 102 of 272 (86 before).
+
+The search for the 42 left (12/17, later): all 588 of retail's animations now have a saved line that compiles back to
+retail's bytes. What changed: threshold 0.7 is tried (nine animations compile back at it and at no other value from 0.3
+to 1.0); frames that pasm's own key test rules out are left out first; each key's test reads two keys only, so the tests
+form a tree and the key rotations that some whole choice can use are found exactly, the key whose frames are wrong named
+at once; a bone whose keys no rotation or mirror gives is tried as a rotation times one constant scale on its second
+and third axes (the Miner's bedroll, nine animations), or with its three axes each a constant hair off 1
+(`aocf_dstryr`); a scaled bone with an unreachable key is tried at the other row lengths pasm reads as its scale; a
+translation key no frame fires is retried with the key before at an edge of its step (`ardzidle003`).
+`aormbridge` (51 bones scaled 0.494): pasm's measure of a row length gives 0.4940796 for a band of 16,384 floats, the
+quaternion it builds is longer or shorter by where the true length lies in the band, and its key test turns on those
+lengths. The search assumed the middle; the bones' one true length (0.49401505574843513, found as the only place where
+every key of every scaled bone is a plain rotation's and every bone then builds) gives all 53 bones at threshold 0.6.
+The line saves it as `len=`. With nothing saved, the 10M-step search finds 520 of 588 (470 before); `aormbridge` needs
+`-effort 4`. `lmtools mtxthr <mst> [names]` reads an animation's limits for the .aid threshold from its keys.
+Checked 12/18 in a full unpasm > pasm compile on this PC (cameras and the progress bar included): pasm.exe compiles all
+588 to retail's exact bytes, and all 20 cameras too.

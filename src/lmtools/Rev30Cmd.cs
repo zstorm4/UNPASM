@@ -33,6 +33,7 @@ namespace Unpasm {
 			if( Arg( "-effort" ) != null ) Rev30.Effort = Math.Max( 1, int.Parse( Arg( "-effort" ) ) );
 			if( Arg( "-thr" ) != null ) Rev30._Thrs = Arg( "-thr" ).Split( ',' ).Select( t => float.Parse( t, _Inv ) ).ToArray();		// (the thresholds tried, in order)
 			Rev30.DbgBone = Arg( "-bone" );
+			if( asArgs.Contains( "-noaxis" ) ) Rev30.AxisScale = false;		// (without the uneven-scale bones)
 			Rev30.BoneWork = Arg( "-bonework" ) != null ? long.Parse( Arg( "-bonework" ) ) * 1000000 : 0;
 			Rev30.MaxWork = Arg( "-maxwork" ) != null ? long.Parse( Arg( "-maxwork" ) ) * 1000000 : 0;
 			int nJobs = Arg( "-jobs" ) != null ? Math.Max( 1, int.Parse( Arg( "-jobs" ) ) ) : Environment.ProcessorCount;

@@ -81,7 +81,7 @@ namespace Unpasm {
 		static Dictionary<double[], float[]> _ExactTable() { return _Exact ?? (_Exact = new Dictionary<double[], float[]>( new _ByRef() )); }
 		public static double[] Neg( double[] q ) { double[] r = Minus( q ); float[] m; if( _ExactTable().TryGetValue( q, out m ) ) Put( r, m ); return r; }
 		public static float[] Mtx( double[] q, float[] p ) {
-			float[] mx; if( _ExactTable().TryGetValue( q, out mx ) ) { float[] mm = (float[])mx.Clone(); if( Mirror ) for( int i = 0; i < 9; i++ ) mm[i] = -mm[i]; mm[9] = p[0]; mm[10] = p[1]; mm[11] = p[2]; return mm; }
+			float[] mx; if( _ExactTable().TryGetValue( q, out mx ) ) { float[] mm = (float[])mx.Clone(); if( Mirror ) for( int i = 0; i < 9; i++ ) mm[i] = -mm[i]; mm[9] = p[0]; mm[10] = p[1]; mm[11] = p[2]; return _Ax( mm ); }
 			double n = Math.Sqrt( q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] );
 			double x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
 			float[] m = new float[12];
@@ -91,8 +91,53 @@ namespace Unpasm {
 			m[9] = p[0]; m[10] = p[1]; m[11] = p[2];
 			if( Scale != 1.0f ) { double L = ScaleLen; for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * L); FixScale( m ); }
 			if( Mirror ) for( int i = 0; i < 9; i++ ) m[i] = -m[i];
-			return m;
+			return _Ax( m );
 		}
+		// A bone whose node was scaled unevenly in Max (the Miner's bedroll: about 1.5 across, 1 along): each frame's
+		// matrix is a rotation with its second and third rows longer by one constant factor.  Pasm reads the scale from
+		// the first row alone (so the scale keys say 1) and its quaternion comes out longer than a unit...
+		[ThreadStatic] static double _AxisK;
+		[ThreadStatic] static bool _AxisSet;
+		static double AxisK { get { return _AxisSet ? _AxisK : 1.0; } set { _AxisK = value; _AxisSet = value != 1.0; _CandMemo = null; } }
+		static float[] _Ax( float[] m ) { if( _AxisSet ) for( int i = 3; i < 9; i++ ) m[i] = (float)((double)m[i] * _AxisK); return m; }
+		public static bool AxisScale = true;		// (false: such bones stay unsolved, as before)
+		// The factor for which a rotation gives pasm the bone's first key: by halving on the key's length, then the
+		// nearest values either side...
+		static double AxisFit( int[] K ) {
+			double[] Kc = K.Select( n => (double)XbAnim.FixedCenter( n, 16384.0f ) ).ToArray();
+			double dLen = Math.Sqrt( DotD( Kc, Kc ) );
+			if( dLen < 1.0005 ) return 1.0;
+			float[] zero = new float[3];
+			Func<double, double[]> Fit = k => {
+				AxisK = k;
+				double[] q = Norm( Kc );
+				for( int it = 0; it < 40; it++ ) {
+					float[] r = Signed( BQ( Mtx( q, zero ) ), K );
+					if( Miss( r, K ) == 0 ) return q;
+					double[] qn = new double[4]; double rl = Math.Sqrt( (double)r[0] * r[0] + (double)r[1] * r[1] + (double)r[2] * r[2] + (double)r[3] * r[3] );
+					for( int i = 0; i < 4; i++ ) qn[i] = q[i] + (Kc[i] / dLen - (double)r[i] / rl);
+					q = Norm( qn );
+				}
+				float[] rf = BQ( Mtx( q, zero ) );
+				_FitLen = Math.Sqrt( (double)rf[0] * rf[0] + (double)rf[1] * rf[1] + (double)rf[2] * rf[2] + (double)rf[3] * rf[3] );
+				return null;
+			};
+			try {
+				double lo = 1.0, hi = 4.0;
+				for( int it = 0; it < 40; it++ ) {
+					double mid = 0.5 * (lo + hi);
+					if( Fit( mid ) != null ) return mid;
+					if( _FitLen < dLen ) lo = mid; else hi = mid;
+				}
+				double k0 = 0.5 * (lo + hi);
+				for( int st = 1; st <= 2000; st++ ) {
+					double k = k0 + (st % 2 == 0 ? 1 : -1) * (st / 2) * 2e-6;
+					if( Fit( k ) != null ) return k;
+				}
+				return 1.0;
+			} finally { AxisK = 1.0; }
+		}
+		[ThreadStatic] static double _FitLen;
 		// A mirrored bone (the artist's mirror in Max: a matrix with determinant -1): each frame's matrix
 		// is minus a rotation, -R(q), which pasm turns into a quaternion that isn't unit length...
 		[ThreadStatic] public static bool Mirror;
@@ -283,7 +328,7 @@ namespace Unpasm {
 			public float s = 1.0f;		// the frame's scale (pasm's measure of row 0)
 		}
 
-		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; }
+		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; public double AxisK; }
 
 		static int FrameFor( int nUnit, bool bLast, List<float> grid, float fTotal, int nBits ) {
 			if( bLast ) return grid.Count - 1;
@@ -332,8 +377,18 @@ namespace Unpasm {
 					Result RM = _BuildBone( A, X, KeyGrid( A, X, grid ), new Result() );
 					if( RM.Fail == null ) return RM;
 					R0.Fail += "; as a mirror: " + RM.Fail;
-					return R0;
 				} finally { Mirror = false; }
+				// Nor a mirror: a rotation of a node scaled unevenly (one constant factor on its second and third axes)...
+				if( !AxisScale || !UseCO || X.O.Fixed == null ) return R0;
+				double dK = AxisFit( X.O.Fixed[0] );
+				if( dK == 1.0 ) return R0;
+				AxisK = dK;
+				try {
+					Result RX = _BuildBone( A, X, grid, new Result() );
+					if( RX.Fail == null ) { RX.AxisK = dK; return RX; }
+					R0.Fail += "; as a rotation with its 2nd and 3rd axes scaled by " + dK.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) + ": " + RX.Fail;
+					return R0;
+				} finally { AxisK = 1.0; }
 			} finally { Scale = 1.0f; }
 		}
 		static Result _BuildScaled( XbAnim A, XbAnimBone X, List<float> grid, Result R ) {
@@ -710,7 +765,7 @@ namespace Unpasm {
 			m[6] = (float)(2 * (x * z + w * y)); m[7] = (float)(2 * (y * z - w * x)); m[8] = (float)(1 - 2 * (x * x + y * y));
 			if( Scale != 1.0f ) { double L = ScaleLen; for( int i = 0; i < 9; i++ ) m[i] = (float)((double)m[i] * L); FixScale( m ); }
 			if( Mirror ) for( int i = 0; i < 9; i++ ) m[i] = -m[i];
-			return m;
+			return _Ax( m );
 		}
 		static bool SameBits( float[] a, float[] b ) { return Enumerable.Range( 0, 4 ).All( i => Rev30.Bits( a[i] ) == Rev30.Bits( b[i] ) ); }
 		public static void SetThr( float t ) { Thr = t; Tol = PasmAnim.Tolerance( new PasmAnimOptions { Threshold = t } ); }

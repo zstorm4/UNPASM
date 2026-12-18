@@ -5,6 +5,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/17/26 lmtools     Split from Rev30.cs (now in core\, for unpasm's animation step); -jobs, -maxwork, -hints, -usehints.
+// 12/17/26 lmtools     -bonework (a step limit a bone), -thr (the thresholds tried), -bone (one bone, each start's result).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;
@@ -16,6 +17,7 @@ namespace Unpasm {
 		static readonly System.Globalization.CultureInfo _Inv = System.Globalization.CultureInfo.InvariantCulture;
 
 		// mtx30 <mst> [names] [-out dir] [-v] [-effort n] [-jobs n] [-maxwork millions] [-hints file] [-usehints file or folder] [-fromsources dir]
+		//   [-bonework millions] [-thr t,t,...] [-bone name]
 		//   -maxwork m    an animation's search is given up after m million steps (default: no limit)
 		//   -bonework m   a bone's search is given up after m million steps of its own (default: no limit)
 		//   -hints f      what each search found written to f, a line an animation (AnimHints' format: Recovered Data\Animations)
@@ -25,11 +27,12 @@ namespace Unpasm {
 		//                 frames and threshold, without searching (to turn sources this search found before into lines)
 		public static int Run( string[] asArgs ) {
 			bool bVerbose = asArgs.Contains( "-v" );
-			string[] asValued = { "-out", "-effort", "-jobs", "-maxwork", "-hints", "-usehints", "-fromsources", "-bonework", "-thr" };
+			string[] asValued = { "-out", "-effort", "-jobs", "-maxwork", "-hints", "-usehints", "-fromsources", "-bonework", "-thr", "-bone" };
 			Func<string, string> Arg = s => { int i = Array.IndexOf( asArgs, s ); return i > 0 && i + 1 < asArgs.Length ? asArgs[i + 1] : null; };
 			string sOut = Arg( "-out" ), sHintsOut = Arg( "-hints" ), sHintsIn = Arg( "-usehints" ), sSources = Arg( "-fromsources" );
 			if( Arg( "-effort" ) != null ) Rev30.Effort = Math.Max( 1, int.Parse( Arg( "-effort" ) ) );
 			if( Arg( "-thr" ) != null ) Rev30._Thrs = Arg( "-thr" ).Split( ',' ).Select( t => float.Parse( t, _Inv ) ).ToArray();		// (the thresholds tried, in order)
+			Rev30.DbgBone = Arg( "-bone" );
 			Rev30.BoneWork = Arg( "-bonework" ) != null ? long.Parse( Arg( "-bonework" ) ) * 1000000 : 0;
 			Rev30.MaxWork = Arg( "-maxwork" ) != null ? long.Parse( Arg( "-maxwork" ) ) * 1000000 : 0;
 			int nJobs = Arg( "-jobs" ) != null ? Math.Max( 1, int.Parse( Arg( "-jobs" ) ) ) : Environment.ProcessorCount;

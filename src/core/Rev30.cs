@@ -12,6 +12,10 @@
 //                      1.0f / 4800.0f in double).  The search's state each thread's own, Rebuild() an animation; candidate lists
 //                      made as they are read and kept an animation long; the key scans by halving; steps counted (Work) in
 //                      place of stopwatches, so a search ends the same on every PC; a found frame set as a line (Hint).
+// 12/17/26 unpasm      The search for the 42 left: threshold 0.7 tried; frames that pasm's own key test rules out left out first
+//                      (SureDrops); a key's candidates that no whole choice of keys can use found exactly (the tests form a tree)
+//                      and the key whose frames are wrong named at once; a step limit a bone (BoneWork); copies of the key before
+//                      in a run of frames (as the exporter writes them).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;
@@ -421,6 +425,7 @@ namespace Unpasm {
 				if( sT == null && sO == null ) { R.Fail = null; return R; }
 				if( fT <= fO ) { R.Fail = "T " + sT + " at frame " + fT; return R; }
 				int k = fO;
+				if( DbgBone != null && pass < 6 ) Console.Error.WriteLine( "   [fix pass {0}: {1} at frame {2} of {3}]", pass, sO, fO, F.Count );
 				if( k < 0 || k + 1 >= F.Count ) { R.Fail = "O " + sO + " (frame " + k + ")"; return R; }
 				bool bWantKey = F[k].KO;
 				if( F[k + 1].KO ) { R.Fail = "O " + sO + " (next frame is a key)"; return R; }
@@ -813,6 +818,8 @@ namespace Unpasm {
 		public static bool Backjump = true;
 		static string BuildO( List<Fr> F, XbAnimBone X, int nBits, float fTotal ) {
 			_DeepKey = 0;
+			// (a bone with animated scale keeps the plain search: its frames' scales were fitted to that search's rotations)
+			bool bJump = Backjump && FrameS == null;
 			int n = F.Count;
 			List<int> keys = Enumerable.Range( 0, n ).Where( j => F[j].KO ).ToList();
 			var cand = new CandList[keys.Count];
@@ -822,6 +829,7 @@ namespace Unpasm {
 			double[][] segQa = new double[keys.Count][], segQb = new double[keys.Count][]; float[][] segSa = new float[keys.Count][], segSp = new float[keys.Count][];
 			int nBack = 0;
 			int i = 0;
+			bool[][] viable = null;		// per key, once the search has had to back up: the candidates some whole choice of keys can use
 			var dead = new HashSet<int>[keys.Count];		// per key: the choices of the key its test depends on that no candidate passed with
 			UseS( F[0].s );
 			if( !UseCO ) { float[] Kv0 = X.O.Val[0]; cand[0] = _Memo( _CandKey( 'U', null, Kv0, null ), () => new CandList( UCands( Kv0, null ).Where( q => SameBits( Raw( q ), Kv0 ) ).ToList(), false ) ); }
@@ -832,6 +840,8 @@ namespace Unpasm {
 				if( i > _DeepKey ) { _DeepKey = i; _DeepOf = keys.Count; _DeepFrame = b; _DeepFrames = n; }
 				if( i == 0 ) {
 					UseS( F[0].s );
+					while( viable != null && cand[0].Has( choice[0] ) && !viable[0][choice[0]] ) choice[0]++;
+					if( !cand[0].Has( choice[0] ) ) return "O key " + F[keys[Math.Min( 1, keys.Count - 1 )]].iO + " (frame " + keys[Math.Min( 1, keys.Count - 1 )] + "): no rotation fits, back to the start";
 					F[0].q = cand[0][choice[0]]; stored[0] = cand[0].RawAt( choice[0] );
 					i++; continue;
 				}
@@ -872,7 +882,7 @@ namespace Unpasm {
 						if( TestO( qL, F[Lk].t, F[k].t, F[j].t, Raw( qTry ) ) == bNeed ) qPick = qTry;
 					}
 					// (a copy of the key before, as the exporter writes after a run of unchanged frames: never a key)
-					if( qPick == null && !bNeed && Backjump && TestO( qL, F[Lk].t, F[k].t, F[j].t, Raw( F[a].q ) ) == bNeed ) qPick = F[a].q;
+					if( qPick == null && !bNeed && bJump && TestO( qL, F[Lk].t, F[k].t, F[j].t, Raw( F[a].q ) ) == bNeed ) qPick = F[a].q;
 					if( qPick == null ) {
 						// off the arc: nearby rotations, nearest first...
 						var rr = new Random( j * 7919 + b );
@@ -892,6 +902,7 @@ namespace Unpasm {
 					int k = b - 1;
 					UseS( F[b].s );
 					for( ; cand[i].Has( choice[i] ); choice[i]++ ) {
+						if( viable != null && !viable[i][choice[i]] ) continue;
 						double[] q = cand[i][choice[i]];
 						float[] rq = cand[i].RawAt( choice[i] );
 						if( DotD( q, F[a].q ) < 0 ) q = cand[i].NegAt( choice[i] );
@@ -907,18 +918,92 @@ namespace Unpasm {
 					}
 				}
 				if( bFound ) { i++; continue; }
+				// Each key's test reads two keys only (its own rotation and what pasm holds at the key the test starts from),
+				// and each key has one such test: the keys form a tree.  So which candidates can be part of a whole choice
+				// is worked out exactly, from the last key back; and when there is none, the first key at which the
+				// keys before it run out is the one whose frames are wrong...
+				if( bJump && viable == null && sSegFail == null && nBack >= 8 ) {
+					for( int j = 1; j < keys.Count; j++ ) if( cand[j] == null ) {
+						UseS( F[keys[j]].s );
+						double[] qH = F[keys[j - 1]].q ?? cand[j - 1][0];
+						if( UseCO ) { int[] Kj = X.O.Fixed[F[keys[j]].iO]; cand[j] = _Memo( _CandKey( 'C', Kj, null, qH ), () => new CandList( Cands( Kj, qH, 24 ), false ) ); }
+						else { float[] Kvj = X.O.Val[F[keys[j]].iO]; cand[j] = _Memo( _CandKey( 'V', null, Kvj, qH ), () => new CandList( UCands( Kvj, qH ), false ) ); }
+						if( !cand[j].Has( 0 ) ) return "O key " + F[keys[j]].iO + " not reachable by a rotation";
+					}
+					int nK = keys.Count;
+					int[] dep = new int[nK], cnt = new int[nK]; bool[] need = new bool[nK];
+					bool[][,] ok = new bool[nK][,];
+					for( int j = 0; j < nK; j++ ) { int c = 0; while( cand[j].Has( c ) ) c++; cnt[j] = c; dep[j] = -1; }
+					for( int j = 1; j < nK; j++ ) {
+						int bj = keys[j], aj = keys[j - 1], kj = bj - 1;
+						if( kj <= 0 ) continue;
+						need[j] = kj == aj;
+						dep[j] = kj == aj ? j - 2 : j - 1;
+						if( dep[j] < 0 ) { dep[j] = -1; continue; }
+						int Lj = keys[dep[j]];
+						ok[j] = new bool[cnt[dep[j]], cnt[j]];
+						for( int c = 0; c < cnt[dep[j]]; c++ ) {
+							float[] qLc = cand[dep[j]].RawAt( c ), qLn = new[] { -qLc[0], -qLc[1], -qLc[2], -qLc[3] };
+							for( int c2 = 0; c2 < cnt[j]; c2++ ) {
+								float[] r2 = cand[j].RawAt( c2 );
+								// (pasm may hold the key with either sign: allowed if either passes; the search itself tests the real one)
+								ok[j][c, c2] = TestO( qLc, F[Lj].t, F[kj].t, F[bj].t, r2 ) == need[j] || TestO( qLn, F[Lj].t, F[kj].t, F[bj].t, r2 ) == need[j];
+							}
+						}
+					}
+					Func<int, bool[][]> Solve = m => {
+						bool[][] v = new bool[nK][];
+						for( int j = m; j >= 0; j-- ) {
+							v[j] = new bool[cnt[j]]; bool bAnyV = false;
+							for( int c = 0; c < cnt[j]; c++ ) {
+								bool bOkC = true;
+								for( int ch = j + 1; bOkC && ch <= j + 2 && ch <= m; ch++ ) {
+									if( dep[ch] != j ) continue;
+									bool bEx = false;
+									for( int c2 = 0; !bEx && c2 < cnt[ch]; c2++ ) if( v[ch][c2] && ok[ch][c, c2] ) bEx = true;
+									bOkC = bEx;
+								}
+								v[j][c] = bOkC; bAnyV |= bOkC;
+							}
+							if( !bAnyV ) return null;
+						}
+						return v;
+					};
+					viable = Solve( nK - 1 );
+					if( viable == null ) {
+						int lo = 0, hi = nK - 1;		// (the keys up to lo can be chosen, up to hi not)
+						while( hi - lo > 1 ) { int mid = (lo + hi) / 2; if( Solve( mid ) != null ) lo = mid; else hi = mid; }
+						return "O key " + F[keys[hi]].iO + " (frame " + keys[hi] + "): no rotation fits (key)";
+					}
+					// (start again, with only those)
+					for( int j = 0; j < nK; j++ ) { choice[j] = 0; segDone[j] = false; }
+					i = 0; nBack = 0;
+					continue;
+				}
 				// Back up a key...
 				if( ++nBack > 4000 ) return "O key " + F[b].iO + " (frame " + b + "): no rotation fits (" + (sSegFail ?? "key") + ")";
 				// (No candidate of key b passes the test at b - 1.  When the frame b - 1 is the key before, that test reads
 				// only b's rotation and what pasm holds at the key before that: no other choice of the key between
 				// can help, so go back to that one directly...)
 				int nTo = i - 1;
-				if( Backjump && sSegFail == null && b - 1 == a && i >= 2 ) nTo = i - 2;
+				if( bJump && sSegFail == null && b - 1 == a && i >= 2 ) nTo = i - 2;
 				// (...and when every candidate of the key that test depends on has failed it this way, nothing further back
 				// can help either: the frames are wrong.  Say so at once, so that other frames are tried.)
-				if( Backjump && sSegFail == null && i >= 1 && (b - 1 != a || i >= 2) ) {
+				if( bJump && sSegFail == null && i >= 1 && (b - 1 != a || i >= 2) ) {
 					int nDep = b - 1 == a ? i - 2 : i - 1;
-					if( dead[i] == null ) dead[i] = new HashSet<int>();
+					if( dead[i] == null ) {
+						// (once per key: every candidate of the one against every candidate of the other)
+						dead[i] = new HashSet<int>();
+						int kT = b - 1, LT = keys[nDep];
+						bool bNeedT = kT == a;
+						UseS( F[b].s );
+						for( int c = 0; cand[nDep].Has( c ); c++ ) {
+							float[] qLc = nDep == 0 ? cand[nDep].RawAt( c ) : Flip( cand[nDep].RawAt( c ), stored[keys[nDep - 1]] );
+							bool bAny = false;
+							for( int c2 = 0; !bAny && cand[i].Has( c2 ); c2++ ) if( TestO( qLc, F[LT].t, F[kT].t, F[b].t, cand[i].RawAt( c2 ) ) == bNeedT ) bAny = true;
+							if( !bAny ) dead[i].Add( c );
+						}
+					}
 					dead[i].Add( choice[nDep] );
 					bool bAll = true;
 					for( int c = 0; bAll && cand[nDep].Has( c ); c++ ) if( !dead[i].Contains( c ) ) bAll = false;
@@ -1005,6 +1090,7 @@ namespace Unpasm {
 					RS = new Result { Fail = "O search given up at the bone's limit of " + BoneWork + " steps (last try: at key " + _DeepKey + " of " + _DeepOf + ", frame " + _DeepFrame + ", " + _DeepFrames + " frames kept)" };
 				}
 				finally { _WorkStop = nWas; }
+				if( DbgBone != null ) Console.Error.WriteLine( "   [{0} at {1}: start with {2} frames out ({3}): {4}]", X.Name, Thr, Seed.Count, string.Join( " ", Seed.OrderBy( v => v ).Take( 40 ) ), RS.Fail ?? "fits" );
 				if( RS.Fail == null ) return RS;
 				if( RAll == null || KeyOf( RS ) > KeyOf( RAll ) ) RAll = RS;
 			}
@@ -1037,7 +1123,8 @@ namespace Unpasm {
 					float s = (float)(((double)grid[k] - grid[a]) / ((double)grid[b] - grid[a]));
 					float[] p = PasmMath.SlerpA( s, qL, qN );
 					double d = 0, e = dWide; bool bSame = true;
-					for( int c = 0; c < 4; c++ ) { int P = (int)CompO( p[c] ); if( P != KL[c] ) bSame = false; d += (double)KL[c] * P; e += 2.0 * Math.Abs( KL[c] ); }
+					// (the same compressed point as the key, within the keys' steps: no key whatever the threshold)
+					for( int c = 0; c < 4; c++ ) { int P = (int)CompO( p[c] ); if( Math.Abs( (double)p[c] * 16384.0 - KL[c] ) >= 1.0 ) bSame = false; d += (double)KL[c] * P; e += 2.0 * Math.Abs( KL[c] ); }
 					if( bSame || d + e > dLim ) break;
 					D.Add( k );
 				}
@@ -1110,7 +1197,9 @@ namespace Unpasm {
 		// A bone's search within BoneWork steps of its own (0: no limit of its own), so one hard bone does not take the
 		// animation's whole budget.  The candidate lists begun are dropped: one may have been cut off half made...
 		public static long BoneWork;
+		public static string DbgBone;		// (lmtools mtx30 -bone: only this bone, each start's result shown)
 		static Result _BuildCapped( XbAnim A, XbAnimBone X, List<float> grid ) {
+			if( DbgBone != null && X.Name != DbgBone ) return new Result { Fail = "O (not looked at)" };
 			if( BoneWork <= 0 ) return BuildFull( A, X, grid );
 			long nWas = _WorkStop;
 			_WorkStop = Math.Min( nWas, Work + BoneWork );

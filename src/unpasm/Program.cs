@@ -37,6 +37,7 @@
 // 12/11/26 unpasm      One tree with lmtools (core\, unpasm\, lmtools\); --layout blender: Tables\blenderlayout.csv's
 //                      texture tree, with the development tool's --layoutcsv rules for files it does not name.
 // 12/17/26 unpasm      --anims search / keys: the 30 fps rebuild's full search, or none of it (Assets.cs, Rev30.cs).
+// 12/17/26 unpasm      A progress bar for each step and the whole run's share done, with the time left, in the window's title.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -124,14 +125,41 @@ namespace Unpasm {
 		static string _sProgressPrefix = "";
 		static int _nProgressWidth;
 		public static void Progress( string sFormat, params object[] aoArgs ) {
-			if( _Console == null || Console.IsOutputRedirected ) {
+			_Draw( -1, "      " + _sProgressPrefix + string.Format( sFormat, aoArgs ) );
+		}
+
+		// The same with a bar: nDone of nTotal in this step, and the whole run's share done in the window's title...
+		public static void Progress( int nDone, int nTotal, string sFormat, params object[] aoArgs ) {
+			double fStep = nTotal > 0 ? Math.Max( 0.0, Math.Min( 1.0, (double)nDone / nTotal ) ) : 0.0;
+			int nFill = (int)(fStep * 20.0 + 0.5);
+			_Draw( fStep, string.Format( "      [{0}{1}] {2,3:0}%  ", new string( '#', nFill ), new string( '.', 20 - nFill ), fStep * 100.0 ) + _sProgressPrefix + string.Format( sFormat, aoArgs ) );
+		}
+
+		// Each step's usual share of a run (seconds on 12 cores, retail's master: 25, 502, 273, 4, 96)...
+		static readonly double[] _afStepWeight = { 25, 502, 273, 4, 96 };
+		static double _fWeightBefore, _fWeightAll, _fWeightStep;
+		static DateTime _tRunStart;
+
+		static void _Draw( double fStep, string s ) {
+			if( _Console == null ) {
 				return;
 			}
-			string s = "      " + _sProgressPrefix + string.Format( sFormat, aoArgs );
-			if( s.Length > 78 ) {
-				s = s.Substring( 0, 78 );
-			}
 			lock( _Console ) {
+				if( fStep >= 0.0 && _fWeightAll > 0.0 ) {
+					double fAll = (_fWeightBefore + fStep * _fWeightStep) / _fWeightAll;
+					double fSecs = (DateTime.Now - _tRunStart).TotalSeconds;
+					string sLeft = fAll > 0.03 ? string.Format( ", about {0:0} min left", Math.Max( 1.0, fSecs * (1.0 - fAll) / fAll / 60.0 ) ) : "";
+					try {
+						Console.Title = string.Format( "unpasm {0:0}%{1}", fAll * 100.0, sLeft );
+					} catch( Exception ) {
+					}
+				}
+				if( Console.IsOutputRedirected ) {
+					return;
+				}
+				if( s.Length > 78 ) {
+					s = s.Substring( 0, 78 );
+				}
 				_Console.Write( "\r" + s.PadRight( _nProgressWidth ) + "\r" );
 				_nProgressWidth = s.Length;
 			}
@@ -286,6 +314,12 @@ namespace Unpasm {
 			Console.SetError( new _Tee( _Console, _Log ) );
 			string sArtTga = sArt == null ? null : (Directory.Exists( Path.Combine( sArt, "TGA" ) ) ? Path.Combine( sArt, "TGA" ) : sArt);
 			int nWorst = 0, nStep = 0;
+			_tRunStart = DateTime.Now;
+			_fWeightAll = 0.0;
+			for( int i = 0; i < STEPS.Length; i++ ) {
+				if( Steps.Contains( STEPS[i] ) ) _fWeightAll += _afStepWeight[i];
+			}
+			_fWeightBefore = 0.0;
 			foreach( string sStep in STEPS ) {
 				nStep++;
 				if( !Steps.Contains( sStep ) ) {
@@ -294,6 +328,7 @@ namespace Unpasm {
 				}
 				DateTime tStart = DateTime.Now;
 				_sProgressPrefix = "";
+				_fWeightStep = _afStepWeight[nStep - 1];
 				int n = 0;
 				switch( sStep ) {
 				case "textures":
@@ -323,8 +358,13 @@ namespace Unpasm {
 				_Say( "      {0}{1} ({2:0} s)", Summary ?? "done", n != 0 ? "; SOME FAILED: see the lines above and " + LOG_FILE : "", (DateTime.Now - tStart).TotalSeconds );
 				Summary = null;
 				nWorst = Math.Max( nWorst, n );
+				_fWeightBefore += _fWeightStep;
 			}
 			OutLayout.MergeAids( sOut );
+			try {
+				Console.Title = "unpasm: done";
+			} catch( Exception ) {
+			}
 			Console.Out.Flush();
 			Console.SetOut( _Console );
 

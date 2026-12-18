@@ -322,7 +322,8 @@ namespace Unpasm {
 									}
 									System.Threading.Interlocked.Increment( ref nDone );
 #else
-									Program.Progress( "{0} of {1} animations", System.Threading.Interlocked.Increment( ref nDone ), Read.Count );
+									int nNow = System.Threading.Interlocked.Increment( ref nDone );
+									Program.Progress( nNow, Read.Count, "{0} of {1} animations", nNow, Read.Count );
 #endif
 								} catch( Exception e ) {
 									lock( AnimReport ) {
@@ -366,7 +367,7 @@ namespace Unpasm {
 								_Write( Master, Entry, sOut );
 								nDone++;
 #if !LMTOOLS
-								Program.Progress( "{0}: {1} of {2}", sType, nDone, Entries.Count );
+								Program.Progress( nDone, Entries.Count, "{0}: {1} of {2}", sType, nDone, Entries.Count );
 #endif
 							} catch( Exception e ) {
 								Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

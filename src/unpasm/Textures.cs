@@ -63,6 +63,7 @@ namespace Unpasm {
 				// The textures compiled materials use as transparency masks (Z masks: pasm's lightmapper passes a ray through
 				// them by their top-left texel)...
 				HashSet<string> MaskTex = _MaskTextures( Master );
+				int nTexTotal = Master.Entries.Count( e => e.Ext == "tga" && (sLightMapOut != null || !Master.IsLightMap( e.Base )) );
 				foreach( MstEntry Entry in Master.Entries ) {
 					if( Entry.Ext != "tga" ) {
 						continue;
@@ -73,7 +74,7 @@ namespace Unpasm {
 						LeftOut[sLevel] = (LeftOut.TryGetValue( sLevel, out nOf ) ? nOf : 0) + 1;
 						continue;
 					}
-					if( (nWritten & 63) == 0 ) Program.Progress( "{0} textures", nWritten );
+					if( (nWritten & 15) == 0 ) Program.Progress( nWritten, nTexTotal, "{0} of {1} textures", nWritten, nTexTotal );
 					XbTex Tex;
 					uint nMasterTexel = 0;		// (the top-left texel as the master has it, before anything from the art)
 					string sAid, sArtFile = null;

@@ -123,7 +123,7 @@ namespace Unpasm {
 					}
 					MstEntry Entry = Job.Value;
 					bool bStandIn = !Job.Key.Equals( Entry.Base, StringComparison.OrdinalIgnoreCase );
-					Program.Progress( "{0} ({1} of {2})", Job.Key, nWritten + nFailed + 1, nJobs );
+					Program.Progress( nWritten + nFailed, nJobs, "{0} ({1} of {2})", Job.Key, nWritten + nFailed + 1, nJobs );
 					try {
 						string sAid;
 						XbMesh Compiled = XbMesh.Read( Master, Entry );
@@ -262,7 +262,8 @@ namespace Unpasm {
 				Kids.Add( System.Diagnostics.Process.Start( Psi ) );
 			}
 			while( Kids.Any( p => !p.HasExited ) ) {
-				Program.Progress( "{0} of {1} meshes taken by {2} processes", Directory.GetFiles( sClaim, "*.claim" ).Length, Jobs.Count, n );
+				int nClaimed = Directory.GetFiles( sClaim, "*.claim" ).Length;
+				Program.Progress( Math.Max( 0, nClaimed - n ), Jobs.Count, "{0} of {1} meshes, {2} processes", nClaimed, Jobs.Count, n );
 				System.Threading.Thread.Sleep( 500 );
 			}
 			int nFailed = 0;

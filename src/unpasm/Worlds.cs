@@ -62,7 +62,7 @@ namespace Unpasm {
 				foreach( MstEntry Entry in Entries ) {
 					try {
 						string sWorld = Entry.Base.ToLowerInvariant();
-						Program.Progress( "{0} ({1} of {2})", sWorld, nWritten + nFailed + 1, Entries.Count );
+						Program.Progress( nWritten + nFailed, Entries.Count, "{0} ({1} of {2})", sWorld, nWritten + nFailed + 1, Entries.Count );
 						string sDir = Path.Combine( sOut, "Worlds", sWorld );
 						Directory.CreateDirectory( sDir );
 						// (the .wld and its .aid where the layout puts them, pasmlayout.csv by default: the top of pasm's local

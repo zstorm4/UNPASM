@@ -99,7 +99,12 @@ namespace Unpasm {
 		[ThreadStatic] static double _AxisK;
 		[ThreadStatic] static bool _AxisSet;
 		static double AxisK { get { return _AxisSet ? _AxisK : 1.0; } set { _AxisK = value; _AxisSet = value != 1.0; _CandMemo = null; } }
-		static float[] _Ax( float[] m ) { if( _AxisSet ) for( int i = 3; i < 9; i++ ) m[i] = (float)((double)m[i] * _AxisK); return m; }
+		static float[] _Ax( float[] m ) {
+			if( _AxisSet ) for( int i = 3; i < 9; i++ ) m[i] = (float)((double)m[i] * _AxisK);
+			return m;
+		}
+		public static int CandCount = 24;		// rotations tried for a key (mtx30 -cands)
+		public static bool ScaleScan = true;
 		public static bool AxisScale = true;		// (false: such bones stay unsolved, as before)
 		// The factor for which a rotation gives pasm the bone's first key: by halving on the key's length, then the
 		// nearest values either side...
@@ -328,7 +333,7 @@ namespace Unpasm {
 			public float s = 1.0f;		// the frame's scale (pasm's measure of row 0)
 		}
 
-		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; public double AxisK; }
+		public class Result { public MtxBone Bone; public string Fail; public int OFixes, Dropped, OffGrid; public HashSet<int> Drops; public double AxisK, ScaleLen; }
 
 		static int FrameFor( int nUnit, bool bLast, List<float> grid, float fTotal, int nBits ) {
 			if( bLast ) return grid.Count - 1;
@@ -368,6 +373,34 @@ namespace Unpasm {
 			try {
 				Result R0 = _BuildBone( A, X, grid, R );
 				if( R0.Fail == null || !R0.Fail.Contains( "not reachable by a rotation" ) ) return R0;
+				// A scaled node: pasm's measure of the scale takes one value for a whole band of row lengths, and what it makes
+				// of a rotation moves with the length inside the band.  The node had ONE length: look for the length in the
+				// band at which every key is a rotation's (the keys that failed first, then the whole bone)...
+				if( ScaleScan && Scale != 1.0f && UseCO && X.O.Fixed != null ) {
+					float fS = Scale;
+					var Hits = new List<double>();
+					int b0 = Bits( (float)((double)fS * fS * (1 - 3e-3)) ), b1 = Bits( (float)((double)fS * fS * (1 + 3e-3)) );
+					for( int b = b0; b <= b1; b++ ) { float x = FromBits( b ); if( PasmMath.Sqrt( x ) == fS ) Hits.Add( x ); }
+					Did( (b1 - b0) / 4 );
+					var Hard = new List<int>();
+					Func<string, int> KeyNo = f => { var m = System.Text.RegularExpressions.Regex.Match( f, @"^O key (\d+) not reachable" ); return m.Success ? int.Parse( m.Groups[1].Value ) : -1; };
+					if( KeyNo( R0.Fail ) >= 0 ) Hard.Add( KeyNo( R0.Fail ) );
+					int nSteps = Math.Min( Hits.Count, 400 );
+					for( int st = 0; st < nSteps && Hard.Count > 0 && Hard.Count < 12; st++ ) {
+						// (from the middle of the band outward)
+						int iH = Hits.Count / 2 + (st % 2 == 0 ? 1 : -1) * ((st + 1) / 2) * Math.Max( 1, Hits.Count / nSteps );
+						if( iH < 0 || iH >= Hits.Count ) continue;
+						double L = Math.Sqrt( Hits[iH] );
+						ScaleLen = L; ScaleLens = new List<double> { L }; _CandMemo = null;
+						if( Hard.Any( k => MatchKey( X.O.Fixed[k], null ) == null ) ) continue;
+						Result RL = _BuildBone( A, X, grid, new Result() );
+						if( RL.Fail == null ) { RL.ScaleLen = L; return RL; }
+						int nK = KeyNo( RL.Fail );
+						if( nK < 0 ) { R0.Fail += "; at row length " + L.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) + ": " + RL.Fail; break; }
+						if( !Hard.Contains( nK ) ) Hard.Add( nK );
+					}
+					_CandMemo = null; Scale = 1.0f; Scale = fS;
+				}
 				// No rotation gives retail's key: try the bone as a mirror (determinant -1).  Pasm's slerp
 				// doesn't hold a mirror's quaternion (it isn't unit length) even between two equal keys, so
 				// a mirrored bone keeps only the frames where some channel has a retail key, as the game's
@@ -904,7 +937,7 @@ namespace Unpasm {
 				if( cand[i] == null ) {
 					UseS( F[b].s );
 					double[] qH = F[a].q;
-					if( UseCO ) { int[] Kb = X.O.Fixed[F[b].iO]; cand[i] = _Memo( _CandKey( 'C', Kb, null, qH ), () => new CandList( Cands( Kb, qH, 24 ), false ) ); }
+					if( UseCO ) { int[] Kb = X.O.Fixed[F[b].iO]; cand[i] = _Memo( _CandKey( 'C', Kb, null, qH ), () => new CandList( Cands( Kb, qH, CandCount ), false ) ); }
 					else { float[] Kvb = X.O.Val[F[b].iO]; cand[i] = _Memo( _CandKey( 'V', null, Kvb, qH ), () => new CandList( UCands( Kvb, qH ), false ) ); }
 					if( !cand[i].Has( 0 ) ) return "O key " + F[b].iO + " not reachable by a rotation";
 				}
@@ -981,7 +1014,7 @@ namespace Unpasm {
 					for( int j = 1; j < keys.Count; j++ ) if( cand[j] == null ) {
 						UseS( F[keys[j]].s );
 						double[] qH = F[keys[j - 1]].q ?? cand[j - 1][0];
-						if( UseCO ) { int[] Kj = X.O.Fixed[F[keys[j]].iO]; cand[j] = _Memo( _CandKey( 'C', Kj, null, qH ), () => new CandList( Cands( Kj, qH, 24 ), false ) ); }
+						if( UseCO ) { int[] Kj = X.O.Fixed[F[keys[j]].iO]; cand[j] = _Memo( _CandKey( 'C', Kj, null, qH ), () => new CandList( Cands( Kj, qH, CandCount ), false ) ); }
 						else { float[] Kvj = X.O.Val[F[keys[j]].iO]; cand[j] = _Memo( _CandKey( 'V', null, Kvj, qH ), () => new CandList( UCands( Kvj, qH ), false ) ); }
 						if( !cand[j].Has( 0 ) ) return "O key " + F[keys[j]].iO + " not reachable by a rotation";
 					}

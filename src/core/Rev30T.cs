@@ -45,7 +45,28 @@ namespace Unpasm { static class Rev30T {
 
 	// Translations for one bone: keys in their retail steps, frames between them so that pasm's test
 	// (this frame against the lerp from the last key to the next frame) gives retail's keys...
+	// The plain pass sets each frame near the curve through the keys.  A key whose test cannot fire then (it reads the key
+	// before it, already set, and the frame after) is tried again with the key before moved to an edge of its own
+	// compression step, one axis and one edge at a time: the same key, another value inside it...
 	public static string Build( List<Rev30.Fr> F, XbAnimBone X ) {
+		string s = _Build( F, X, -1, 0, false );
+		if( s == null ) return null;
+		var m = System.Text.RegularExpressions.Regex.Match( s, @"^T key \d+ \(frame (\d+)\): no frame after it fires" );
+		if( !m.Success ) return s;
+		int a = int.Parse( m.Groups[1].Value ), L = a - 1;
+		while( L > 0 && !F[L].KT ) L--;
+		for( int ax = 0; ax < 3; ax++ ) foreach( bool bHi in new[] { false, true } ) {
+			if( _Build( F, X, L, ax, bHi ) == null ) return null;
+		}
+		return _Build( F, X, -1, 0, false );
+	}
+	static void _Edge( List<Rev30.Fr> F, int f, float[][] lo, float[][] hi, int nFrame, int nAx, bool bHi ) {
+		if( f != nFrame || F[f].p == null ) return;
+		float l, h;
+		if( lo[f] != null ) { l = lo[f][nAx]; h = hi[f][nAx]; } else Cell( Q( F[f].p[nAx] ), out l, out h );
+		F[f].p[nAx] = bHi ? h : l;
+	}
+	static string _Build( List<Rev30.Fr> F, XbAnimBone X, int nEdgeFrame, int nEdgeAx, bool bEdgeHi ) {
 		int n = F.Count;
 		List<int> keys = Enumerable.Range( 0, n ).Where( j => F[j].KT ).ToList();
 		// The path wanted: Catmull-Rom through the keys' step centers...
@@ -107,6 +128,7 @@ namespace Unpasm { static class Rev30T {
 				for( int ax = 0; ax < 3; ax++ ) pn[ax] = Math.Max( lo[jn][ax], Math.Min( hi[jn][ax], want[jn][ax] ) );
 			}
 			F[jn].p = pn;
+			_Edge( F, jn, lo, hi, nEdgeFrame, nEdgeAx, bEdgeHi );
 			// Forward: each next frame where pasm's lerp keeps this frame's step...
 			for( int j = a + 1; j < b; j++ ) {
 				float s = Slider( F[j].t, F[a].t, F[j + 1].t );
@@ -117,6 +139,7 @@ namespace Unpasm { static class Rev30T {
 					p[ax] = v;
 				}
 				F[j + 1].p = p;
+				_Edge( F, j + 1, lo, hi, nEdgeFrame, nEdgeAx, bEdgeHi );
 			}
 		}
 		return null;

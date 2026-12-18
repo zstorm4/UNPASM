@@ -6,6 +6,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/17/26 lmtools     Created.
+// 12/17/26 lmtools     -auto (the entry's own flags, each threshold); -bones (each shared bone alone, and its matrices' form).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;
@@ -16,7 +17,7 @@ namespace Unpasm {
 	static class Rev30Check {
 		static readonly System.Globalization.CultureInfo _Inv = System.Globalization.CultureInfo.InvariantCulture;
 
-		// mtxcheck <mst> <folder of .mtx (+ .aid)> [-v] [-auto]
+		// mtxcheck <mst> <folder of .mtx (+ .aid)> [-v] [-auto] [-bones [-thr t]]
 		public static int Run( string[] asArgs ) {
 			bool bVerbose = asArgs.Contains( "-v" );
 			int nFiles = 0, nSame = 0, nDiff = 0, nNoEntry = 0, nOffGrid = 0, nMirrorFiles = 0, nBadRot = 0, nFramesAll = 0;
@@ -84,6 +85,33 @@ namespace Unpasm {
 								sLen = string.Format( _Inv, " |q| {0:F4}..{1:F4}", Lens.Min(), Lens.Max() );
 							}
 							Mirrored.Add( B.Name + "(" + nNeg + "/" + B.Frames.Count + sLen + ")" );
+						}
+					}
+					// -bones: each bone the source and the entry share, compiled alone with the entry's settings, and its matrices' form...
+					if( asArgs.Contains( "-bones" ) && A != null ) {
+						float fThrB = -1.0f; int iT = Array.IndexOf( asArgs, "-thr" ); if( iT > 0 ) fThrB = float.Parse( asArgs[iT + 1], _Inv );
+						float fTolB = PasmAnim.Tolerance( new PasmAnimOptions { Threshold = fThrB } );
+						foreach( MtxBone B in Src.Bones ) {
+							XbAnimBone X = A.Bones.FirstOrDefault( b => b.Name == B.Name );
+							if( X == null ) { Console.WriteLine( "      {0}: not in the entry", B.Name ); continue; }
+							XbAnimBone Yb = PasmAnim.CompileBone( B, A.CompT, A.CompO, fTolB, A.TimeBits, A.TotalSecs );
+							Func<AnimChannel, AnimChannel, string> Cmp = ( c, d ) => {
+								if( c.Unit.Length != d.Unit.Length ) return c.Unit.Length + "/" + d.Unit.Length + " keys";
+								for( int k = 0; k < c.Unit.Length; k++ ) {
+									if( c.Unit[k] != d.Unit[k] ) return "key " + k + " time";
+									if( c.Fixed != null && d.Fixed != null ? !c.Fixed[k].SequenceEqual( d.Fixed[k] ) : !c.Val[k].Select( v => Rev30.Bits( v ) ).SequenceEqual( d.Val[k].Select( v => Rev30.Bits( v ) ) ) ) return "key " + k + " value";
+								}
+								return "same";
+							};
+							double[] lo = { 9e9, 9e9, 9e9 }, hi = { 0, 0, 0 }; double dDetLo = 9e9, dDetHi = -9e9, dSkew = 0;
+							foreach( MtxFrame F in B.Frames ) {
+								float[] m = F.M;
+								for( int r = 0; r < 3; r++ ) { double l = Math.Sqrt( (double)m[3 * r] * m[3 * r] + (double)m[3 * r + 1] * m[3 * r + 1] + (double)m[3 * r + 2] * m[3 * r + 2] ); lo[r] = Math.Min( lo[r], l ); hi[r] = Math.Max( hi[r], l ); }
+								double fDet = (double)m[0] * ((double)m[4] * m[8] - (double)m[5] * m[7]) - (double)m[1] * ((double)m[3] * m[8] - (double)m[5] * m[6]) + (double)m[2] * ((double)m[3] * m[7] - (double)m[4] * m[6]);
+								dDetLo = Math.Min( dDetLo, fDet ); dDetHi = Math.Max( dDetHi, fDet );
+								dSkew = Math.Max( dSkew, Math.Abs( (double)m[0] * m[3] + (double)m[1] * m[4] + (double)m[2] * m[5] ) ); dSkew = Math.Max( dSkew, Math.Abs( (double)m[0] * m[6] + (double)m[1] * m[7] + (double)m[2] * m[8] ) ); dSkew = Math.Max( dSkew, Math.Abs( (double)m[3] * m[6] + (double)m[4] * m[7] + (double)m[5] * m[8] ) );
+							}
+							Console.WriteLine( string.Format( _Inv, "      {0}: O {1}, T {2}, S {3} | {4} frames, row lengths {5:F5}..{6:F5} / {7:F5}..{8:F5} / {9:F5}..{10:F5}, det {11:E3}..{12:E3}, rows' dot products up to {13:E2}", B.Name, Cmp( Yb.O, X.O ), Cmp( Yb.T, X.T ), Cmp( Yb.S, X.S ), B.Frames.Count, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], dDetLo, dDetHi, dSkew ) );
 						}
 					}
 					nOffGrid += nOff; nBadRot += nBad; nFramesAll += nFrames; fWorstAll = Math.Max( fWorstAll, fWorst );

@@ -808,7 +808,11 @@ namespace Unpasm {
 			}
 		}
 
+		// (how far the last orientation search got: for the report when a bone is given up at its limit)
+		[ThreadStatic] static int _DeepKey, _DeepOf, _DeepFrame, _DeepFrames;
+		public static bool Backjump = true;
 		static string BuildO( List<Fr> F, XbAnimBone X, int nBits, float fTotal ) {
+			_DeepKey = 0;
 			int n = F.Count;
 			List<int> keys = Enumerable.Range( 0, n ).Where( j => F[j].KO ).ToList();
 			var cand = new CandList[keys.Count];
@@ -818,12 +822,14 @@ namespace Unpasm {
 			double[][] segQa = new double[keys.Count][], segQb = new double[keys.Count][]; float[][] segSa = new float[keys.Count][], segSp = new float[keys.Count][];
 			int nBack = 0;
 			int i = 0;
+			var dead = new HashSet<int>[keys.Count];		// per key: the choices of the key its test depends on that no candidate passed with
 			UseS( F[0].s );
 			if( !UseCO ) { float[] Kv0 = X.O.Val[0]; cand[0] = _Memo( _CandKey( 'U', null, Kv0, null ), () => new CandList( UCands( Kv0, null ).Where( q => SameBits( Raw( q ), Kv0 ) ).ToList(), false ) ); }
 			else { int[] K0 = X.O.Fixed[0]; cand[0] = _Memo( _CandKey( '0', K0, null, null ), () => new CandList( Cands0( K0 ), true ) ); }
 			if( !cand[0].Has( 0 ) ) return "O key 0 not reachable by a rotation";
 			while( i < keys.Count ) {
 				int b = keys[i];
+				if( i > _DeepKey ) { _DeepKey = i; _DeepOf = keys.Count; _DeepFrame = b; _DeepFrames = n; }
 				if( i == 0 ) {
 					UseS( F[0].s );
 					F[0].q = cand[0][choice[0]]; stored[0] = cand[0].RawAt( choice[0] );
@@ -865,6 +871,8 @@ namespace Unpasm {
 						if( AngD( qLd, qNat ) < 1e-7 && st > 0 ) break;
 						if( TestO( qL, F[Lk].t, F[k].t, F[j].t, Raw( qTry ) ) == bNeed ) qPick = qTry;
 					}
+					// (a copy of the key before, as the exporter writes after a run of unchanged frames: never a key)
+					if( qPick == null && !bNeed && Backjump && TestO( qL, F[Lk].t, F[k].t, F[j].t, Raw( F[a].q ) ) == bNeed ) qPick = F[a].q;
 					if( qPick == null ) {
 						// off the arc: nearby rotations, nearest first...
 						var rr = new Random( j * 7919 + b );
@@ -901,8 +909,23 @@ namespace Unpasm {
 				if( bFound ) { i++; continue; }
 				// Back up a key...
 				if( ++nBack > 4000 ) return "O key " + F[b].iO + " (frame " + b + "): no rotation fits (" + (sSegFail ?? "key") + ")";
-				choice[i] = 0;
-				i--;
+				// (No candidate of key b passes the test at b - 1.  When the frame b - 1 is the key before, that test reads
+				// only b's rotation and what pasm holds at the key before that: no other choice of the key between
+				// can help, so go back to that one directly...)
+				int nTo = i - 1;
+				if( Backjump && sSegFail == null && b - 1 == a && i >= 2 ) nTo = i - 2;
+				// (...and when every candidate of the key that test depends on has failed it this way, nothing further back
+				// can help either: the frames are wrong.  Say so at once, so that other frames are tried.)
+				if( Backjump && sSegFail == null && i >= 1 && (b - 1 != a || i >= 2) ) {
+					int nDep = b - 1 == a ? i - 2 : i - 1;
+					if( dead[i] == null ) dead[i] = new HashSet<int>();
+					dead[i].Add( choice[nDep] );
+					bool bAll = true;
+					for( int c = 0; bAll && cand[nDep].Has( c ); c++ ) if( !dead[i].Contains( c ) ) bAll = false;
+					if( bAll ) return "O key " + F[b].iO + " (frame " + b + "): no rotation fits (key)";
+				}
+				for( int j = nTo + 1; j <= i; j++ ) choice[j] = 0;
+				i = nTo;
 				choice[i]++;
 				Backtracks++;
 				if( i == 0 && !cand[0].Has( choice[0] ) ) return "O key " + F[b].iO + " (frame " + b + "): no rotation fits, back to the start";
@@ -957,16 +980,70 @@ namespace Unpasm {
 			// the same), and can leave out the frame before the last: start from those drops, then from none...
 			var Hold = HoldFrames( A, X, grid, Keep );
 			var Seeds = new List<HashSet<int>> { Hold };
+			// (first of all with the frames that pasm's own test says were not there)
+			// (then with the whole stretch before such a key left out: the run began at the key before)
+			if( SureDropsOn ) {
+				HashSet<int> Whole; var Sure = SureDrops( A, X, grid, Keep, out Whole );
+				if( Sure.Count > 0 && !Sure.IsSubsetOf( Hold ) ) {
+					Sure.UnionWith( Hold ); Whole.UnionWith( Hold ); Seeds.Insert( 0, Sure );
+					if( !Whole.SetEquals( Sure ) ) Seeds.Insert( 1, Whole );
+				}
+			}
 			int nLast = grid.Count - 2;
 			if( nLast > 0 && !Keep.Contains( nLast ) && !Hold.Contains( nLast ) ) Seeds.Add( new HashSet<int>( Hold ) { nLast } );
 			if( Hold.Count > 0 ) Seeds.Add( new HashSet<int>() );
 			Result RAll = null;
 			foreach( var Seed in Seeds ) {
-				Result RS = _DropRounds( Seed, TryDrop, KeyOf, A, X, grid, Keep, Work + SEED_WORK * Effort );
+				Result RS;
+				// (under a bone's limit each start gets an equal share of it)
+				long nWas = _WorkStop;
+				if( BoneWork > 0 ) _WorkStop = Math.Min( nWas, Work + BoneWork / Seeds.Count );
+				try { RS = _DropRounds( Seed, TryDrop, KeyOf, A, X, grid, Keep, Work + SEED_WORK * Effort ); }
+				catch( OverWork ) {
+					if( Work > nWas ) throw;
+					_CandMemo = null; Scale = 1.0f; Mirror = false; FrameS = null;
+					RS = new Result { Fail = "O search given up at the bone's limit of " + BoneWork + " steps (last try: at key " + _DeepKey + " of " + _DeepOf + ", frame " + _DeepFrame + ", " + _DeepFrames + " frames kept)" };
+				}
+				finally { _WorkStop = nWas; }
 				if( RS.Fail == null ) return RS;
 				if( RAll == null || KeyOf( RS ) > KeyOf( RAll ) ) RAll = RS;
 			}
 			return RAll;
+		}
+		// Frames that were surely not in the source: a frame k without a key, followed by the key at b, would have become a
+		// key itself if it had been the frame before b, since pasm's test at k reads only the key before (as stored) and
+		// b's rotation (within its compression step).  So from b back, every frame whose test fires for any rotations
+		// within the two keys' steps was left out by the exporter (a run of unchanged frames; before the last frame it
+		// writes no copy of the frame the run began with)...
+		public static bool SureDropsOn = true;
+		static HashSet<int> SureDrops( XbAnim A, XbAnimBone X, List<float> grid, HashSet<int> Keep, out HashSet<int> Whole ) {
+			var D = new HashSet<int>(); Whole = new HashSet<int>();
+			if( !UseCO && !A.CompO ) return D;
+			if( X.O.Fixed == null ) return D;
+			int n = X.O.Unit.Length;
+			int[] f = new int[n];
+			for( int i = 0; i < n; i++ ) { f[i] = i == n - 1 ? grid.Count - 1 : grid.FindIndex( t => PasmAnim.Unit( t, A.TotalSecs, A.TimeBits, false ) == X.O.Unit[i] ); if( f[i] < 0 ) return D; }
+			double dLim = (double)Tol * 16384.0; dLim *= dLim;
+			for( int i = 0; i + 1 < n; i++ ) {
+				int a = f[i], b = f[i + 1];
+				int[] KL = X.O.Fixed[i];
+				float[] qL = KL.Select( v => XbAnim.FixedCenter( v, 16384.0f ) ).ToArray(), qN = X.O.Fixed[i + 1].Select( v => XbAnim.FixedCenter( v, 16384.0f ) ).ToArray();
+				if( PasmMath.Dot( qN, qL ) < 0.0 ) qN = qN.Select( v => -v ).ToArray();
+				double dCos = PasmMath.Dot( qL, qN );
+				// (on a wide arc pasm's slerp takes its 1 / sin from rsqrtss: the point's length moves with the operands' last bits)
+				double dWide = 1.0 - dCos * dCos > 0.00008 ? 110000.0 : 0.0;
+				for( int k = b - 1; k > a; k-- ) {
+					if( Keep.Contains( k ) ) break;
+					float s = (float)(((double)grid[k] - grid[a]) / ((double)grid[b] - grid[a]));
+					float[] p = PasmMath.SlerpA( s, qL, qN );
+					double d = 0, e = dWide; bool bSame = true;
+					for( int c = 0; c < 4; c++ ) { int P = (int)CompO( p[c] ); if( P != KL[c] ) bSame = false; d += (double)KL[c] * P; e += 2.0 * Math.Abs( KL[c] ); }
+					if( bSame || d + e > dLim ) break;
+					D.Add( k );
+				}
+				if( D.Contains( b - 1 ) ) for( int k = b - 1; k > a && !Keep.Contains( k ); k-- ) Whole.Add( k );
+			}
+			return D;
 		}
 		// The grid frames that hold a key of the bone's...
 		static HashSet<int> KeyFrames( XbAnim A, XbAnimBone X, List<float> grid ) {
@@ -1030,7 +1107,23 @@ namespace Unpasm {
 			}
 			return R;
 		}
-		static readonly float[] _Thrs = { -1.0f, 0.0f, 0.5f, 0.25f, 1.0f, 1.5f, 2.0f, 3.0f, 5.0f };
+		// A bone's search within BoneWork steps of its own (0: no limit of its own), so one hard bone does not take the
+		// animation's whole budget.  The candidate lists begun are dropped: one may have been cut off half made...
+		public static long BoneWork;
+		static Result _BuildCapped( XbAnim A, XbAnimBone X, List<float> grid ) {
+			if( BoneWork <= 0 ) return BuildFull( A, X, grid );
+			long nWas = _WorkStop;
+			_WorkStop = Math.Min( nWas, Work + BoneWork );
+			try { return BuildFull( A, X, grid ); }
+			catch( OverWork ) {
+				if( Work > nWas ) throw;
+				_CandMemo = null; Scale = 1.0f; Mirror = false; FrameS = null;
+				return new Result { Fail = "O search given up at the bone's limit of " + BoneWork + " steps (last try: at key " + _DeepKey + " of " + _DeepOf + ", frame " + _DeepFrame + ", " + _DeepFrames + " frames kept)" };
+			}
+			finally { _WorkStop = nWas; }
+		}
+		// (0.7: nine of retail's animations compile back at it and at none of the others)
+		public static float[] _Thrs = { -1.0f, 0.0f, 0.5f, 0.7f, 0.25f, 1.0f, 1.5f, 2.0f, 3.0f, 5.0f };
 		// All bones at the first threshold (.aid) for which every bone builds, else at the one that builds most...
 		static Dictionary<XbAnimBone, Result> BuildAnim( XbAnim A, List<float> grid, out float fThr ) {
 			Dictionary<XbAnimBone, Result> Best = null; float fBest = -1.0f; int nBest = -1;
@@ -1042,10 +1135,10 @@ namespace Unpasm {
 					// the bones that failed at the best threshold so far, first: skip a threshold that doesn't fix them
 					var Bad = A.Bones.Where( b => Best[b].Fail != null ).ToList();
 					bool bAny = false;
-					foreach( var X in Bad.Take( 3 ) ) { Res[X] = BuildFull( A, X, grid ); if( Res[X].Fail == null ) { bAny = true; break; } }
+					foreach( var X in Bad.Take( 3 ) ) { Res[X] = _BuildCapped( A, X, grid ); if( Res[X].Fail == null ) { bAny = true; break; } }
 					if( !bAny ) continue;
 				}
-				foreach( var X in A.Bones ) if( !Res.ContainsKey( X ) ) Res[X] = BuildFull( A, X, grid );
+				foreach( var X in A.Bones ) if( !Res.ContainsKey( X ) ) Res[X] = _BuildCapped( A, X, grid );
 				int n = Res.Values.Count( r => r.Fail == null );
 				if( n > nBest ) { nBest = n; Best = Res; fBest = t; }
 				if( n == A.Bones.Count || Work > nWorkEnd ) break;

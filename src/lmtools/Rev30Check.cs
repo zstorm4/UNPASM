@@ -16,7 +16,7 @@ namespace Unpasm {
 	static class Rev30Check {
 		static readonly System.Globalization.CultureInfo _Inv = System.Globalization.CultureInfo.InvariantCulture;
 
-		// mtxcheck <mst> <folder of .mtx (+ .aid)> [-v]
+		// mtxcheck <mst> <folder of .mtx (+ .aid)> [-v] [-auto]
 		public static int Run( string[] asArgs ) {
 			bool bVerbose = asArgs.Contains( "-v" );
 			int nFiles = 0, nSame = 0, nDiff = 0, nNoEntry = 0, nOffGrid = 0, nMirrorFiles = 0, nBadRot = 0, nFramesAll = 0;
@@ -44,6 +44,15 @@ namespace Unpasm {
 						sVerdict = "DIFF doesn't compile: " + sErr; nDiff++;
 					} else {
 						string sDiff = PasmAnim.Differs( Y, A );
+						// -auto: the master's own compression flags, and each threshold the rebuild tries, until one gives the entry...
+						if( sDiff != null && asArgs.Contains( "-auto" ) ) {
+							foreach( float t in new[] { -1.0f, 0.0f, 0.5f, 0.25f, 1.0f, 1.5f, 2.0f, 3.0f, 5.0f } ) {
+								XbAnim Y2 = PasmAnim.Compile( Src, new PasmAnimOptions { CompressAnim = A.CompO, CompressTime = A.TimeBits != 32, Threshold = t }, out sErr );
+								string sD2 = Y2 == null ? sErr : PasmAnim.Differs( Y2, A );
+								if( sD2 == null ) { sDiff = null; sBase += " (threshold " + t.ToString( _Inv ) + ")"; break; }
+								if( t == -1.0f || t == 0.0f ) sDiff += " | at " + t.ToString( _Inv ) + ": " + sD2;
+							}
+						}
 						if( sDiff == null ) { sVerdict = "SAME"; nSame++; } else { sVerdict = "DIFF " + sDiff; nDiff++; }
 					}
 					// The source itself: frame times, rotations, mirrors, scale...

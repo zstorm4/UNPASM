@@ -121,6 +121,7 @@ namespace Unpasm {
 				case "list":		return _List( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
 				case "mtxcheck":	return Rev30Check.Run( asArgs );
+				case "mtxthr":		return Rev30Thr.Run( asArgs );
 				case "textures": {
 					int n = _Textures( asArgs );
 					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );

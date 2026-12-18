@@ -34,6 +34,8 @@
 //                      NOORDER, NOFLIP, TURNFOLD_OWN, the *DIAG prints), VrGuessOf, StepFloat and ExactModelPos behind LMTOOLS.
 // 12/17/26 unpasm      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
 // 12/17/26 unpasm      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
+// 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
+//                      and for one that gives the material's average position (its Sum).
 // 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
@@ -1425,6 +1427,8 @@ namespace Unpasm {
 		static List<int> ApartTris = new List<int>();
 		// (off: the triangle order as before 12/17, from the strips and the VB's numbering alone)
 		public static bool CollOrder = true;
+		// (off: no order looked for by the material's average position)
+		public static bool SumOrder = true;
 		static XbMesh _CollByFaceMesh;
 		static Dictionary<int, Dictionary<string, List<XbCollTri>>> _CollByFaceVB;
 		static string _RotKey( int a, int b, int c ) {
@@ -1475,7 +1479,49 @@ namespace Unpasm {
 			// the Xbox's stripper give them, so none is searched for, and the order in its buffer is not pasm's)
 			if( Mesh.GameCube && !abFlip.Any( b => b ) ) nBudget = 0;
 			StripOrder.FirstUseWanted = !KeepLightMaps && !Mesh.GameCube;
-			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null );
+			// (a face's collision triangle, as StripOrder wants it: its packet, its place there, its first corner; a new one for each pass over the faces)
+			bool bColl = StripOrder.FirstUseWanted && CollOrder && Mesh.CollTris.Count > 0;
+			Func<Func<int[], int[]>> MakeChain = () => {
+				Dictionary<string, List<XbCollTri>> ByFace = _CollByFace( Mesh, Cluster.VB );
+				Dictionary<string, int> Next = new Dictionary<string, int>();
+				return f => {
+					string sKey = _RotKey( f[0], f[1], f[2] );
+					List<XbCollTri> L;
+					if( !ByFace.TryGetValue( sKey, out L ) ) return null;
+					int n;
+					Next.TryGetValue( sKey, out n );
+					if( n >= L.Count ) return null;
+					Next[sKey] = n + 1;
+					return new[] { (L[n].Tree << 24) | (L[n].Node << 8) | L[n].Packet, L[n].Order, L[n].Idx[0] };
+				};
+			};
+			// (whether an order gives the material's stored average position: for a material of this one display list, where
+			// the position is the corners' sum and not the box's centre: MLMaterial::CalculateBoundingSphere)
+			Func<List<int[]>, bool> Sum = null;
+			XbMaterial MtlOf = Mesh.Materials.FirstOrDefault( m => m.Clusters.Contains( Cluster ) );
+			if( StripOrder.FirstUseWanted && SumOrder && MtlOf != null && MtlOf.Clusters.Count == 1 && !abFlip.Any( b => b ) ) {
+				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
+				foreach( int[] f in VBTris ) foreach( int i in f ) if( !Pos.ContainsKey( i ) ) Pos[i] = Mesh.GetVertex( Cluster.VB, i ).Pos;
+				Vec3 Min = Pos.Values.First(), Max = Min;
+				foreach( Vec3 p in Pos.Values ) {
+					Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+					Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+				}
+				Vec3 Avg = MtlOf.AveragePos;
+				bool bBox = Avg.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Avg.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Avg.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
+				float fInv = (float)(1f / (float)(VBTris.Count * 3));
+				if( !bBox ) Sum = Order => {
+					float fX = 0, fY = 0, fZ = 0;
+					foreach( int[] f in Order ) {
+						foreach( int i in f ) {
+							Vec3 p = Pos[i];
+							fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+						}
+					}
+					return (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z;
+				};
+			}
+			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_ORDERDIAG" ) != null ) {
 				Console.WriteLine( "  order: {0} cluster at {1} ({2} tris, {3} list): {4}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount,
@@ -1486,20 +1532,6 @@ namespace Unpasm {
 			}
 #endif
 			// The art's own order and first corners where the collision data shows them (StripOrder.Refine): object meshes only...
-			if( P != null && StripOrder.FirstUseWanted && CollOrder && Mesh.CollTris.Count > 0 ) {
-				Dictionary<string, List<XbCollTri>> ByFace = _CollByFace( Mesh, Cluster.VB );
-				Dictionary<string, int> Next = new Dictionary<string, int>();
-				P = StripOrder.Refine( P, f => {
-					string sKey = _RotKey( f[0], f[1], f[2] );
-					List<XbCollTri> L;
-					if( !ByFace.TryGetValue( sKey, out L ) ) return null;
-					int n;
-					Next.TryGetValue( sKey, out n );
-					if( n >= L.Count ) return null;
-					Next[sKey] = n + 1;
-					return new[] { (L[n].Tree << 24) | (L[n].Node << 8) | L[n].Packet, L[n].Order, L[n].Idx[0] };
-				} );
-			}
 			bool bSolved = P != null;
 			// No order found: the compiled order goes in, and pasm strips it its own way; a face a strip would draw the
 			// other way round (one wound against its neighbours) goes in reversed, if it's out of collision, so it comes

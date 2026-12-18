@@ -1979,6 +1979,156 @@ namespace Unpasm {
 					Console.WriteLine( "{0} of {1} compiled normals as emulated; {2} of {3} meshes whole", nHit, nAll, nMeshes, nMeshesAll );
 					return 0;
 				}
+				case "avgemu": {
+					// Is a material's average position (MLMaterial::CalculateBoundingSphere) the float sum of its triangles' corners
+					// in the compiled order?  Each material of each compiled mesh: its stored position against the box centre and
+					// against the sum over its clusters' triangles as stored (lists, then strips), by whether it has strips.
+					// avgemu <folder of raw compiled .ape> [mesh...]
+					int[,] anTally = new int[2, 4];		// [strips?][box, sum, both, neither]
+					foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 2 && !asArgs.Skip( 2 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						for( int nMtl = 0; nMtl < m.Materials.Count; nMtl++ ) {
+							XbMaterial Mtl = m.Materials[nMtl];
+							float fX = 0, fY = 0, fZ = 0;
+							int nVerts = 0;
+							bool bStrips = false, bFirst = true;
+							Vec3 Min = new Vec3(), Max = new Vec3();
+							foreach( XbCluster c in Mtl.Clusters ) {
+								if( c.StripCount > 0 ) bStrips = true;
+								foreach( int[] t in m.Triangles( c ) ) {
+									foreach( int i in t ) {
+										Vec3 p = m.GetVertex( c.VB, i ).Pos;
+										fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+										nVerts++;
+										if( bFirst ) { Min = p; Max = p; bFirst = false; }
+										Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+										Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+									}
+								}
+							}
+							if( nVerts == 0 ) continue;
+							float fInv = (float)(1f / (float)nVerts);
+							float fAX = (float)(fX * fInv), fAY = (float)(fY * fInv), fAZ = (float)(fZ * fInv);
+							float fBX = (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)), fBY = (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)), fBZ = (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
+							Vec3 a = Mtl.AveragePos;
+							bool bSum = a.X == fAX && a.Y == fAY && a.Z == fAZ, bBox = a.X == fBX && a.Y == fBY && a.Z == fBZ;
+							int k = bSum && bBox ? 2 : bBox ? 0 : bSum ? 1 : 3;
+							anTally[bStrips ? 1 : 0, k]++;
+							if( asArgs.Length > 2 ) Console.WriteLine( "  {0} mtl {1}: {2} clusters, {3} corners, strips {4}: {5}  stored {6:R} {7:R} {8:R}  sum {9:R} {10:R} {11:R}  box {12:R} {13:R} {14:R}", sName, nMtl, Mtl.Clusters.Count, nVerts, bStrips, new[] { "box", "sum", "both", "neither" }[k], a.X, a.Y, a.Z, fAX, fAY, fAZ, fBX, fBY, fBZ );
+						}
+					}
+					for( int s = 0; s < 2; s++ ) Console.WriteLine( "materials {0}: box centre {1}, sum in stored order {2}, both {3}, neither {4}", s == 0 ? "without strips" : "with strips", anTally[s, 0], anTally[s, 1], anTally[s, 2], anTally[s, 3] );
+					return 0;
+				}
+				case "segemu": {
+					// Is a segment's sphere centre (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris) the float sum of its
+					// triangles' corners over its materials in the compiled order, divided by their count?  Meshes without bones
+					// (model space = the VB's): each segment's stored centre against that sum (LOD 0 only / every LOD) and the box centre.
+					// segemu <folder of raw compiled .ape> [mesh...]
+					int[] anTally = new int[5];
+					foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 2 && !asArgs.Skip( 2 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						if( m.Bones.Count > 0 ) continue;
+						for( int nSeg = 0; nSeg < m.Segs.Count; nSeg++ ) {
+							bool[] abHit = new bool[2];
+							bool bBox = false, bStrips = false;
+							Vec3 a = m.Segs[nSeg].Sphere.Pos;
+							string sShow = "";
+							for( int nMode = 0; nMode < 2; nMode++ ) {
+								float fX = 0, fY = 0, fZ = 0;
+								int nVerts = 0;
+								bool bFirst = true;
+								Vec3 Min = new Vec3(), Max = new Vec3();
+								foreach( XbMaterial Mtl in m.Materials ) {
+									foreach( XbCluster c in Mtl.Clusters ) {
+										if( c.Seg != nSeg || (nMode == 0 && c.LOD != 0) ) continue;
+										if( c.StripCount > 0 || c.ListTriCount >= 12 ) bStrips = true;
+										foreach( int[] t in m.Triangles( c ) ) {
+											foreach( int i in t ) {
+												Vec3 p = m.GetVertex( c.VB, i ).Pos;
+												fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+												nVerts++;
+												if( bFirst ) { Min = p; Max = p; bFirst = false; }
+												Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+												Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+											}
+										}
+									}
+								}
+								if( nVerts == 0 ) continue;
+								float fN = (float)nVerts;
+								float fAX = (float)(fX / fN), fAY = (float)(fY / fN), fAZ = (float)(fZ / fN);
+								abHit[nMode] = a.X == fAX && a.Y == fAY && a.Z == fAZ;
+								float fBX = (float)((float)(Min.X + Max.X) * 0.5f), fBY = (float)((float)(Min.Y + Max.Y) * 0.5f), fBZ = (float)((float)(Min.Z + Max.Z) * 0.5f);
+								float fCX = (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)), fCY = (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)), fCZ = (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
+								if( (a.X == fBX && a.Y == fBY && a.Z == fBZ) || (a.X == fCX && a.Y == fCY && a.Z == fCZ) ) bBox = true;
+								sShow += string.Format( "  {0} corners sum {1:R} {2:R} {3:R} box {4:R} {5:R} {6:R}", nVerts, fAX, fAY, fAZ, fBX, fBY, fBZ );
+							}
+							int k = bBox ? 0 : abHit[0] ? 1 : abHit[1] ? 2 : bStrips ? 3 : 4;
+							anTally[k]++;
+							if( asArgs.Length > 2 ) Console.WriteLine( "  {0} seg {1}: {2}  stored {3:R} {4:R} {5:R}{6}", sName, nSeg, new[] { "box", "sum of LOD 0", "sum of every LOD", "neither (reordered lists)", "neither (no list of 12+)" }[k], a.X, a.Y, a.Z, sShow );
+						}
+					}
+					Console.WriteLine( "segments of meshes without bones: box centre {0}, sum of LOD 0 in stored order {1}, sum of every LOD {2}, neither with reordered lists {3}, neither without {4}", anTally[0], anTally[1], anTally[2], anTally[3], anTally[4] );
+					return 0;
+				}
+				case "segemu2": {
+					// The same from a source .ape (its segments' materials and triangles in its order, before pasm doubles two-sided ones)
+					// against the compiled mesh's segment spheres; meshes without bones.
+					// segemu2 <APE folder> <folder of raw compiled .ape> [mesh...]
+					int[] anTally = new int[3];
+					int nMeshes = 0, nMeshesHit = 0;
+					foreach( string sFile in Directory.GetFiles( asArgs[2], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						string sApe = Path.Combine( asArgs[1], sName + ".ape" );
+						if( !File.Exists( sApe ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						if( m.Bones.Count > 0 ) continue;
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
+						if( f.Segments.Count != m.Segs.Count ) continue;
+						bool bAll = true;
+						for( int nSeg = 0; nSeg < m.Segs.Count; nSeg++ ) {
+							ApeSegment Seg = f.Segments[nSeg];
+							float fX = 0, fY = 0, fZ = 0;
+							int nVerts = 0;
+							Vec3 Min = new Vec3(), Max = new Vec3();
+							foreach( ApeMaterial Mtl in Seg.Materials ) {
+								for( int i = 0; i < Mtl.NumIndices; i++ ) {
+									Vec3 p = Seg.Verts[(int)Seg.Indices[(int)Mtl.FirstIndex + i]].Pos;
+									fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+									if( nVerts++ == 0 ) { Min = p; Max = p; }
+									Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+									Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+								}
+							}
+							if( nVerts == 0 ) continue;
+							// (CFVec3 /=: times fmath_Inv, the rcpss table)
+							float fR = IntelSse.Rcp( (float)nVerts );
+							float fAX = (float)(fX * fR), fAY = (float)(fY * fR), fAZ = (float)(fZ * fR);
+							Vec3 a = m.Segs[nSeg].Sphere.Pos;
+							float fBX = (float)((float)(Min.X + Max.X) * 0.5f), fBY = (float)((float)(Min.Y + Max.Y) * 0.5f), fBZ = (float)((float)(Min.Z + Max.Z) * 0.5f);
+							float fCX = (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)), fCY = (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)), fCZ = (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
+							bool bBox = (a.X == fBX && a.Y == fBY && a.Z == fBZ) || (a.X == fCX && a.Y == fCY && a.Z == fCZ);
+							bool bSum = a.X == fAX && a.Y == fAY && a.Z == fAZ;
+							int k = bBox ? 0 : bSum ? 1 : 2;
+							anTally[k]++;
+							if( k == 2 ) bAll = false;
+							if( asArgs.Length > 3 ) Console.WriteLine( "  {0} seg {1}: {2}  stored {3:R} {4:R} {5:R}  {6} corners sum {7:R} {8:R} {9:R} box {10:R} {11:R} {12:R}", sName, nSeg, new[] { "box", "sum", "neither" }[k], a.X, a.Y, a.Z, nVerts, fAX, fAY, fAZ, fBX, fBY, fBZ );
+						}
+						nMeshes++;
+						if( bAll ) nMeshesHit++; else if( asArgs.Length <= 3 ) Console.WriteLine( "  off: {0}", sName );
+					}
+					Console.WriteLine( "segments of meshes without bones: box centre {0}, the source's sum {1}, neither {2}; {3} of {4} meshes whole", anTally[0], anTally[1], anTally[2], nMeshesHit, nMeshes );
+					return 0;
+				}
 				case "secdump": {
 					// Every piece of every compiled mesh in a folder of raw .ape entries, as lines "mesh kind offset bytes" (and the file's size as kind "file")...
 					// secdump <folder> <out.tsv>
@@ -4053,13 +4203,15 @@ namespace Unpasm {
 		static int[] _MeshCounts() {
 			return new[] { Decompile.ExactMisses, Decompile.ExactWide, Decompile.ColorNudges, Decompile.OrphansUncovered, StripOrder.Solved, StripOrder.Already,
 				StripOrder.Unsolved, StripOrder.FromVB, StripOrder.FUSolved, StripOrder.FULeft, Decompile.FlipsWritten, Decompile.FlipsLeft,
-				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten };
+				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten,
+				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
 			StripOrder.Solved += a[4]; StripOrder.Already += a[5]; StripOrder.Unsolved += a[6]; StripOrder.FromVB += a[7];
 			StripOrder.FUSolved += a[8]; StripOrder.FULeft += a[9]; Decompile.FlipsWritten += a[10]; Decompile.FlipsLeft += a[11];
 			StripOrder.WindingFixed += a[12]; StripOrder.WindingLeft += a[13]; Decompile.FacesKeptApart += a[14]; Decompile.CopiesWritten += a[15];
+			if( a.Length > 21 ) { StripOrder.SumSolved += a[16]; StripOrder.SumLeft += a[17]; StripOrder.FromVBSearch += a[18]; StripOrder.FromVBSearchColl += a[19]; StripOrder.VBSearchLeft += a[20]; StripOrder.VBSkeletonNone += a[21]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -4142,6 +4294,7 @@ namespace Unpasm {
 			HashSet<string> Wanted = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			for( int i = 3; i < asArgs.Length; i++ ) {
 				if( asArgs[i] == "--nocollorder" ) { Decompile.CollOrder = false; continue; }		// (the triangle order without the collision data's: StripOrder.Refine)
+				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)
 				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }
 				if( asArgs[i] == "--child" && i + 2 < asArgs.Length ) { sClaimDir = asArgs[++i]; sChildNo = asArgs[++i]; continue; }
@@ -4378,6 +4531,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: {0} unused vertices in no triangle pasm keeps", Decompile.OrphansUncovered );
 			if( !bGameCube ) {
 				Console.WriteLine( "unpasm: triangle order for NvTriStrip: {0} display lists solved ({1} already right), {2} not", StripOrder.Solved, StripOrder.Already, StripOrder.Unsolved );
+				if( StripOrder.SumSolved + StripOrder.SumLeft > 0 ) Console.WriteLine( "unpasm: triangle order by the average position: {0} display lists give it, {1} not; first-use searches {2} solved ({3} in the collision order), {4} not, {5} with no first-use order", StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone );
 			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );

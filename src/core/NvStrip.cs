@@ -8,6 +8,8 @@
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_NOFIRSTUSE, UNPASM_FUBUDGET, UNPASM_NOVBSEED, the
 //                      diagnostic prints (UNPASM_WINDINGDIAG, UNPASM_FUDIAG) and Generate behind LMTOOLS.
 // 12/17/26 unpasm      StripOrder.Refine: a solved order's faces put in the collision data's order and first corners.
+// 12/18/26 unpasm      StripOrder.Solve: a search among the orders whose first uses are in the VB's index order (_VBSkeleton),
+//                      in the collision data's order, and for one that gives the material's average position.
 
 using System;
 using System.Collections.Generic;
@@ -19,7 +21,7 @@ namespace Unpasm {
 	// as stored) and strips' faces (corners as sets; a strip doesn't keep the art's rotation), searched for from the
 	// compiled order by moving and rotating the faces at the first place the output differs...
 	static class StripOrder {
-		public static int Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft;
+		public static int Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone;
 		// (set by the decompiler: the first-use order is wanted for meshes, not for world volumes, whose data files number
 		// triangles in the decompiled order and set the lightmapped order with their own lines)
 		public static bool FirstUseWanted = true;
@@ -159,6 +161,54 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// An order whose first uses are in index order from the start: pasm numbered the VB's vertices as the art's triangles
+		// first used them, so the triangle that brings in the lowest vertex not yet in comes next, its new corners in index
+		// order; the triangles that bring in none (free: Free gets their places) go last, to be moved by the search.  null
+		// when no triangle can bring the next vertex in (the VB's numbering is not this list's first use)...
+		static List<int[]> _VBSkeleton( List<int[]> Faces, int nLo, int[][] aInfo, out List<int> Ids ) {
+			// (Ids: each face's place in Faces; aInfo: a face's collision triangle, whose first corner it gets where the first uses allow)
+			List<int[]> Out = new List<int[]>();
+			List<int> Left = Enumerable.Range( 0, Faces.Count ).ToList();
+			Ids = new List<int>();
+			HashSet<int> Seen = new HashSet<int>();
+			List<int> Own = Faces.SelectMany( f => f ).Where( v => v >= nLo ).Distinct().OrderBy( v => v ).ToList();
+			foreach( int v in Own ) {
+				if( Seen.Contains( v ) ) continue;
+				int[] Pick = null;
+				int nPick = -1;
+				for( int t = 0; t < Left.Count; t++ ) {
+					int[] f = Faces[Left[t]];
+					if( Array.IndexOf( f, v ) < 0 ) continue;
+					// (of several that can, the first as compiled; with collision data, one that none of the others goes before in its packet)
+					if( Pick != null && (aInfo == null || aInfo[Left[t]] == null || aInfo[Left[nPick]] == null || aInfo[Left[t]][0] != aInfo[Left[nPick]][0] || aInfo[Left[t]][1] > aInfo[Left[nPick]][1]) ) continue;
+					int[] Was = Pick;
+					Pick = null;
+					for( int r = 0; r < 3; r++ ) {
+						int[] g = { f[r], f[(r + 1) % 3], f[(r + 2) % 3] };
+						List<int> New = g.Where( i => i >= nLo && !Seen.Contains( i ) ).Distinct().ToList();
+						bool bOK = New.Count > 0 && New[0] == v;
+						for( int k = 1; k < New.Count; k++ ) if( New[k] != New[k - 1] + 1 ) bOK = false;
+						if( !bOK ) continue;
+						if( Pick == null ) { Pick = g; nPick = t; }
+						if( aInfo != null && aInfo[Left[t]] != null && g[0] == aInfo[Left[t]][2] ) Pick = g;
+					}
+					if( Pick == null ) Pick = Was;
+				}
+				if( Pick == null ) return null;
+				Ids.Add( Left[nPick] );
+				Left.RemoveAt( nPick );
+				Out.Add( Pick );
+				foreach( int i in Pick ) Seen.Add( i );
+			}
+			foreach( int t in Left ) {
+				int[] f = Faces[t];
+				if( aInfo != null && aInfo[t] != null && f[0] != aInfo[t][2] ) f = f[1] == aInfo[t][2] ? new[] { f[1], f[2], f[0] } : new[] { f[2], f[0], f[1] };
+				Out.Add( (int[])f.Clone() );
+				Ids.Add( t );
+			}
+			return Out;
+		}
+
 		static void _Run( List<int[]> P, out List<string> GotStrip, out List<string> GotList ) {
 			Dictionary<int, int> First = new Dictionary<int, int>();
 			int[] anIn = new int[P.Count * 3];
@@ -216,7 +266,8 @@ namespace Unpasm {
 			}
 			if( !bAny ) return P;
 			long nFU0 = _LastFirstUse != null ? _LastFirstUse( P ) : 0;
-			Func<List<int[]>, bool> Holds = N => _LastScore( N ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( N ) >= nFU0);
+			bool bSum0 = _Sum != null && _Sum( P );		// (an order that gives the material's average position keeps giving it)
+			Func<List<int[]>, bool> Holds = N => _LastScore( N ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( N ) >= nFU0) && (!bSum0 || _Sum( N ));
 			List<int[]> Cur = P;
 			// The first corners: all at once, else one face at a time...
 			bool bRot = false;
@@ -288,7 +339,46 @@ namespace Unpasm {
 			return Cur;
 		}
 
-		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null ) {
+		// (MakeChain: a new Chain, as Refine wants it, for each pass over the faces; Sum: whether an order gives the material's
+		// stored average position, the float sum of its corners in order (MLMaterial::CalculateBoundingSphere): of the orders
+		// that give the strips and the first uses, one that also gives the sum once put in the collision data's order is
+		// taken where one is found.  The order comes back already through Refine...)
+		static Func<List<int[]>, bool> _Sum;
+		static List<int[]> _SumMiss;
+		static long _nLastFUPerfect;
+		public static int SumSolved, SumLeft;
+		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
+			_Sum = null;
+			_SumMiss = null;
+			bool bLeft = false;		// (the last Final could not put every face the collision data's way)
+			Func<List<int[]>, List<int[]>> Final = x => {
+				bLeft = false;
+				if( x == null || MakeChain == null ) return x;
+				_Sum = Sum;
+				int nLeft0 = RefineRotLeft + RefineOrderLeft;
+				List<int[]> y = Refine( x, MakeChain() );
+				bLeft = RefineRotLeft + RefineOrderLeft > nLeft0;
+				_Sum = null;
+				return y;
+			};
+			Func<List<int[]>, bool> Good = null;
+			// (an order that gives the sum but not the collision data's order or first corners gives it by chance: wewk_bigtor)
+			if( Sum != null ) Good = x => { List<int[]> y = Final( x ); return !bLeft && Sum( y ); };
+			int nUnsolved0 = Unsolved, nFULeft0 = FULeft;
+			List<int[]> R = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, MakeChain != null ? MakeChain() : null, Good );
+			if( Sum != null ) {
+				bool bGood = R != null && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect) && Good( R );
+				if( !bGood && _SumMiss != null ) {
+					// (none gives the sum: the first found with the strips and the first uses right)
+					if( Unsolved > nUnsolved0 ) { Unsolved--; Solved++; FUSolved++; }
+					else if( FULeft > nFULeft0 ) { FULeft--; FUSolved++; }
+					R = _SumMiss;
+				}
+				if( R != null ) { if( bGood ) SumSolved++; else SumLeft++; }
+			}
+			return Final( R );
+		}
+		static List<int[]> _Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input, Func<int[], int[]> Chain, Func<List<int[]>, bool> Good ) {
 			List<string> WantList = ListFaces.Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
 			List<string> WantStrip = StripFaces.Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
 			List<string> WantStripSet = StripFaces.Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
@@ -376,10 +466,14 @@ namespace Unpasm {
 				int nVerts = AllV.Count( v => v >= nLo );
 				nFUPerfect = (long)nVerts * 1000000 + nVerts;
 			}
+			_nLastFUPerfect = nFUPerfect;
 			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) ) {
-				Already++;
-				Solved++;
-				return Cur;
+				if( Good == null || Good( Cur ) ) {
+					Already++;
+					Solved++;
+					return Cur;
+				}
+				if( _SumMiss == null ) _SumMiss = Cur;
 			}
 			// Then the order the VB's indices tell: pasm numbered the VB's vertices as the art's triangles first used them,
 			// so sorted by their newest vertex (then the next), each rotated so its corners that are new come in index
@@ -392,9 +486,12 @@ namespace Unpasm {
 				List<int[]> Seed = _VBSeed( Cur );
 				long nSeed2 = Score( Seed );
 				if( nSeed2 == nPerfect && (!bFU || FirstUse( Seed ) == nFUPerfect) ) {
-					FromVB++;
-					Solved++;
-					return Seed;
+					if( Good == null || Good( Seed ) ) {
+						FromVB++;
+						Solved++;
+						return Seed;
+					}
+					if( _SumMiss == null ) _SumMiss = Seed;
 				}
 				if( nSeed2 > nCur || (bFU && nSeed2 == nCur && FirstUse( Seed ) > FirstUse( Cur )) ) {
 					Cur = Seed;
@@ -402,6 +499,170 @@ namespace Unpasm {
 				}
 			}
 			Random Rng = new Random( nSeed );
+			// ...and, where that isn't it, a search among the orders whose first uses are all in index order: a face taken out
+			// and put back at another place or turned, kept when the first uses stay right and the strips come no worse.  With
+			// the collision data (Chain, as for Refine) the order must also keep each collision packet's triangles in the
+			// packet's order, each from its collision triangle's first corner: first tried so, then without...
+#if LMTOOLS
+			for( int nPass = Chain != null ? 0 : 1; nPass < 2 && bFU && Input == null && Environment.GetEnvironmentVariable( "UNPASM_NOVBSEARCH" ) == null; nPass++ ) {
+#else
+			for( int nPass = Chain != null ? 0 : 1; nPass < 2 && bFU && Input == null; nPass++ ) {
+#endif
+				Random RngV = new Random( nSeed ^ 0x5bd1e995 );		// (its own, so the search below goes as it did before this one)
+				List<int[]> F0 = ListFaces.Concat( StripFaces ).ToList();
+				int[][] aInfo0 = null;
+				if( nPass == 0 ) {
+					aInfo0 = new int[F0.Count][];
+					bool bAny = false;
+					for( int t = 0; t < F0.Count; t++ ) { aInfo0[t] = Chain( F0[t] ); if( aInfo0[t] != null ) bAny = true; }
+					if( !bAny ) continue;
+				}
+				List<int> Id;
+				List<int[]> V = _VBSkeleton( F0, nLo, aInfo0, out Id );
+				if( V == null || FirstUse( V ) != nFUPerfect ) {
+					if( nPass == 1 ) VBSkeletonNone++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: no first-use order ({0})", V == null ? "no face brings the next vertex in" : "skeleton off" );
+#endif
+					break;
+				}
+				// (how far an order is from the collision data's: faces not from their first corner, faces before one of their packet that goes earlier)
+				Func<List<int[]>, List<int>, int> Off = ( N, NI ) => {
+					if( aInfo0 == null ) return 0;
+					int n = 0;
+					Dictionary<int, int> Last = new Dictionary<int, int>();
+					for( int t = 0; t < N.Count; t++ ) {
+						int[] Inf = aInfo0[NI[t]];
+						if( Inf == null ) continue;
+						if( N[t][0] != Inf[2] ) n++;
+						int nLast;
+						if( Last.TryGetValue( Inf[0], out nLast ) && Inf[1] < nLast ) n++; else Last[Inf[0]] = Inf[1];
+					}
+					return n;
+				};
+				int nOff = Off( V, Id );
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG2" ) != null && aInfo0 != null ) {
+					Console.WriteLine( "  fudiag2: compiled: {0}", string.Join( " ", Enumerable.Range( 0, F0.Count ).Select( t => string.Join( ",", F0[t] ) + (aInfo0[t] == null ? "[-]" : "[" + (aInfo0[t][0] & 0xffffff).ToString( "x" ) + ":" + aInfo0[t][1] + ":" + aInfo0[t][2] + "]") ) ) );
+					Console.WriteLine( "  fudiag2: skeleton: {0}", string.Join( " ", Enumerable.Range( 0, V.Count ).Select( t => string.Join( ",", V[t] ) ) ) );
+				}
+#endif
+				long nV = nOff == 0 ? Score( V ) : -1;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_FUEXH" ) != null && aInfo0 != null ) {
+					// (every place of the faces that bring no vertex in, the others as the skeleton has them: is the compiled list among them?)
+					HashSet<int> SeenX = new HashSet<int>();
+					List<int> FreeAt = new List<int>();
+					for( int t = 0; t < V.Count; t++ ) { bool bNew = false; foreach( int v in V[t] ) if( v >= nLo && SeenX.Add( v ) ) bNew = true; if( !bNew ) FreeAt.Add( t ); }
+					List<int[]> Fixed = Enumerable.Range( 0, V.Count ).Where( t => !FreeAt.Contains( t ) ).Select( t => V[t] ).ToList();
+					List<int> FixedId = Enumerable.Range( 0, V.Count ).Where( t => !FreeAt.Contains( t ) ).Select( t => Id[t] ).ToList();
+					long nTried = 0, nValid = 0, nBestX = -1; int nHits = 0;
+					int nMinOff = 99;
+					Action<int, List<int[]>, List<int>> Rec = null;
+					Rec = ( k, N, NI ) => {
+						if( k == FreeAt.Count ) {
+							nTried++;
+							if( FirstUse( N ) != nFUPerfect ) return;
+							int nO = Off( N, NI );
+							if( nO != 0 ) {
+								if( nO <= 3 && Score( N ) == nPerfect && nO < nMinOff ) { nMinOff = nO; Console.WriteLine( "  fuexh: gives the list with {0} off: {1}", nO, string.Join( " ", N.Select( f => string.Join( ",", f ) ) ) ); }
+								return;
+							}
+							nValid++;
+							long x = Score( N );
+							if( x > nBestX ) nBestX = x;
+							if( x == nPerfect ) nHits++;
+							return;
+						}
+						for( int at = 0; at <= N.Count; at++ ) {
+							List<int[]> N2 = N.ToList(); List<int> NI2 = NI.ToList();
+							N2.Insert( at, V[FreeAt[k]] ); NI2.Insert( at, Id[FreeAt[k]] );
+							Rec( k + 1, N2, NI2 );
+						}
+					};
+					if( FreeAt.Count <= 4 && V.Count <= 40 ) Rec( 0, Fixed, FixedId );
+					Console.WriteLine( "  fuexh: {0} free faces, {1} orders, {2} keep first uses and collision order, best {3} of {4}, {5} give the compiled list", FreeAt.Count, nTried, nValid, nBestX / 100000, nTotal, nHits );
+				}
+#endif
+				int nEvals = 0, nEvalBudget = Math.Max( 300, Math.Min( 3000, 120000 / Math.Max( 1, V.Count ) ) );
+				bool bGoodV = nV == nPerfect && (Good == null || Good( V ));
+				List<int[]> FirstPerfect = nV == nPerfect ? V : null;
+				for( int nTry = 0; nTry < nEvalBudget * 40 && nEvals < nEvalBudget && !bGoodV; nTry++ ) {
+					int a = RngV.Next( V.Count );
+					if( nOff == 0 && RngV.Next( 2 ) == 0 ) {
+						// (the face wanted at the first difference)
+						int nPrefix = (int)(nV / 100000);
+						string sWant = nPrefix < WantStrip.Count ? WantStripSet[nPrefix] : (nPrefix - WantStrip.Count < WantList.Count ? WantList[nPrefix - WantStrip.Count] : null);
+						for( int i = 0; i < V.Count && sWant != null; i++ ) {
+							int[] f = V[i];
+							if( nPrefix < WantStrip.Count ? _Set( f[0], f[1], f[2] ) == sWant : (_Exact( f[0], f[1], f[2] ) == sWant || _Exact( f[1], f[2], f[0] ) == sWant || _Exact( f[2], f[0], f[1] ) == sWant) ) { a = i; break; }
+						}
+					}
+					List<int[]> N = V.Select( f => f ).ToList();
+					List<int> NI = Id.ToList();
+					int[] f0 = N[a];
+					int nId = NI[a];
+					int[] Inf0 = aInfo0 != null ? aInfo0[nId] : null;
+					int r = Inf0 != null ? Array.IndexOf( f0, Inf0[2] ) : RngV.Next( 3 );
+					int[] g = { f0[r], f0[(r + 1) % 3], f0[(r + 2) % 3] };
+					if( Inf0 == null && RngV.Next( 3 ) == 0 ) {
+						if( r == 0 ) continue;
+						N[a] = g;
+					} else {
+						N.RemoveAt( a );
+						NI.RemoveAt( a );
+						int nLoAt = 0, nHiAt = N.Count;
+						if( Inf0 != null ) {
+							// (between its packet's faces that go before it and those that go after, where there is such a place)
+							int nA = 0, nB = N.Count;
+							for( int t = 0; t < N.Count; t++ ) {
+								int[] Inf = aInfo0[NI[t]];
+								if( Inf == null || Inf[0] != Inf0[0] ) continue;
+								if( Inf[1] < Inf0[1] ) nA = t + 1; else if( nB == N.Count ) nB = t;
+							}
+							if( nA <= nB ) { nLoAt = nA; nHiAt = nB; }
+						}
+						int nAt = nLoAt + RngV.Next( nHiAt - nLoAt + 1 );
+						N.Insert( nAt, g );
+						NI.Insert( nAt, nId );
+					}
+					if( FirstUse( N ) != nFUPerfect ) continue;
+					int nNOff = Off( N, NI );
+					if( nNOff > nOff ) continue;
+					if( nNOff > 0 ) { V = N; Id = NI; nOff = nNOff; continue; }
+					nEvals++;
+					long nN = Score( N );
+					if( nOff > 0 || nN >= nV ) {
+						V = N; Id = NI; nV = nN; nOff = 0;
+						if( nV == nPerfect ) {
+							// (the strips and first uses right: on among such orders for one that gives the sum too)
+							if( FirstPerfect == null ) FirstPerfect = V;
+							bGoodV = Good == null || Good( V );
+						}
+					}
+				}
+				if( FirstPerfect != null && !bGoodV ) {
+					if( _SumMiss == null ) _SumMiss = FirstPerfect;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: first-use search solved{1}, no order giving the average position after {0} runs", nEvals, nPass == 0 ? " in the collision data's order" : "" );
+#endif
+					continue;
+				}
+				if( nV == nPerfect ) {
+					FromVBSearch++;
+					if( nPass == 0 ) FromVBSearchColl++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: first-use search solved after {0} runs{1}", nEvals, nPass == 0 ? ", in the collision data's order" : "" );
+#endif
+					Solved++;
+					FUSolved++;
+					return V;
+				}
+				if( nPass == 1 ) VBSearchLeft++;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: first-use search{3} left at {0} of {1} after {2} runs{4}", nV / 100000, nTotal, nEvals, nPass == 0 ? " in the collision data's order" : "", nOff > 0 ? " (" + nOff + " faces off the collision order)" : "" );
+#endif
+			}
 			long nFUCur = bFU ? FirstUse( Cur ) : 0;
 			long nRepairAt = -1;
 			Func<List<int[]>, List<int[]>> Repair = P => {

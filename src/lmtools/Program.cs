@@ -1943,6 +1943,24 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "secdump": {
+					// Every piece of every compiled mesh in a folder of raw .ape entries, as lines "mesh kind offset bytes" (and the file's size as kind "file")...
+					// secdump <folder> <out.tsv>
+					using( StreamWriter W = new StreamWriter( asArgs[2] ) ) {
+						foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+							byte[] d = File.ReadAllBytes( sFile );
+							string sName = Path.GetFileNameWithoutExtension( sFile );
+							W.WriteLine( "{0}\tfile\t0\t{1}", sName, d.Length );
+							try {
+								XbMesh m = XbMesh.Read( d, uint.MaxValue );
+								foreach( var t in m.Sections ) W.WriteLine( "{0}\t{1}\t{2}\t{3}", sName, t.Item1, t.Item2, t.Item3 );
+							} catch( Exception e ) {
+								W.WriteLine( "{0}\terror {1}\t0\t0", sName, e.Message );
+							}
+						}
+					}
+					return 0;
+				}
 				case "sections": {
 					// Each mesh's pieces by kind (distinct offsets: shared pieces count once), compared between two master
 					// files: for each kind, in how many meshes its count or bytes differ, and the sum of the differences.

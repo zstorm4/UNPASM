@@ -32,6 +32,8 @@
 // 12/11/26 unpasm      A texture flip rate of N frames writes 60 / (N + 0.01) fps: 60 / N came back as N - 1.
 // 12/11/26 unpasm      One source for unpasm and lmtools: the experiment switches and diagnostics (UNPASM_ENVLEGACY, NOFOLD,
 //                      NOORDER, NOFLIP, TURNFOLD_OWN, the *DIAG prints), VrGuessOf, StepFloat and ExactModelPos behind LMTOOLS.
+// 12/17/26 unpasm      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
+// 12/17/26 unpasm      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -585,6 +587,11 @@ namespace Unpasm {
 			}
 			int nCollLOD = DecompileSegments( Mesh, f );
 			sAid = _MeshAid( Mesh, nCollLOD );
+			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
+			int[] anWritten = BoneOrder.Solve( Mesh );
+			if( anWritten != null ) {
+				BoneOrder.Apply( f, anWritten );
+			}
 			return f;
 		}
 
@@ -1415,6 +1422,33 @@ namespace Unpasm {
 		public static int FlipsWritten, FlipsLeft, FacesKeptApart, CopiesWritten;
 		// (set by _ReorderForStripper: the triangles of Tris, in its order, to write in a material of their own)
 		static List<int> ApartTris = new List<int>();
+		// (off: the triangle order as before 12/17, from the strips and the VB's numbering alone)
+		public static bool CollOrder = true;
+		static XbMesh _CollByFaceMesh;
+		static Dictionary<int, Dictionary<string, List<XbCollTri>>> _CollByFaceVB;
+		static string _RotKey( int a, int b, int c ) {
+			if( b < a && b < c ) return b + "," + c + "," + a;
+			if( c < a && c < b ) return c + "," + a + "," + b;
+			return a + "," + b + "," + c;
+		}
+		// A VB's collision triangles by the triangle each was made from (its corners 0, 2, 1: MLMesh_Coll.cpp), in stored order...
+		static Dictionary<string, List<XbCollTri>> _CollByFace( XbMesh Mesh, int nVB ) {
+			if( _CollByFaceMesh != Mesh ) {
+				_CollByFaceMesh = Mesh;
+				_CollByFaceVB = new Dictionary<int, Dictionary<string, List<XbCollTri>>>();
+				foreach( XbCollTri Tri in Mesh.CollTris ) {
+					Dictionary<string, List<XbCollTri>> D;
+					if( !_CollByFaceVB.TryGetValue( Tri.VB, out D ) ) _CollByFaceVB[Tri.VB] = D = new Dictionary<string, List<XbCollTri>>();
+					string sKey = _RotKey( Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] );
+					List<XbCollTri> L;
+					if( !D.TryGetValue( sKey, out L ) ) D[sKey] = L = new List<XbCollTri>();
+					L.Add( Tri );
+				}
+			}
+			Dictionary<string, List<XbCollTri>> R;
+			return _CollByFaceVB.TryGetValue( nVB, out R ) ? R : new Dictionary<string, List<XbCollTri>>();
+		}
+
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
@@ -1450,6 +1484,21 @@ namespace Unpasm {
 				Console.WriteLine( "  flip: {0} cluster at {1}: {2} tris ({3} list), {4} to flip, not solved in {5}: best prefix {6}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount, abFlip.Count( b => b ), nBudget, StripOrder.LastPrefix );
 			}
 #endif
+			// The art's own order and first corners where the collision data shows them (StripOrder.Refine): object meshes only...
+			if( P != null && StripOrder.FirstUseWanted && CollOrder && Mesh.CollTris.Count > 0 ) {
+				Dictionary<string, List<XbCollTri>> ByFace = _CollByFace( Mesh, Cluster.VB );
+				Dictionary<string, int> Next = new Dictionary<string, int>();
+				P = StripOrder.Refine( P, f => {
+					string sKey = _RotKey( f[0], f[1], f[2] );
+					List<XbCollTri> L;
+					if( !ByFace.TryGetValue( sKey, out L ) ) return null;
+					int n;
+					Next.TryGetValue( sKey, out n );
+					if( n >= L.Count ) return null;
+					Next[sKey] = n + 1;
+					return new[] { (L[n].Tree << 24) | (L[n].Node << 8) | L[n].Packet, L[n].Order, L[n].Idx[0] };
+				} );
+			}
 			bool bSolved = P != null;
 			// No order found: the compiled order goes in, and pasm strips it its own way; a face a strip would draw the
 			// other way round (one wound against its neighbours) goes in reversed, if it's out of collision, so it comes

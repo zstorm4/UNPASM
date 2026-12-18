@@ -22,6 +22,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 3DS port    Created.
+// 12/17/26 unpasm      A collision triangle's leaf, packet and place (the order of the art's triangles: StripOrder.Refine).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -154,6 +155,7 @@ namespace Unpasm {
 	// One collision triangle (FkDOP_TriPacket_t's settings; its corners index the VB)...
 	class XbCollTri {
 		public int Tree, Seg, VB;
+		public int Node, Packet, Order;	// (its leaf and packet, and its place among the mesh's collision triangles as stored)
 		public int[] Idx = new int[3];
 		public int Mask, Type;		// nCollMask; nCollType = (surface type << 3) + react type
 		public Vec3 Normal;
@@ -465,6 +467,9 @@ namespace Unpasm {
 						for( int i = 0; i < nTris; i++, nNormal++ ) {
 							XbCollTri Tri = new XbCollTri();
 							Tri.Tree = t;
+							Tri.Node = k;
+							Tri.Packet = p;
+							Tri.Order = CollTris.Count;
 							Tri.Seg = Tree.Seg;
 							Tri.VB = nVB;
 							Tri.Mask = nMask;

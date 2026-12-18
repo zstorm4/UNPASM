@@ -7,6 +7,7 @@
 // Modification History:
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_NOFIRSTUSE, UNPASM_FUBUDGET, UNPASM_NOVBSEED, the
 //                      diagnostic prints (UNPASM_WINDINGDIAG, UNPASM_FUDIAG) and Generate behind LMTOOLS.
+// 12/17/26 unpasm      StripOrder.Refine: a solved order's faces put in the collision data's order and first corners.
 
 using System;
 using System.Collections.Generic;
@@ -193,6 +194,100 @@ namespace Unpasm {
 
 		// The input faces (VB indices, each some rotation of a compiled face) in their order, or null when not found
 		// within the budget (evaluations)...
+		// (the last Solve's measures, for Refine)
+		static Func<List<int[]>, long> _LastScore, _LastFirstUse;
+		static long _nLastPerfect;
+		public static int Refined, RefineKept, RefineRotLeft, RefineOrderLeft;
+
+		// After Solve found an order P: the same faces put the way pasm's collision data shows the art had them, where the
+		// strips still come out as compiled and the first uses no worse.  pasm made the collision triangles from the art's
+		// triangles in their order, each from its first corner (MLMesh_Coll.cpp: corners 0, 2, 1), and split them into
+		// leaves, and a leaf's into packets, without changing their order: so the triangles of one packet are in the art's
+		// order, and each shows its triangle's first corner.  Chain( face ) gives a face's packet (any number that tells
+		// packets apart), its place in the packet's run and its first corner, or null for a face not in collision.
+		// Returns P itself when nothing was changed...
+		public static List<int[]> Refine( List<int[]> P, Func<int[], int[]> Chain ) {
+			if( P == null || _LastScore == null ) return P;
+			int[][] aInfo = new int[P.Count][];
+			bool bAny = false;
+			for( int t = 0; t < P.Count; t++ ) {
+				aInfo[t] = Chain( P[t] );
+				if( aInfo[t] != null ) bAny = true;
+			}
+			if( !bAny ) return P;
+			long nFU0 = _LastFirstUse != null ? _LastFirstUse( P ) : 0;
+			Func<List<int[]>, bool> Holds = N => _LastScore( N ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( N ) >= nFU0);
+			List<int[]> Cur = P;
+			// The first corners: all at once, else one face at a time...
+			bool bRot = false;
+			List<int[]> Rot = P.Select( f => (int[])f.Clone() ).ToList();
+			for( int t = 0; t < Rot.Count; t++ ) {
+				if( aInfo[t] == null || Rot[t][0] == aInfo[t][2] ) continue;
+				int[] f = Rot[t];
+				Rot[t] = f[1] == aInfo[t][2] ? new[] { f[1], f[2], f[0] } : new[] { f[2], f[0], f[1] };
+				bRot = true;
+			}
+			if( bRot ) {
+				if( Holds( Rot ) ) {
+					Cur = Rot;
+				} else if( P.Count <= 400 ) {
+					for( int t = 0; t < P.Count; t++ ) {
+						if( Rot[t][0] == Cur[t][0] ) continue;
+						List<int[]> One = Cur.Select( f => f ).ToList();
+						One[t] = Rot[t];
+						if( Holds( One ) ) Cur = One; else RefineRotLeft++;
+					}
+				} else {
+					RefineRotLeft++;
+				}
+			}
+			// The order within each packet: its faces, in the places they have, in the packet's order...
+			Dictionary<int, List<int>> ByPacket = new Dictionary<int, List<int>>();
+			for( int t = 0; t < Cur.Count; t++ ) {
+				if( aInfo[t] == null ) continue;
+				List<int> L;
+				if( !ByPacket.TryGetValue( aInfo[t][0], out L ) ) ByPacket[aInfo[t][0]] = L = new List<int>();
+				L.Add( t );
+			}
+			List<int[]> All = Cur.Select( f => f ).ToList();
+			int[][] aAllInfo = (int[][])aInfo.Clone();
+			bool bMoved = false;
+			foreach( List<int> L in ByPacket.Values ) {
+				List<int> Sorted = L.OrderBy( t => aInfo[t][1] ).ToList();
+				for( int i = 0; i < L.Count; i++ ) {
+					if( Sorted[i] != L[i] ) bMoved = true;
+					All[L[i]] = Cur[Sorted[i]];
+					aAllInfo[L[i]] = aInfo[Sorted[i]];
+				}
+			}
+			if( bMoved ) {
+				if( Holds( All ) ) {
+					Cur = All;
+				} else {
+					// (packet by packet)
+					foreach( List<int> L in ByPacket.Values ) {
+						List<int> Sorted = L.OrderBy( t => aInfo[t][1] ).ToList();
+						bool bOff = false;
+						for( int i = 0; i < L.Count; i++ ) if( Sorted[i] != L[i] ) bOff = true;
+						if( !bOff ) continue;
+						List<int[]> One = Cur.Select( f => f ).ToList();
+						for( int i = 0; i < L.Count; i++ ) One[L[i]] = Cur[Sorted[i]];
+						if( Holds( One ) ) {
+							// (the faces changed places: so do their notes)
+							int[][] aNew = (int[][])aInfo.Clone();
+							for( int i = 0; i < L.Count; i++ ) aNew[L[i]] = aInfo[Sorted[i]];
+							aInfo = aNew;
+							Cur = One;
+						} else {
+							RefineOrderLeft++;
+						}
+					}
+				}
+			}
+			if( Cur != P ) Refined++; else RefineKept++;
+			return Cur;
+		}
+
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null ) {
 			List<string> WantList = ListFaces.Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
 			List<string> WantStrip = StripFaces.Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
@@ -220,6 +315,9 @@ namespace Unpasm {
 				return (long)nPrefix * 100000 + nMatch;
 			};
 			long nPerfect = (long)nTotal * 100000 + nTotal;
+			_LastScore = Score;
+			_nLastPerfect = nPerfect;
+			_LastFirstUse = null;
 			// The order must also first use the VB's vertices in index order, as pasm numbered them (the
 			// compiled VB's order is the art's first use): the strips alone leave it open, and pasm's vertex lighting takes
 			// each merged vertex element's place from the first corner it meets (ElementMap.cpp AddVertex: goss_nozz's rim
@@ -256,6 +354,7 @@ namespace Unpasm {
 				}
 				return (long)nFUMatch * 1000000 + nFUPrefix;
 			};
+			if( bFU ) _LastFirstUse = FirstUse;
 			Func<List<int[]>, int> FirstOff = P => {
 				// (the face that should first use the vertex at the first place the first uses go out of index order)
 				List<int> S = new List<int>();

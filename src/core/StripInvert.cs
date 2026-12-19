@@ -25,6 +25,13 @@ namespace Unpasm {
 		public static int[] LastOrd, LastRot;
 
 		int N, NList, Lo, MaxV;
+		// (the corners the stripper saw, where they were others: DupOwn)
+		int[][] FS;
+		int MaxVS;
+		// A list face on the three vertices of a face before it: pasm drops a triangle that repeats another on the very same
+		// vertices, so the art had it on vertices of its own, welded after the stripper ran (Decompile writes it so).  On: the
+		// stripper is run with them apart...
+		public static bool DupOwn;
 		int[][] F0;				// (a face's corners as compiled: a list face as it went in, a strip face as drawn)
 		int[][] Info;			// (its collision triangle: packet, place in the packet, first corner; or null)
 		int[] RotFix;			// (the turn it must go in with, or -1)
@@ -43,7 +50,7 @@ namespace Unpasm {
 		int[] _FV( int[] Ord, int[] Rot ) {
 			int[] a = new int[N * 3];
 			for( int i = 0; i < N; i++ ) {
-				int[] f = F0[Ord[i]];
+				int[] f = FS[Ord[i]];
 				int r = Rot[Ord[i]];
 				a[i * 3] = f[r]; a[i * 3 + 1] = f[(r + 1) % 3]; a[i * 3 + 2] = f[(r + 2) % 3];
 			}
@@ -254,7 +261,7 @@ namespace Unpasm {
 		// The strips' order: from a run whose every round was right but whose strips came out in another order than the compiled
 		// one, which of them must be committed before which (StripSim.OrderConstraints).  False when no order of commits can do it...
 		bool _StripOrder( int[] Ord, int[] Rot ) {
-			Sim.Init( _FV( Ord, Rot ), N, MaxV );
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
 			while( Sim.Round() ) { }
 			Sim.Finish();
 			if( Sim.BigPieces.Count != TStrips.Count ) return false;
@@ -285,7 +292,7 @@ namespace Unpasm {
 			List<int>[] P = new List<int>[NList];
 			for( int i = 0; i < NList; i++ ) P[i] = new List<int>();
 			int[] Cache = Enumerable.Repeat( -1, StripSim.CacheSize ).ToArray();
-			Func<int, int> Hits = id => { int n = 0; foreach( int v in F0[id] ) if( Array.IndexOf( Cache, v ) >= 0 ) n++; return n; };
+			Func<int, int> Hits = id => { int n = 0; foreach( int v in FS[id] ) if( Array.IndexOf( Cache, v ) >= 0 ) n++; return n; };
 			for( int i = 0; i < NList; i++ ) {
 				int h = Hits( i );
 				for( int g = i + 1; g < NList; g++ ) {
@@ -293,7 +300,7 @@ namespace Unpasm {
 					if( hg == h ) P[g].Add( i );
 					else if( hg > h ) ListOdd++;
 				}
-				foreach( int v in F0[i] ) {
+				foreach( int v in FS[i] ) {
 					if( Array.IndexOf( Cache, v ) >= 0 ) continue;
 					for( int k = StripSim.CacheSize - 2; k >= 0; k-- ) Cache[k + 1] = Cache[k];
 					Cache[0] = v;
@@ -315,7 +322,7 @@ namespace Unpasm {
 		Res _Eval( int[] Ord, int[] Rot, bool bRecord ) {
 			Res R = new Res();
 			int[] anFV = _FV( Ord, Rot );
-			Sim.Init( anFV, N, MaxV );
+			Sim.Init( anFV, N, MaxVS );
 			if( bRecord ) R.StrRound = Enumerable.Repeat( int.MaxValue, N ).ToArray();
 			bool[] InTemp = new bool[N + TStrips.Count];
 			int nRound = 0;
@@ -345,7 +352,7 @@ namespace Unpasm {
 			}
 			for( int i = 0; i < Sim.OutList.Count && i < NList; i++ ) {
 				int p = Sim.OutList[i];
-				if( anFV[p * 3] == F0[i][0] && anFV[p * 3 + 1] == F0[i][1] && anFV[p * 3 + 2] == F0[i][2] ) nRight++; else bAll = false;
+				if( anFV[p * 3] == FS[i][0] && anFV[p * 3 + 1] == FS[i][1] && anFV[p * 3 + 2] == FS[i][2] ) nRight++; else bAll = false;
 			}
 			R.Solved = bAll;
 			R.Bad = nRound + 1;
@@ -363,7 +370,7 @@ namespace Unpasm {
 		List<Tab> _Tables( int[] Ord, int[] Rot, int nUpTo ) {
 			List<Tab> T = new List<Tab>();
 			int[] anFV = _FV( Ord, Rot );
-			Sim.Init( anFV, N, MaxV );
+			Sim.Init( anFV, N, MaxVS );
 			float[] afVal = new float[6];
 			bool[] InTemp = new bool[N + TStrips.Count];
 			for( int nRound = 0; nRound <= nUpTo; nRound++ ) {
@@ -596,6 +603,19 @@ namespace Unpasm {
 			NList = ListFaces.Count;
 			Lo = nLo;
 			MaxV = F0.Max( f => f.Max() );
+			FS = F0;
+			MaxVS = MaxV;
+			if( DupOwn ) {
+				FS = (int[][])F0.Clone();
+				HashSet<long> SeenF = new HashSet<long>();
+				Func<int[], long> KeyF = f => { int[] q = (int[])f.Clone(); Array.Sort( q ); return ((long)q[0] << 42) | ((long)q[1] << 21) | (long)q[2]; };
+				for( int id = NList; id < N; id++ ) SeenF.Add( KeyF( F0[id] ) );
+				for( int id = 0; id < NList; id++ ) {
+					if( SeenF.Add( KeyF( F0[id] ) ) ) continue;
+					FS[id] = new[] { MaxVS + 1, MaxVS + 2, MaxVS + 3 };
+					MaxVS += 3;
+				}
+			}
 			Info = aInfo ?? new int[N][];
 			TStrips = TargetStrips;
 			Rng = new Random( nSeed );
@@ -611,7 +631,7 @@ namespace Unpasm {
 			int[] Rot = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
 			_ListOrder();
 			// (the edges with one face: from a run in any order)
-			if( !Sim.Init( _FV( Enumerable.Range( 0, N ).ToArray(), Rot ), N, MaxV ) ) { Note = "a degenerate face"; return null; }
+			if( !Sim.Init( _FV( Enumerable.Range( 0, N ).ToArray(), Rot ), N, MaxVS ) ) { Note = "a degenerate face"; return null; }
 			Bnd = new int[N];
 			{
 				Dictionary<long, int> Count = new Dictionary<long, int>();

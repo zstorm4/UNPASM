@@ -1410,6 +1410,7 @@ namespace Unpasm {
 				}
 #endif
 				if( SumOrder && Redos.Count > 0 && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
+				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
 				}
@@ -1450,6 +1451,66 @@ namespace Unpasm {
 		public static bool TwoSidedSegSum = true;
 		public static bool CollOnlyPlace = true;
 		public static int CollOnlyPlaced, CollOnlySorted;
+		// A rigid segment's sphere centre is the sum of its corners' model-space positions, of which the mesh holds the bone-space
+		// ones: several model floats give one bone-space float, and the sum of those found is a float step or two off.  Where
+		// no order gives the centre and the sum is that near, vertices are moved a float step at a time, each still giving its
+		// bone-space position, until the sum does (the box's sides stay)...
+		public static bool SumNudge = true;
+		public static int SumNudged, SumNudgeLeft;
+		static void _NudgeSum( XbMesh Mesh, int s, ApeSegment Ape ) {
+			XbSeg Seg = Mesh.Segs[s];
+			if( Ape.Indices.Count == 0 || Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return;
+			Mtx43 M2B = Mesh.Bones[Seg.BoneMtxIndex[0]].ModelToBone;
+			List<int> Seq = new List<int>();
+			foreach( ApeMaterial m in Ape.Materials ) {
+				int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
+				for( int k = 0; k < nNum; k++ ) Seq.Add( (int)Ape.Indices[nFirst + k] );
+				if( !TwoSidedSegSum || m.Layers.Count == 0 || m.Layers[0].TwoSided == 0 ) continue;
+				for( int k = 0; k + 2 < nNum; k += 3 ) { Seq.Add( (int)Ape.Indices[nFirst + k + 1] ); Seq.Add( (int)Ape.Indices[nFirst + k] ); Seq.Add( (int)Ape.Indices[nFirst + k + 2] ); }
+			}
+			if( Seq.Count == 0 ) return;
+			float fR = IntelSse.Rcp( (float)Seq.Count );
+			Vec3 W = Seg.Sphere.Pos;
+			float[] afWant = { W.X, W.Y, W.Z };
+			int[] anUsed = Seq.Distinct().ToArray();
+			float[][] P = new float[Ape.Verts.Count][];
+			foreach( int i in anUsed ) P[i] = new[] { Ape.Verts[i].Pos.X, Ape.Verts[i].Pos.Y, Ape.Verts[i].Pos.Z };
+			int[] anSeq = Seq.ToArray();
+			Func<int, float> Centre = j => { float f = 0; for( int k = 0; k < anSeq.Length; k++ ) f = (float)(f + P[anSeq[k]][j]); return (float)(f * fR); };
+			float[] afC = { Centre( 0 ), Centre( 1 ), Centre( 2 ) };
+			if( afC[0] == afWant[0] && afC[1] == afWant[1] && afC[2] == afWant[2] ) return;
+			// (the box's centre, or not near: not this)
+			float[] afMin = { float.MaxValue, float.MaxValue, float.MaxValue }, afMax = { float.MinValue, float.MinValue, float.MinValue };
+			foreach( int i in anUsed ) for( int j = 0; j < 3; j++ ) { afMin[j] = Math.Min( afMin[j], P[i][j] ); afMax[j] = Math.Max( afMax[j], P[i][j] ); }
+			bool bBox = true;
+			for( int j = 0; j < 3; j++ ) {
+				if( afWant[j] != (float)(afMin[j] + (float)((float)(afMax[j] - afMin[j]) * 0.5f)) ) bBox = false;
+				if( Math.Abs( (double)afC[j] - afWant[j] ) > 64 * _Ulp( Math.Max( Math.Abs( afMin[j] ), Math.Abs( afMax[j] ) ) ) ) return;
+			}
+			if( bBox ) return;
+			Vec3[] aBone = new Vec3[Ape.Verts.Count];
+			foreach( int i in anUsed ) aBone[i] = _PasmToBone( M2B, Ape.Verts[i].Pos );
+			Random Rng = new Random( 12345 + s );
+			for( int j = 0; j < 3; j++ ) {
+				int[] anFree = anUsed.Where( i => P[i][j] != afMin[j] && P[i][j] != afMax[j] ).ToArray();
+				if( anFree.Length == 0 ) continue;
+				for( int nTry = 0; nTry < 40000 && afC[j] != afWant[j]; nTry++ ) {
+					int i = anFree[Rng.Next( anFree.Length )];
+					float fOld = P[i][j], fNew = _StepFloat( fOld, afC[j] < afWant[j] ? 1 : -1 );
+					if( fNew <= afMin[j] || fNew >= afMax[j] ) continue;
+					P[i][j] = fNew;
+					Vec3 b = _PasmToBone( M2B, new Vec3( P[i][0], P[i][1], P[i][2] ) );
+					if( b.X != aBone[i].X || b.Y != aBone[i].Y || b.Z != aBone[i].Z ) { P[i][j] = fOld; continue; }
+					float fC = Centre( j );
+					if( Math.Abs( (double)fC - afWant[j] ) > Math.Abs( (double)afC[j] - afWant[j] ) ) { P[i][j] = fOld; continue; }
+					afC[j] = fC;
+				}
+			}
+			if( afC[0] != afWant[0] || afC[1] != afWant[1] || afC[2] != afWant[2] ) { SumNudgeLeft++; return; }
+			foreach( int i in anUsed ) Ape.Verts[i].Pos = new Vec3( P[i][0], P[i][1], P[i][2] );
+			SumNudged++;
+		}
+
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
@@ -2512,6 +2573,7 @@ namespace Unpasm {
 		// (bExact), every exact reverse is paired first, over all the triangles, then the rest by positions and UVs,
 		// and that's taken if it pairs more exactly.  Two coincident two-sided triangles with slightly different
 		// normals (godm_crys2d) otherwise paired front with front...
+		public static bool FoldRepeats = true;
 		static List<int> _FoldTwoSided( List<ApeVert> Verts, List<uint[]> Tris, out bool[] abTwoSided, bool bExact = true ) {
 			int[] anPartner;
 			return _FoldTwoSided( Verts, Tris, out abTwoSided, out anPartner, bExact );
@@ -2562,25 +2624,25 @@ namespace Unpasm {
 				Q.Enqueue( nTri );
 			}
 			// The rest by positions and UVs...
-			Dictionary<string, int> Open = new Dictionary<string, int>();
+			// (a triangle the art has twice waits twice, FoldRepeats: gess_beamsa's tess_pnl_32, 84 triangles, 42 pairs)
+			Dictionary<string, Queue<int>> Open = new Dictionary<string, Queue<int>>();
 			for( int nTri = 0; nTri < Tris.Count; nTri++ ) {
 				if( abDropped[nTri] || abTwo[nTri] ) continue;
 				uint[] Tri = Tris[nTri];
 				string[] a = { _CornerKey( Verts[(int)Tri[0]] ), _CornerKey( Verts[(int)Tri[1]] ), _CornerKey( Verts[(int)Tri[2]] ) };
 				string sKey = _RotKey( a[0], a[1], a[2] ), sReverse = _RotKey( a[0], a[2], a[1] );
-				int nEarlier;
-				if( Open.TryGetValue( sReverse, out nEarlier ) ) {
+				Queue<int> Q;
+				if( Open.TryGetValue( sReverse, out Q ) && Q.Count > 0 ) {
 					// Its pair: the earlier one stands for both...
+					int nEarlier = Q.Dequeue();
 					abTwo[nEarlier] = true;
 					anPair[nEarlier] = nTri;
 					abDropped[nTri] = true;
-					Open.Remove( sReverse );
 					if( !_ExactReverse( Verts, Tris[nEarlier], Tri ) ) nInexact++;
 					continue;
 				}
-				if( !Open.ContainsKey( sKey ) ) {
-					Open[sKey] = nTri;
-				}
+				if( !Open.TryGetValue( sKey, out Q ) ) Open[sKey] = Q = new Queue<int>();
+				if( Q.Count == 0 || FoldRepeats ) Q.Enqueue( nTri );
 			}
 			List<int> Kept = Enumerable.Range( 0, Tris.Count ).Where( n => !abDropped[n] ).ToList();
 			abTwoSided = Kept.Select( n => abTwo[n] ).ToArray();

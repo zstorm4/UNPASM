@@ -4291,7 +4291,8 @@ namespace Unpasm {
 				StripOrder.Unsolved, StripOrder.FromVB, StripOrder.FUSolved, StripOrder.FULeft, Decompile.FlipsWritten, Decompile.FlipsLeft,
 				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten,
 				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone,
-				Decompile.SegSumSolved, Decompile.SegSumLeft };
+				Decompile.SegSumSolved, Decompile.SegSumLeft,
+				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -4300,6 +4301,7 @@ namespace Unpasm {
 			StripOrder.WindingFixed += a[12]; StripOrder.WindingLeft += a[13]; Decompile.FacesKeptApart += a[14]; Decompile.CopiesWritten += a[15];
 			if( a.Length > 21 ) { StripOrder.SumSolved += a[16]; StripOrder.SumLeft += a[17]; StripOrder.FromVBSearch += a[18]; StripOrder.FromVBSearchColl += a[19]; StripOrder.VBSearchLeft += a[20]; StripOrder.VBSkeletonNone += a[21]; }
 			if( a.Length > 23 ) { Decompile.SegSumSolved += a[22]; Decompile.SegSumLeft += a[23]; }
+			if( a.Length > 31 ) { Decompile.SumNudged += a[24]; Decompile.SumNudgeLeft += a[25]; Decompile.SegBoxFixed += a[26]; Decompile.CollOnlyPlaced += a[27]; Decompile.CollOnlySorted += a[28]; Decompile.BoxSnapped += a[29]; StripInvert.SampleFound += a[30]; StripOrder.DupSolved += a[31]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -4391,6 +4393,9 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
+				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
+				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
+				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
@@ -4636,6 +4641,8 @@ namespace Unpasm {
 				if( Decompile.SegSumSolved + Decompile.SegSumLeft > 0 ) Console.WriteLine( "unpasm: segments whose sphere centre the triangle order did not give: {0} put right by a display list searched again, {1} not", Decompile.SegSumSolved, Decompile.SegSumLeft );
 			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
+			Console.WriteLine( "unpasm: rigid segments' sphere centres by positions moved a float step: {0} put right, {1} not; boxes: {2} segments' sides put right", Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed );
+			Console.WriteLine( "unpasm: undrawn collision materials: {0} placed by their vertices, {1} put in order; {2} vertices put on a box's side; sums by orders drawn at random: {3}; lists solved with repeats apart: {4}", Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );
 			return nFailed > 0 ? 2 : 0;

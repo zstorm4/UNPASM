@@ -29,6 +29,9 @@ namespace Unpasm {
 		// (set by the decompiler for StripInvert: the compiled strips' indices, and the first vertex the list brought into its VB
 		// where the other lists of the VB tell it: -1 for the top run of the list's own indices)
 		public static List<int[]> TargetStrips;
+		public static bool DupOwn = true;
+		public static int DupSolved;
+		static bool s_bInvertDup;
 		public static int LoOverride = -1;
 		public static bool UseInvert = true;
 		public static int InvertBudget = 1500;
@@ -580,18 +583,45 @@ namespace Unpasm {
 				for( int t = 0; t < FA.Count; t++ ) { aInfoAll[t] = Chain( FA[t] ); if( aInfoAll[t] != null ) bAnyInfo = true; }
 				if( !bAnyInfo ) aInfoAll = null;
 			}
+#if LMTOOLS
+			if( s_bInvertOnly && Environment.GetEnvironmentVariable( "UNPASM_LISTDUMP" ) != null ) {
+				// (the compiled list's faces in its order, each with its collision triangle's packet, place and first corner; then the strips)
+				Console.WriteLine( "  listdump: {0} list faces, {1} strips: {2} || {3}", ListFaces.Count, TargetStrips.Count,
+					string.Join( " ", ListFaces.Select( ( f, t ) => f[0] + "," + f[1] + "," + f[2] + (aInfoAll != null && aInfoAll[t] != null ? "[" + aInfoAll[t][0] + "." + aInfoAll[t][1] + ":" + aInfoAll[t][2] + "]" : "") ) ),
+					string.Join( " | ", TargetStrips.Select( st => string.Join( ",", st ) ) ) );
+			}
+#endif
 			// The order worked back from the stripper's rounds (StripInvert.cs), with the collision data, then without: the
 			// second call of the two at the top of this function...
 			InvertNote = "";
 			if( s_bInvertOnly ) {
 				s_bInvertReached = true;
 				if( !bFU ) return null;
-				for( int nPass = aInfoAll != null ? 0 : 1; nPass < 2; nPass++ ) {
+				// (...and then with the list's repeated faces on vertices of their own, as the stripper had them)
+				bool bDups = false;
+				if( DupOwn ) {
+					HashSet<string> SeenF = new HashSet<string>();
+					foreach( int[] f in StripFaces.Concat( ListFaces ) ) if( !SeenF.Add( string.Join( ",", f.OrderBy( i => i ) ) ) ) bDups = true;
+				}
+				for( int nPassD = 0; nPassD < (bDups ? 4 : 2); nPassD++ ) {
+					int nPass = nPassD & 1;
+					if( nPass == 0 && aInfoAll == null ) continue;
+					StripInvert.DupOwn = nPassD >= 2;
 					bool bGoodI;
 					string sNote;
 					List<int[]> RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
-					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
+					StripInvert.DupOwn = false;
+					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
 					if( RI == null ) continue;
+					if( nPassD >= 2 ) {
+						// (this file's stripper has the repeats on the same vertices: not asked)
+						if( FirstUse( RI ) != nFUPerfect ) { InvertNote += " (first uses not right)"; continue; }
+						DupSolved++;
+						s_bInvertGood = bGoodI;
+						s_bInvertColl = nPass == 0;
+						s_bInvertDup = true;
+						return RI;
+					}
 #if LMTOOLS
 					if( nPass == 1 && aInfoAll != null && Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) {
 						// (how the order found without the collision data stands to it: each packet's faces' places, and the faces not from their corner)

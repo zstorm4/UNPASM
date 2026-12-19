@@ -1046,7 +1046,7 @@ namespace Unpasm {
 		}
 		public static List<SumSpec> Specs;
 		public static bool BandSum = true, BandEarly = true, BandPoly = true, BandSweep = true;
-		public static int BandWideFaces = 400, BandRunsList = 6000;		// (96 and 3000 lost gowhrock02, 120 faces, and gowratbal01, 224 and 390: r65s)
+		public static int BandWideFaces = 160, BandRunsList = 6000;		// (96 and 3000 lost gowhrock02, 120 faces: r65s; 400 took gomp12_sky, 374 faces, over 40 minutes)
 		int m_nBandRuns;
 		public static int SweepFound;
 		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;

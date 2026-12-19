@@ -4446,6 +4446,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosweepstart" ) { StripInvert.SweepStart = false; continue; }
 				if( asArgs[i] == "--bandwidth" && i + 1 < asArgs.Length ) { StripInvert.BandWidth = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--bandstates" && i + 1 < asArgs.Length ) { StripInvert.BandStates = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--bandwidefaces" && i + 1 < asArgs.Length ) { StripInvert.BandWideFaces = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--nomultisum" ) { Decompile.MultiSum = false; continue; }
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)

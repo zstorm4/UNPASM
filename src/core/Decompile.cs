@@ -1210,20 +1210,115 @@ namespace Unpasm {
 				};
 				var CollOnly = Mesh.CollTris.Where( t => t.Seg == s && IsCollOnly( t ) )
 					.GroupBy( t => new { Coll = ((long)t.Mask << 16) | (long)t.Type, TwoUV = Mesh.VBs[t.VB].TCCount >= 2 } );
+				// (Where they go among the drawn materials: pasm numbers a VB's vertices material after material, so an undrawn
+				// material's own vertices, those no drawn triangle uses, show its place: before the first drawn material whose
+				// first vertices come after them.  gom_ctylsr1: its 4 undrawn triangles' vertices are the VB's 0..7, before both
+				// drawn materials'; written last, the vertices and the collision indices came out in another order.  Each drawn
+				// material's first own vertex, by VB...)
+				Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
+				foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
+				HashSet<long> DrawnVerts = new HashSet<long>();
+				List<ApeMaterial> DrawnMtls = new List<ApeMaterial>( Ape.Materials );
+				List<Dictionary<int, int>> DrawnFirst = new List<Dictionary<int, int>>();		// (per drawn material: VB -> the lowest vertex it brings in)
+				foreach( ApeMaterial dm in DrawnMtls ) {
+					Dictionary<int, int> First = new Dictionary<int, int>();
+					for( int k = 0; k < (int)dm.NumIndices; k++ ) {
+						long nKey;
+						if( !ApeToVB.TryGetValue( (int)Ape.Indices[(int)dm.FirstIndex + k], out nKey ) || !DrawnVerts.Add( nKey ) ) continue;
+						int nVB = (int)(nKey >> 32), nIdx = (int)(nKey & 0xffffffff), nLow;
+						if( !First.TryGetValue( nVB, out nLow ) || nIdx < nLow ) First[nVB] = nIdx;
+					}
+					DrawnFirst.Add( First );
+				}
 				foreach( var Group in CollOnly.OrderBy( g => g.Key.Coll ).ThenBy( g => g.Key.TwoUV ) ) {
-					ApeMaterial m = _NoDrawMaterial( nCollLOD );
-					_SetColl( m, Group.Key.Coll );
-					if( Group.Key.TwoUV ) {
-						_TwoUVShader( m );
+					// (each triangle's place: by the lowest own vertex it brings in; one that brings none stays with the one before it)
+					List<XbCollTri> GT = Group.ToList();
+					int[] anPlace = new int[GT.Count];
+					long[] anKey = new long[GT.Count];
+					HashSet<long> OwnSeen = new HashSet<long>();
+					int nPlacePrev = DrawnMtls.Count;
+					long nKeyPrev = long.MaxValue;
+					for( int t = 0; t < GT.Count; t++ ) {
+						int nLow = int.MaxValue;
+						foreach( int i in GT[t].Idx ) {
+							long nKey = ((long)GT[t].VB << 32) | (uint)i;
+							if( DrawnVerts.Contains( nKey ) || !OwnSeen.Add( nKey ) ) continue;
+							if( i < nLow ) nLow = i;
+						}
+						if( nLow != int.MaxValue && CollOnlyPlace ) {
+							nPlacePrev = DrawnMtls.Count;
+							for( int k = 0; k < DrawnMtls.Count; k++ ) {
+								int nF;
+								if( DrawnFirst[k].TryGetValue( GT[t].VB, out nF ) && nF > nLow ) { nPlacePrev = k; break; }
+							}
+							nKeyPrev = nLow;
+						}
+						anPlace[t] = nPlacePrev;
+						anKey[t] = nKeyPrev;
 					}
-					m.FirstIndex = (uint)Ape.Indices.Count;
-					foreach( XbCollTri Tri in Group ) {
-						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[0] ) );
-						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[2] ) );
-						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[1] ) );
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_COLLONLYDIAG" ) != null ) {
+						Console.WriteLine( "  collonly: {0} seg {1}: {2} triangles, VB {3}; drawn materials' first vertices: {4}; triangles (corners: place): {5}", Mesh.Name, s, GT.Count, GT[0].VB,
+							string.Join( " ", DrawnFirst.Select( d => string.Join( "/", d.Select( kv => kv.Key + ":" + kv.Value ) ) ) ),
+							string.Join( " ", Enumerable.Range( 0, Math.Min( GT.Count, 40 ) ).Select( t => string.Join( ",", GT[t].Idx.Select( i => i + (DrawnVerts.Contains( ((long)GT[t].VB << 32) | (uint)i ) ? "d" : "") ) ) + ":" + anPlace[t] ) ) );
 					}
-					m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
-					Ape.Materials.Add( m );
+#endif
+					int nPart = 0;
+					foreach( int nPlace in anPlace.Distinct().OrderBy( n => n ).ToList() ) {
+						ApeMaterial m = _NoDrawMaterial( nCollLOD );
+						_SetColl( m, Group.Key.Coll );
+						if( Group.Key.TwoUV ) {
+							_TwoUVShader( m );
+						}
+						// (parts of one setting at two places were materials the art kept apart: a collision ID of 3+ does that and nothing else)
+						if( nPart > 0 ) m.Commands.CollID = (byte)(2 + nPart);
+						nPart++;
+						m.FirstIndex = (uint)Ape.Indices.Count;
+						List<int> Part = Enumerable.Range( 0, GT.Count ).Where( t => anPlace[t] == nPlace ).ToList();
+						// (in the order that brings their own vertices in as the VB has them: each time the first, in the collision
+						// data's order, that brings in none or just the next ones, from its first corner on: 0, 2, 1 of the collision
+						// triangle.  gobccage01: 591,590,588 was written before 588,590,589.  An order that does so already stays)
+						if( CollOnlyPlace ) {
+							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !DrawnVerts.Contains( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
+							HashSet<int> In = new HashSet<int>();
+							List<int> Left = new List<int>( Part ), Sorted = new List<int>();
+							int nNextOwn = 0;
+							while( Left.Count > 0 ) {
+								int nPick = -1;
+								foreach( int t in Left ) {
+									int n = nNextOwn;
+									bool bOK = true;
+									foreach( int i in new[] { GT[t].Idx[0], GT[t].Idx[2], GT[t].Idx[1] } ) {
+										if( DrawnVerts.Contains( ((long)GT[t].VB << 32) | (uint)i ) || In.Contains( i ) ) continue;
+										if( n >= Own.Count || Own[n] != i ) { bOK = false; break; }
+										n++;
+									}
+									if( bOK ) { nPick = t; break; }
+								}
+								if( nPick < 0 ) break;
+								foreach( int i in GT[nPick].Idx ) if( !DrawnVerts.Contains( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
+								Left.Remove( nPick );
+								Sorted.Add( nPick );
+							}
+							if( Left.Count == 0 ) {
+								if( !Sorted.SequenceEqual( Part ) ) CollOnlySorted++;
+								Part = Sorted;
+							}
+						}
+						foreach( int t in Part ) {
+							XbCollTri Tri = GT[t];
+							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[0] ) );
+							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[2] ) );
+							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[1] ) );
+						}
+						m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
+						if( nPlace < DrawnMtls.Count ) {
+							Ape.Materials.Insert( Ape.Materials.IndexOf( DrawnMtls[nPlace] ), m );
+							CollOnlyPlaced++;
+						} else {
+							Ape.Materials.Add( m );
+						}
+					}
 				}
 
 				// The geometry pasm kept only as vertices (NO_DRAW, no collision)...
@@ -1344,6 +1439,8 @@ namespace Unpasm {
 			}
 		}
 		public static bool TwoSidedSegSum = true;
+		public static bool CollOnlyPlace = true;
+		public static int CollOnlyPlaced, CollOnlySorted;
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
@@ -1425,6 +1522,75 @@ namespace Unpasm {
 				}
 				for( int k = 0; k < nNum; k++ ) Ape.Indices[nFirst + k] = Was[k];
 			}
+			// An undrawn material's triangles: their order is known only by the vertices they bring in, so every order that
+			// brings its vertices in as now, while they are few (gomrescrt01..09: 12 collision-only triangles, the sum their order's)...
+			if( NoDrawSegSum ) {
+				for( int nAt = 0; nAt < Ape.Materials.Count; nAt++ ) {
+					ApeMaterial m = Ape.Materials[nAt];
+					int nFirst = (int)m.FirstIndex, nTris = (int)m.NumIndices / 3;
+					if( (m.Flags & 0x01) == 0 || nTris < 2 || nTris > 48 || (m.Layers.Count > 0 && m.Layers[0].TwoSided != 0) ) continue;
+					float fPX = 0, fPY = 0, fPZ = 0;
+					List<Vec3> Before = new List<Vec3>(), After = new List<Vec3>();
+					for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
+					for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
+					foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
+					HashSet<uint> Seen0 = new HashSet<uint>();
+					for( int k = 0; k < nAt; k++ ) for( int i = 0; i < (int)Ape.Materials[k].NumIndices; i++ ) Seen0.Add( Ape.Indices[(int)Ape.Materials[k].FirstIndex + i] );
+					uint[][] T = Enumerable.Range( 0, nTris ).Select( t => new[] { Ape.Indices[nFirst + t * 3], Ape.Indices[nFirst + t * 3 + 1], Ape.Indices[nFirst + t * 3 + 2] } ).ToArray();
+					// (the vertices in the order they come in now)
+					List<uint> Seq = new List<uint>();
+					{
+						HashSet<uint> Sn = new HashSet<uint>( Seen0 );
+						foreach( uint[] f in T ) foreach( uint i in f ) if( Sn.Add( i ) ) Seq.Add( i );
+					}
+					Dictionary<uint, int> SeqAt = new Dictionary<uint, int>();
+					for( int k = 0; k < Seq.Count; k++ ) SeqAt[Seq[k]] = k;
+					bool[] abUsed = new bool[nTris];
+					int[] anOrd = new int[nTris];
+					int[] anFound = null;
+					long nLeaves = 0;
+					Action<int, int, float, float, float> Rec = null;
+					Rec = ( n, nIn, fX, fY, fZ ) => {
+						if( anFound != null || nLeaves > 400000 ) return;
+						if( n == nTris ) {
+							nLeaves++;
+							foreach( Vec3 p in After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							if( (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z ) anFound = (int[])anOrd.Clone();
+							return;
+						}
+						for( int t = 0; t < nTris && anFound == null; t++ ) {
+							if( abUsed[t] ) continue;
+							int nNew = nIn;
+							bool bOK = true;
+							foreach( uint i in T[t] ) {
+								int nPos;
+								if( !SeqAt.TryGetValue( i, out nPos ) || nPos < nNew ) continue;
+								if( nPos != nNew ) { bOK = false; break; }
+								nNew++;
+							}
+							if( !bOK ) continue;
+							float x = fX, y = fY, z = fZ;
+							foreach( uint i in T[t] ) { Vec3 p = Ape.Verts[(int)i].Pos; x = (float)(x + p.X); y = (float)(y + p.Y); z = (float)(z + p.Z); }
+							abUsed[t] = true;
+							anOrd[n] = t;
+							Rec( n + 1, nNew, x, y, z );
+							abUsed[t] = false;
+						}
+					};
+					Rec( 0, 0, fPX, fPY, fPZ );
+					if( anFound == null ) continue;
+					List<uint> WasN = Ape.Indices.GetRange( nFirst, nTris * 3 );
+					for( int t = 0; t < nTris; t++ ) for( int k = 0; k < 3; k++ ) Ape.Indices[nFirst + t * 3 + k] = T[anFound[t]][k];
+					if( Right() ) {
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  segdiag: {0} seg {1}: put right by the order of an undrawn material's {2} triangles ({3} orders tried)", Mesh.Name, s, nTris, nLeaves );
+#endif
+						SegSumSolved++;
+						return;
+					}
+					for( int k = 0; k < nTris * 3; k++ ) Ape.Indices[nFirst + k] = WasN[k];
+				}
+			}
 			// No one list's other order gives it: the lists together.  Each searched list's orders found above (right in strips,
 			// first uses, the collision data's order and its own material's sum), one of each, every way while they are few...
 			if( JointSegSum && CandRedo.Count >= 2 ) {
@@ -1504,7 +1670,7 @@ namespace Unpasm {
 #endif
 			SegSumLeft++;
 		}
-		public static bool JointSegSum = true;
+		public static bool JointSegSum = true, NoDrawSegSum = true;
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
 		static List<int[]> _ForceOrder;
 

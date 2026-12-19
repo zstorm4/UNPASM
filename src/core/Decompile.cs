@@ -1429,7 +1429,8 @@ namespace Unpasm {
 						string.Join( " ", Ape.Materials.Select( m => m.NumIndices / 3 ) ), string.Join( " ", Mesh.Materials.SelectMany( m => m.Clusters ).Where( c => c.Seg == s ).Select( c => "L" + c.LOD + ":" + Mesh.Triangles( c ).Count ) ) );
 				}
 #endif
-				if( SumOrder && Redos.Count > 0 && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
+				// (NoDrawAlone: also a segment with no searched list, for its undrawn materials' orders: gomp04hil1a, collision only)
+				if( SumOrder && (Redos.Count > 0 || (NoDrawAlone && NoDrawSegSum)) && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
 				if( SumOrder && MultiSum && Redos.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _SegCtxs.Add( new _SegCtx { Seg = s, Ape = Ape, Redos = Redos } );
 				if( Ape.Materials.Count > 0 ) {
@@ -1686,6 +1687,129 @@ namespace Unpasm {
 			SumNudged++;
 		}
 
+		// An undrawn material's order for the segment's sum, from the order it has: unpasm wrote the triangles packet after
+		// packet as the collision tree gives them, the art had them as the modeller's tool did, which runs through the packets
+		// (gomp04hil1a: a ring of quads over four packets, two quads' second triangles written after the ring).  First each
+		// triangle that shares an edge with one before it and stands apart from it moved up to follow it (every choice of
+		// these while they are few), then any one triangle moved, then any two (up to 64 triangles)...
+		public static bool NoDrawMoves = true;
+		public static int NoDrawMoved;
+		public static long NoDrawDraws = 3000000, NoDrawWork = 400000000;
+		static int[] _NoDrawMove( ApeSegment Ape, uint[][] T, long[] anPacket, float fPX, float fPY, float fPZ, List<Vec3> After, float fR, Vec3 Want ) {
+			int n = T.Length;
+			Vec3[][] P = T.Select( f => f.Select( i => Ape.Verts[(int)i].Pos ).ToArray() ).ToArray();
+			Func<int[], bool> Sum = O => {
+				float fX = fPX, fY = fPY, fZ = fPZ;
+				for( int k = 0; k < O.Length; k++ ) {
+					Vec3[] q = P[O[k]];
+					fX = (float)(fX + q[0].X); fY = (float)(fY + q[0].Y); fZ = (float)(fZ + q[0].Z);
+					fX = (float)(fX + q[1].X); fY = (float)(fY + q[1].Y); fZ = (float)(fZ + q[1].Z);
+					fX = (float)(fX + q[2].X); fY = (float)(fY + q[2].Y); fZ = (float)(fZ + q[2].Z);
+				}
+				foreach( Vec3 p in After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+			};
+			// (does an order keep each packet's triangles in the packet's order?  The triangles are numbered in it)
+			Func<int[], bool> Keeps = O => {
+				if( anPacket == null ) return true;
+				Dictionary<long, int> Last = new Dictionary<long, int>();
+				foreach( int t in O ) {
+					int nWas;
+					if( Last.TryGetValue( anPacket[t], out nWas ) && nWas > t ) return false;
+					Last[anPacket[t]] = t;
+				}
+				return true;
+			};
+			Func<int[], int, int, int[]> Move = ( O, nFrom, nTo ) => {
+				// (the triangle at nFrom to stand at nTo)
+				List<int> L = new List<int>( O );
+				int t = L[nFrom];
+				L.RemoveAt( nFrom );
+				L.Insert( nTo, t );
+				return L.ToArray();
+			};
+			int[] Id = Enumerable.Range( 0, n ).ToArray();
+			// The triangles that follow a neighbour late: t shares an edge with an earlier u and does not stand right after it...
+			Func<int, int, bool> Edge = ( a, b ) => T[a].Count( i => T[b].Contains( i ) ) >= 2;
+			List<int[]> Late = new List<int[]>();
+			for( int t = 2; t < n; t++ ) {
+				if( Edge( t, t - 1 ) ) continue;
+				for( int u = 0; u < t - 1; u++ ) {
+					// (u's quad is not whole yet: the triangle after u is not its neighbour)
+					if( Edge( t, u ) && !Edge( u, u + 1 ) && (u == 0 || !Edge( u, u - 1 )) ) { Late.Add( new[] { t, u } ); break; }
+				}
+			}
+			List<int[]> Starts = new List<int[]> { Id };
+			if( Late.Count > 0 && Late.Count <= 14 ) {
+				for( int nMask = 1; nMask < (1 << Late.Count); nMask++ ) {
+					List<int> L = new List<int>( Id );
+					for( int k = 0; k < Late.Count; k++ ) {
+						if( (nMask & (1 << k)) == 0 ) continue;
+						L.Remove( Late[k][0] );
+						L.Insert( L.IndexOf( Late[k][1] ) + 1, Late[k][0] );
+					}
+					int[] O = L.ToArray();
+					if( !Keeps( O ) ) continue;
+					if( Sum( O ) ) { NoDrawMoved++; return O; }
+					if( nMask == (1 << Late.Count) - 1 ) Starts.Add( O );
+				}
+			}
+			foreach( int[] S in Starts ) {
+				for( int a = 0; a < n; a++ ) {
+					for( int b = 0; b < n; b++ ) {
+						if( a == b ) continue;
+						int[] O = Move( S, a, b );
+						if( !Keeps( O ) ) continue;
+						if( Sum( O ) ) { NoDrawMoved++; return O; }
+					}
+				}
+			}
+			// (then the packets run together at random, each kept in its order: how long a run stays on a packet varies.  The
+			// sums of such orders are few, a ring's coordinates cancel, so a draw has a fair chance)
+			if( anPacket != null ) {
+				List<long> Ids = anPacket.Distinct().ToList();
+				int[][] aQ = Ids.Select( id => Enumerable.Range( 0, n ).Where( t => anPacket[t] == id ).ToArray() ).ToArray();
+				if( aQ.Length >= 2 && aQ.Length <= 64 ) {
+					Random Rng = new Random( n * 7919 + aQ.Length );
+					int[] anAt = new int[aQ.Length], O = new int[n];
+					long nDraws = Math.Min( NoDrawDraws, NoDrawWork / n );
+					for( long nDraw = 0; nDraw < nDraws; nDraw++ ) {
+						double fStay = new[] { 0.0, 0.5, 0.8, 0.9, 0.97 }[nDraw % 5];
+						Array.Clear( anAt, 0, anAt.Length );
+						int q = -1, nLeft = aQ.Length;
+						for( int k = 0; k < n; k++ ) {
+							if( q < 0 || anAt[q] >= aQ[q].Length || Rng.NextDouble() >= fStay ) {
+								// (another packet that has triangles left, each as likely as it has left)
+								int r = Rng.Next( n - k );
+								for( q = 0; q < aQ.Length; q++ ) { int nRem = aQ[q].Length - anAt[q]; if( r < nRem ) break; r -= nRem; }
+							}
+							O[k] = aQ[q][anAt[q]++];
+						}
+						if( Sum( O ) ) { NoDrawMoved++; return (int[])O.Clone(); }
+					}
+				}
+			}
+			if( n > 64 ) return null;
+			foreach( int[] S in Starts ) {
+				for( int a = 0; a < n; a++ ) {
+					for( int b = 0; b < n; b++ ) {
+						if( a == b ) continue;
+						int[] O1 = Move( S, a, b );
+						if( !Keeps( O1 ) ) continue;
+						for( int c = 0; c < n; c++ ) {
+							for( int d = 0; d < n; d++ ) {
+								if( c == d ) continue;
+								int[] O = Move( O1, c, d );
+								if( !Keeps( O ) ) continue;
+								if( Sum( O ) ) { NoDrawMoved++; return O; }
+							}
+						}
+					}
+				}
+			}
+			return null;
+		}
+
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
@@ -1726,7 +1850,9 @@ namespace Unpasm {
 					fEBox = Math.Max( fEBox, Math.Abs( afWant[j] - afBoxC[j] ) / afScale[j] );
 					fESum = Math.Max( fESum, Math.Abs( afWant[j] - afSum[j] ) / afScale[j] );
 				}
-				if( (fEBox <= 6 && fEBox <= fESum) || fESum > 512 ) {
+				// (a mesh without bones has its positions exactly: a centre that is not the box's to the bit is a sum, however near
+				// the box's it lies: gomp04hil1a, a hill about the origin, 2.9e-07 against 0)
+				if( (fEBox <= 6 && fEBox <= fESum && (Mesh.Bones.Count > 0 || !SegSumExactBox)) || fESum > 512 ) {
 					SegSumLeft++;
 					return;
 				}
@@ -1793,7 +1919,16 @@ namespace Unpasm {
 				for( int nAt = 0; nAt < Ape.Materials.Count; nAt++ ) {
 					ApeMaterial m = Ape.Materials[nAt];
 					int nFirst = (int)m.FirstIndex, nTris = (int)m.NumIndices / 3;
-					if( (m.Flags & 0x01) == 0 || nTris < 2 || nTris > 48 || (m.Layers.Count > 0 && m.Layers[0].TwoSided != 0) ) continue;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) == "2" ) {
+						long[] anPk;
+						_NoDrawPackets.TryGetValue( m, out anPk );
+						List<long> Ids = anPk == null ? new List<long>() : anPk.Distinct().ToList();
+						Console.WriteLine( "  segdiag: material {0} flags {5:x}: {1} triangles, two-sided {2}, packets {3}: {4}", nAt, nTris, m.Layers.Count > 0 ? m.Layers[0].TwoSided : -1, Ids.Count,
+							string.Join( " ", Enumerable.Range( 0, nTris ).Select( t => (anPk == null || anPk.Length != nTris ? "?" : Ids.IndexOf( anPk[t] ).ToString()) + ":" + Ape.Indices[nFirst + t * 3] + "," + Ape.Indices[nFirst + t * 3 + 1] + "," + Ape.Indices[nFirst + t * 3 + 2] ) ), m.Flags );
+					}
+#endif
+					if( (m.Flags & 0x01) == 0 || nTris < 2 || (nTris > 48 && !NoDrawMoves) || (m.Layers.Count > 0 && m.Layers[0].TwoSided != 0) ) continue;
 					float fPX = 0, fPY = 0, fPZ = 0;
 					List<Vec3> Before = new List<Vec3>(), After = new List<Vec3>();
 					for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
@@ -1847,7 +1982,13 @@ namespace Unpasm {
 							abUsed[t] = false;
 						}
 					};
-					Rec( 0, 0, fPX, fPY, fPZ );
+					if( nTris <= 48 ) Rec( 0, 0, fPX, fPY, fPZ );
+					// (more triangles, or none of those orders: the order as it stands with one triangle moved, then two, each
+					// packet's triangles kept in the packet's order: _NoDrawMove)
+					if( anFound == null && NoDrawMoves ) anFound = _NoDrawMove( Ape, T, anPacket, fPX, fPY, fPZ, After, fR, Want );
+#if LMTOOLS
+					if( anFound != null && Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) == "2" ) Console.WriteLine( "  segdiag: order found: {0}", string.Join( " ", anFound ) );
+#endif
 					if( anFound == null ) continue;
 					List<uint> WasN = Ape.Indices.GetRange( nFirst, nTris * 3 );
 					for( int t = 0; t < nTris; t++ ) for( int k = 0; k < 3; k++ ) Ape.Indices[nFirst + t * 3 + k] = T[anFound[t]][k];
@@ -1940,7 +2081,7 @@ namespace Unpasm {
 #endif
 			SegSumLeft++;
 		}
-		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true, SegSumGuard = true;
+		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true, SegSumGuard = true, SegSumExactBox = true, NoDrawAlone = true;
 		static Dictionary<ApeMaterial, long[]> _NoDrawPackets = new Dictionary<ApeMaterial, long[]>();
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
 		static List<int[]> _ForceOrder;

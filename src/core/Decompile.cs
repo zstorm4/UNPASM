@@ -1367,6 +1367,9 @@ namespace Unpasm {
 				Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
 			}
 			if( Want.X == (float)((float)(Min.X + Max.X) * 0.5f) && Want.Y == (float)((float)(Min.Y + Max.Y) * 0.5f) && Want.Z == (float)((float)(Min.Z + Max.Z) * 0.5f) ) return;
+			// (as pasm has it: Min + (Max - Min) * 0.5, utils.h utils_GetBoundingSphereFromMinMax; the line above misses it by a
+			// last digit in places, and every list of such a segment was searched again for nothing: gocc_gate00, gorm_glow01)
+			if( Want.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Want.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Want.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) ) return;
 			foreach( _Redo r in Redos ) {
 				int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
 				int nAt = Ape.Materials.IndexOf( r.Mtl );

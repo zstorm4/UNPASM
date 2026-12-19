@@ -627,6 +627,23 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "normtry": {
+					// What PasmNormal.Compile makes of a normal: normtry <the 9 unitized row values> <x> <y> <z> [steps]: and of every
+					// normal within that many float steps of it that gives <wx> <wy> <wz> (three more arguments)...
+					var Inv = System.Globalization.CultureInfo.InvariantCulture;
+					float[] af = asArgs.Skip( 1 ).Take( 12 ).Select( x => float.Parse( x, Inv ) ).ToArray();
+					float[][] aR = { new[] { af[0], af[1], af[2] }, new[] { af[3], af[4], af[5] }, new[] { af[6], af[7], af[8] } };
+					Vec3 n = new Vec3( af[9], af[10], af[11] );
+					Vec3 o = PasmNormal.Compile( aR, n );
+					Console.WriteLine( string.Format( Inv, "{0:R} {1:R} {2:R} -> {3:R} {4:R} {5:R} (len2 {6:R})", n.X, n.Y, n.Z, o.X, o.Y, o.Z, (double)o.X * o.X + (double)o.Y * o.Y + (double)o.Z * o.Z ) );
+					if( asArgs.Length >= 16 ) {
+						float[] aw = asArgs.Skip( 13 ).Take( 3 ).Select( x => float.Parse( x, Inv ) ).ToArray();
+						bool bFound;
+						Vec3 q = PasmNormal.ModelNormal( aR, new Vec3( aw[0], aw[1], aw[2] ), n, out bFound );
+						Console.WriteLine( string.Format( Inv, "ModelNormal: {0} {1:R} {2:R} {3:R}", bFound ? "found" : "MISSED", q.X, q.Y, q.Z ) );
+					}
+					return 0;
+				}
 				case "normlen": {
 					// How long a mesh's VB normals are (rounded to 1e-5), as counts; with an .ape too, its normals...
 					using( Mst Master = new Mst( asArgs[1] ) ) {

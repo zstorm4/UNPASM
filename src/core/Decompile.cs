@@ -1370,10 +1370,16 @@ namespace Unpasm {
 			// (as pasm has it: Min + (Max - Min) * 0.5, utils.h utils_GetBoundingSphereFromMinMax; the line above misses it by a
 			// last digit in places, and every list of such a segment was searched again for nothing: gocc_gate00, gorm_glow01)
 			if( Want.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Want.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Want.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) ) return;
+			// (for the lists together, below: each list's other orders that are right in all but the segment's sum)
+			List<_Redo> CandRedo = new List<_Redo>();
+			List<List<List<int[]>>> CandOrders = new List<List<List<int[]>>>();
+			List<Dictionary<int, Vec3>> CandPos = new List<Dictionary<int, Vec3>>();
 			foreach( _Redo r in Redos ) {
 				int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
 				int nAt = Ape.Materials.IndexOf( r.Mtl );
 				if( nAt < 0 || (TwoSidedSegSum && r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0) ) continue;
+				List<List<int[]>> Cands = new List<List<int[]>>();
+				HashSet<string> CandSeen = new HashSet<string>();
 				float fPX = 0, fPY = 0, fPZ = 0;
 				List<Vec3> Before = new List<Vec3>();
 				for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
@@ -1399,12 +1405,17 @@ namespace Unpasm {
 						}
 					}
 					foreach( Vec3 p in After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
-					return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+					bool bRight = (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+					if( !bRight && JointSegSum && Cands.Count < JointCands && Order.Count * 3 == nNum && StripOrder.Perfect( Order ) && CandSeen.Add( string.Join( ";", Order.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) ) ) {
+						Cands.Add( Order.Select( f => (int[])f.Clone() ).ToList() );
+					}
+					return bRight;
 				};
 				List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
 				bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
 				_ExtraSum = null;
 				ApartTris.Clear();
+				if( Cands.Count > 0 ) { CandRedo.Add( r ); CandOrders.Add( Cands ); CandPos.Add( Pos ); }
 				if( !bOK || T2.Count * 3 != nNum ) continue;
 				List<uint> Was = Ape.Indices.GetRange( nFirst, nNum );
 				for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
@@ -1414,8 +1425,88 @@ namespace Unpasm {
 				}
 				for( int k = 0; k < nNum; k++ ) Ape.Indices[nFirst + k] = Was[k];
 			}
+			// No one list's other order gives it: the lists together.  Each searched list's orders found above (right in strips,
+			// first uses, the collision data's order and its own material's sum), one of each, every way while they are few...
+			if( JointSegSum && CandRedo.Count >= 2 ) {
+				int nM = Ape.Materials.Count;
+				List<Vec3[]>[] Opt = new List<Vec3[]>[nM];
+				int[] anRedo = new int[nM];
+				for( int k = 0; k < nM; k++ ) {
+					List<Vec3> Seq = new List<Vec3>();
+					_MtlCorners( Ape, Ape.Materials[k], Seq );
+					Opt[k] = new List<Vec3[]> { Seq.ToArray() };
+					anRedo[k] = -1;
+				}
+				for( int j = 0; j < CandRedo.Count; j++ ) {
+					int nAt = Ape.Materials.IndexOf( CandRedo[j].Mtl );
+					if( anRedo[nAt] >= 0 ) continue;
+					anRedo[nAt] = j;
+					XbCluster c = CandRedo[j].Cluster;
+					foreach( List<int[]> Order in CandOrders[j] ) {
+						Vec3[] a = new Vec3[Order.Count * 3];
+						int n = 0;
+						foreach( int[] f in Order ) foreach( int i in f ) { Vec3 p; if( !CandPos[j].TryGetValue( i, out p ) ) p = Mesh.GetVertex( c.VB, i ).Pos; a[n++] = p; }
+						Opt[nAt].Add( a );
+					}
+				}
+				// (few enough to go through them all: the longest list of orders loses its last ones)
+				for( ; ; ) {
+					double fProd = 1;
+					int nMost = 0;
+					for( int k = 0; k < nM; k++ ) { fProd *= Opt[k].Count; if( Opt[k].Count > Opt[nMost].Count ) nMost = k; }
+					if( fProd <= JointCombos ) break;
+					Opt[nMost].RemoveAt( Opt[nMost].Count - 1 );
+				}
+				int[] anPick = new int[nM], anFound = null;
+				Action<int, float, float, float> Rec = null;
+				Rec = ( k, fX, fY, fZ ) => {
+					if( anFound != null ) return;
+					if( k == nM ) {
+						if( (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z ) anFound = (int[])anPick.Clone();
+						return;
+					}
+					for( int o = 0; o < Opt[k].Count && anFound == null; o++ ) {
+						float x = fX, y = fY, z = fZ;
+						foreach( Vec3 p in Opt[k][o] ) { x = (float)(x + p.X); y = (float)(y + p.Y); z = (float)(z + p.Z); }
+						anPick[k] = o;
+						Rec( k + 1, x, y, z );
+					}
+				};
+				Rec( 0, 0f, 0f, 0f );
+				if( anFound != null ) {
+					List<uint> WasAll = new List<uint>( Ape.Indices );
+					bool bAll = true;
+					for( int k = 0; k < nM && bAll; k++ ) {
+						if( anFound[k] == 0 ) continue;
+						_Redo r = CandRedo[anRedo[k]];
+						int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
+						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+						_ForceOrder = CandOrders[anRedo[k]][anFound[k] - 1];
+						bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
+						_ForceOrder = null;
+						ApartTris.Clear();
+						if( !bOK || T2.Count * 3 != nNum ) { bAll = false; break; }
+						for( int t = 0; t < T2.Count; t++ ) for( int i = 0; i < 3; i++ ) Ape.Indices[nFirst + t * 3 + i] = T2[t][i];
+					}
+					if( bAll && Right() ) {
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  segdiag: {0} seg {1}: put right by {2} lists together ({3})", Mesh.Name, s, anFound.Count( n => n > 0 ), string.Join( " ", Opt.Select( o => o.Count ) ) );
+#endif
+						SegSumSolved++;
+						SegSumJoint++;
+						return;
+					}
+					for( int k = 0; k < WasAll.Count; k++ ) Ape.Indices[k] = WasAll[k];
+				}
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  segdiag: {0} seg {1}: left; other orders of its lists: {2}", Mesh.Name, s, string.Join( " ", CandOrders.Select( o => o.Count ) ) );
+#endif
 			SegSumLeft++;
 		}
+		public static bool JointSegSum = true;
+		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
+		static List<int[]> _ForceOrder;
 
 		// pasm's bone-space transform of a rigid segment's positions (MLSegment.h TransformVerts(): CFMtx44::MultPoint
 		// in x87, the sum in double rounded to float once; checked bit for bit on rebuilt meshes: `posemu`)...
@@ -1679,7 +1770,8 @@ namespace Unpasm {
 				StripInvert.Diag2 = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
 #endif
 			}
-			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			// (_ForceOrder: an order found before, only to be written out: _SegmentSum)
+			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;
 #if LMTOOLS

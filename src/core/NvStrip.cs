@@ -353,6 +353,8 @@ namespace Unpasm {
 		static Func<List<int[]>, bool> _Sum;
 		static List<int[]> _SumMiss;
 		static long _nLastFUPerfect;
+		// Whether an order gives the strips and the first uses of the list being solved (for a Sum called from Solve)...
+		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && _LastScore( R ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect); }
 		public static int SumSolved, SumLeft;
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
 			_Sum = null;

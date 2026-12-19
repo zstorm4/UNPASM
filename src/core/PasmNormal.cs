@@ -24,12 +24,14 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
+using System.Linq;
 
 namespace Unpasm {
 
 	static class PasmNormal {
 
 		public static int Exact, Missed;
+		public static bool FineTable = true;
 		public static int[] VarHits = new int[4];
 
 		// The bone's rows as pasm unitizes them: [row][x, y, z]...
@@ -107,6 +109,9 @@ namespace Unpasm {
 			// The table values that can have made it: the normal before the last multiply was 1 / value as long...
 			double fGuess = 1.0 / Math.Sqrt( fLen2 );
 			float[] afTable = { IntelSse.Rsqrt( (float)(fLen2 * 0.9995) ), IntelSse.Rsqrt( (float)(fLen2 * 1.0005) ), IntelSse.Rsqrt( (float)fLen2 ), IntelSse.Rsqrt( (float)(fLen2 * 0.999) ), IntelSse.Rsqrt( (float)(fLen2 * 1.001) ) };
+			// (...and those between: the table's steps are 0.00049 wide under 1, and a normal of unit rows sits at a step's edge:
+			// with the five above 1.00024414 was never tried for a compiled normal a little over 1 long, gom_gen_02, godm_grind)
+			if( FineTable ) afTable = afTable.Concat( new[] { 0.9998, 0.9996, 0.99975, 0.9999, 1.0002, 1.0004, 0.9993, 0.9991, 1.0007, 0.9988, 1.0012 }.Select( f => IntelSse.Rsqrt( (float)(fLen2 * f) ) ) ).ToArray();
 			for( int t = 0; t < afTable.Length; t++ ) {
 				bool bDone = false;
 				for( int k = 0; k < t; k++ ) if( afTable[k] == afTable[t] ) bDone = true;
@@ -158,6 +163,9 @@ namespace Unpasm {
 					double[] v = { nBone.X / fInv, nBone.Y / fInv, nBone.Z / fInv };
 					Vec3 c = new Vec3( (float)(Ri[0, 0] * v[0] + Ri[0, 1] * v[1] + Ri[0, 2] * v[2]), (float)(Ri[1, 0] * v[0] + Ri[1, 1] * v[1] + Ri[1, 2] * v[2]), (float)(Ri[2, 0] * v[0] + Ri[2, 1] * v[1] + Ri[2, 2] * v[2]) );
 					for( int nRound = 0; nRound < 4; nRound++ ) {
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_NORMDIAG" ) == "2" ) { Vec3 g = Compile( aRows, c ); Console.WriteLine( "    table {0:R} round {1}: {2:R} {3:R} {4:R} gives {5:R} {6:R} {7:R}", fInv, nRound, c.X, c.Y, c.Z, g.X, g.Y, g.Z ); }
+#endif
 						for( int dx = -nBox; dx <= nBox; dx++ ) {
 							for( int dy = -nBox; dy <= nBox; dy++ ) {
 								for( int dz = -nBox; dz <= nBox; dz++ ) {

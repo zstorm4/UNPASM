@@ -1710,7 +1710,18 @@ namespace Unpasm {
 				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
 			};
 			// (does an order keep each packet's triangles in the packet's order?  The triangles are numbered in it)
+			// (...and bring the vertices in as the order given does?  The collision data's vertices are numbered by it:
+			// gomp04hil1a and gomp01hil3a came out with other collision indices from orders that did not, r65s)
+			List<uint> Seq = new List<uint>();
+			{
+				HashSet<uint> Sn = new HashSet<uint>();
+				foreach( uint[] f in T ) foreach( uint i in f ) if( Sn.Add( i ) ) Seq.Add( i );
+			}
+			HashSet<uint> SeenK = new HashSet<uint>();
 			Func<int[], bool> Keeps = O => {
+				SeenK.Clear();
+				int nNext = 0;
+				foreach( int t in O ) foreach( uint i in T[t] ) if( SeenK.Add( i ) ) { if( Seq[nNext] != i ) return false; nNext++; }
 				if( anPacket == null ) return true;
 				Dictionary<long, int> Last = new Dictionary<long, int>();
 				foreach( int t in O ) {
@@ -1771,21 +1782,33 @@ namespace Unpasm {
 				int[][] aQ = Ids.Select( id => Enumerable.Range( 0, n ).Where( t => anPacket[t] == id ).ToArray() ).ToArray();
 				if( aQ.Length >= 2 && aQ.Length <= 64 ) {
 					Random Rng = new Random( n * 7919 + aQ.Length );
-					int[] anAt = new int[aQ.Length], O = new int[n];
+					int[] anAt = new int[aQ.Length], O = new int[n], anCan = new int[aQ.Length];
+					Dictionary<uint, int> SeqAt = new Dictionary<uint, int>();
+					for( int k = 0; k < Seq.Count; k++ ) SeqAt[Seq[k]] = k;
+					// (what a triangle brings in, in its corners' order, when nIn vertices are in: -1 if not the next ones)
+					Func<int, int, int> Brings = ( t, nIn ) => {
+						int nNew = nIn;
+						foreach( uint i in T[t] ) { int nPos = SeqAt[i]; if( nPos < nNew ) continue; if( nPos != nNew ) return -1; nNew++; }
+						return nNew;
+					};
 					long nDraws = Math.Min( NoDrawDraws, NoDrawWork / n );
 					for( long nDraw = 0; nDraw < nDraws; nDraw++ ) {
 						double fStay = new[] { 0.0, 0.5, 0.8, 0.9, 0.97 }[nDraw % 5];
 						Array.Clear( anAt, 0, anAt.Length );
-						int q = -1, nLeft = aQ.Length;
+						int q = -1, nIn = 0;
+						bool bWhole = true;
 						for( int k = 0; k < n; k++ ) {
-							if( q < 0 || anAt[q] >= aQ[q].Length || Rng.NextDouble() >= fStay ) {
-								// (another packet that has triangles left, each as likely as it has left)
-								int r = Rng.Next( n - k );
-								for( q = 0; q < aQ.Length; q++ ) { int nRem = aQ[q].Length - anAt[q]; if( r < nRem ) break; r -= nRem; }
+							if( q < 0 || anAt[q] >= aQ[q].Length || Brings( aQ[q][anAt[q]], nIn ) < 0 || Rng.NextDouble() >= fStay ) {
+								// (another packet whose next triangle brings the next vertices in, or none)
+								int nCan = 0;
+								for( int j = 0; j < aQ.Length; j++ ) if( anAt[j] < aQ[j].Length && Brings( aQ[j][anAt[j]], nIn ) >= 0 ) anCan[nCan++] = j;
+								if( nCan == 0 ) { bWhole = false; break; }
+								q = anCan[Rng.Next( nCan )];
 							}
+							nIn = Brings( aQ[q][anAt[q]], nIn );
 							O[k] = aQ[q][anAt[q]++];
 						}
-						if( Sum( O ) ) { NoDrawMoved++; return (int[])O.Clone(); }
+						if( bWhole && Sum( O ) ) { NoDrawMoved++; return (int[])O.Clone(); }
 					}
 				}
 			}

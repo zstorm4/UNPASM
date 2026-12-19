@@ -970,11 +970,11 @@ namespace Unpasm {
 			if( QuickSum != null && BandSum && Specs != null && Specs.Count > 0 ) {
 				int[] OrdB, RotB;
 				// (first the order a sweep over the mesh gives, polygon by polygon: _SweepOrder)
+				List<int[]> SwO = new List<int[]>(), SwR = new List<int[]>();
 				bool bBand = false;
 				OrdB = RotB = null;
 				if( BandSweep ) {
 					// (four ways; each with the faces turned by class first, then the wider search from each)
-					List<int[]> SwO = new List<int[]>(), SwR = new List<int[]>();
 					for( int nWay = 0; nWay < 4 && !bBand; nWay++ ) {
 						int[] RotS;
 						int[] OrdS = _SweepOrder( out RotS, (nWay & 1) == 0, (nWay & 2) != 0 );
@@ -986,7 +986,6 @@ namespace Unpasm {
 #endif
 						if( _ClassTurns( OrdS, RotS, Good, out RotC ) ) { OrdB = OrdS; RotB = RotC; bBand = true; SweepFound++; }
 					}
-					for( int n = 0; n < SwO.Count && !bBand; n++ ) bBand = _BandSum( SwO[n], SwR[n], Good, out OrdB, out RotB );
 				}
 				bBand = bBand || _BandSum( OrdF, RotF, Good, out OrdB, out RotB ) || (!Ord.SequenceEqual( OrdF ) && _BandSum( Ord, Rot, Good, out OrdB, out RotB ));
 				if( !bBand && BandEarly ) {
@@ -1008,6 +1007,9 @@ namespace Unpasm {
 						if( OrdP != null && !OrdP.SequenceEqual( OrdF ) && !OrdP.SequenceEqual( Ord ) && (OrdE == null || !OrdP.SequenceEqual( OrdE )) ) bBand = _BandSum( OrdP, RotP, Good, out OrdB, out RotB );
 					}
 				}
+				// (the wider search from the sweep orders last: before the others it found gowratbal01's lists an order with the
+				// material's sum that left the segment's wrong, r65s)
+				for( int n = 0; n < SwO.Count && !bBand; n++ ) bBand = _BandSum( SwO[n], SwR[n], Good, out OrdB, out RotB );
 				if( bBand ) {
 					BandFound++;
 					bGood = true;
@@ -1044,7 +1046,7 @@ namespace Unpasm {
 		}
 		public static List<SumSpec> Specs;
 		public static bool BandSum = true, BandEarly = true, BandPoly = true, BandSweep = true;
-		public static int BandWideFaces = 96, BandRunsList = 3000;
+		public static int BandWideFaces = 400, BandRunsList = 6000;		// (96 and 3000 lost gowhrock02, 120 faces, and gowratbal01, 224 and 390: r65s)
 		int m_nBandRuns;
 		public static int SweepFound;
 		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;

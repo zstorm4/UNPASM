@@ -592,6 +592,7 @@ namespace Unpasm {
 			int nCollLOD = DecompileSegments( Mesh, f );
 			sAid = _MeshAid( Mesh, nCollLOD );
 			_afBoxCur = null;
+			_SegBoxCur.Clear();
 			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
 			int[] anWritten = BoneOrder.Solve( Mesh );
 			if( anWritten != null ) {
@@ -1475,6 +1476,25 @@ namespace Unpasm {
 			// (as pasm has it: Min + (Max - Min) * 0.5, utils.h utils_GetBoundingSphereFromMinMax; the line above misses it by a
 			// last digit in places, and every list of such a segment was searched again for nothing: gocc_gate00, gorm_glow01)
 			if( Want.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Want.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Want.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) ) return;
+			// (the box's centre but for a float step or two: a box of positions the mesh no longer has exactly, a rigid segment's
+			// model-space ones; and a sum further off than an order can move it: neither is for the searches below, which
+			// would only find an order that gives the centre by chance)
+			if( SegSumGuard ) {
+				float fSX = 0, fSY = 0, fSZ = 0;
+				foreach( Vec3 p in All ) { fSX = (float)(fSX + p.X); fSY = (float)(fSY + p.Y); fSZ = (float)(fSZ + p.Z); }
+				double[] afSum = { (float)(fSX * fR), (float)(fSY * fR), (float)(fSZ * fR) }, afWant = { Want.X, Want.Y, Want.Z };
+				double[] afBoxC = { (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)), (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)), (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) };
+				double[] afScale = { _Ulp( Math.Max( Math.Abs( Min.X ), Math.Abs( Max.X ) ) ), _Ulp( Math.Max( Math.Abs( Min.Y ), Math.Abs( Max.Y ) ) ), _Ulp( Math.Max( Math.Abs( Min.Z ), Math.Abs( Max.Z ) ) ) };
+				double fEBox = 0, fESum = 0;
+				for( int j = 0; j < 3; j++ ) {
+					fEBox = Math.Max( fEBox, Math.Abs( afWant[j] - afBoxC[j] ) / afScale[j] );
+					fESum = Math.Max( fESum, Math.Abs( afWant[j] - afSum[j] ) / afScale[j] );
+				}
+				if( (fEBox <= 6 && fEBox <= fESum) || fESum > 512 ) {
+					SegSumLeft++;
+					return;
+				}
+			}
 			// (for the lists together, below: each list's other orders that are right in all but the segment's sum)
 			List<_Redo> CandRedo = new List<_Redo>();
 			List<List<List<int[]>>> CandOrders = new List<List<List<int[]>>>();
@@ -1678,7 +1698,7 @@ namespace Unpasm {
 #endif
 			SegSumLeft++;
 		}
-		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true;
+		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true, SegSumGuard = true;
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
 		static List<int[]> _ForceOrder;
 
@@ -2630,19 +2650,40 @@ namespace Unpasm {
 		public static int BoxSnapped;
 		static float[] _afBoxCur;		// (the box of the positions as found, min x y z then max; null: no side to put right)
 		static bool[] _abBoxFix;		// (the sides where it is not the mesh's)
+		static float[] _afBoxWant;		// (where each such side belongs)
+		// (the same by segment, for a segment whose sphere is its box's: utils_GetBoundingSphereFromMinMax, centre Min + (Max - Min) * 0.5)
+		static Dictionary<int, float[]> _SegBoxCur = new Dictionary<int, float[]>(), _SegBoxWant = new Dictionary<int, float[]>();
+		static Dictionary<int, bool[]> _SegBoxFix = new Dictionary<int, bool[]>();
+		public static bool SegBoxSnap = true;
+		public static int SegBoxFixed;
+		class _BoxVert { public Vec3 Bone, Model; public Mtx43 M2B; }
+		static bool _HitsWith( _BoxVert v, int j, float f ) {
+			float[] aq = { v.Model.X, v.Model.Y, v.Model.Z };
+			aq[j] = f;
+			Vec3 b = _PasmToBone( v.M2B, new Vec3( aq[0], aq[1], aq[2] ) );
+			return b.X == v.Bone.X && b.Y == v.Bone.Y && b.Z == v.Bone.Z;
+		}
 		// Before a mesh's segments: the box its rigid vertices' positions give as they are found, against the mesh's...
 		static void _BoxSides( XbMesh Mesh ) {
 			_afBoxCur = null;
+			_SegBoxCur.Clear(); _SegBoxWant.Clear(); _SegBoxFix.Clear();
 			if( !BoxSnap || Mesh.GameCube || Mesh.Bones.Count == 0 ) return;
 			int nMisses = ExactMisses, nWide = ExactWide;
 			float[] af = { float.MaxValue, float.MaxValue, float.MaxValue, float.MinValue, float.MinValue, float.MinValue };
 			HashSet<long> Done = new HashSet<long>();
+			Dictionary<int, List<_BoxVert>> BySeg = new Dictionary<int, List<_BoxVert>>();
 			Action<int, int, int> Use = ( nSeg, nVB, i ) => {
 				if( !Done.Add( ((long)nSeg << 40) | ((long)nVB << 32) | (uint)i ) ) return;
 				XbSeg Seg = Mesh.Segs[nSeg];
 				Vec3 p = Mesh.GetVertex( nVB, i ).Pos;
 				int nSegBone = Seg.BoneMtxIndex[0] < Mesh.Bones.Count ? Seg.BoneMtxIndex[0] : -1;
-				if( Seg.BoneMtxCount <= 1 && nSegBone >= 0 ) p = _ExactModelPos( Mesh.Bones[nSegBone].BoneToModel, Mesh.Bones[nSegBone].ModelToBone, p );
+				if( Seg.BoneMtxCount <= 1 && nSegBone >= 0 ) {
+					Vec3 pBone = p;
+					p = _ExactModelPos( Mesh.Bones[nSegBone].BoneToModel, Mesh.Bones[nSegBone].ModelToBone, p );
+					List<_BoxVert> L;
+					if( !BySeg.TryGetValue( nSeg, out L ) ) BySeg[nSeg] = L = new List<_BoxVert>();
+					L.Add( new _BoxVert { Bone = pBone, Model = p, M2B = Mesh.Bones[nSegBone].ModelToBone } );
+				}
 				af[0] = Math.Min( af[0], p.X ); af[1] = Math.Min( af[1], p.Y ); af[2] = Math.Min( af[2], p.Z );
 				af[3] = Math.Max( af[3], p.X ); af[4] = Math.Max( af[4], p.Y ); af[5] = Math.Max( af[5], p.Z );
 			};
@@ -2657,21 +2698,79 @@ namespace Unpasm {
 				// (a few float steps off only: more is another matter, a level of detail's vertices or a dropped triangle's)
 				for( int n = -8; n <= 8; n++ ) if( _StepFloat( af[k], n ) == afBox[k] ) ab[k] = bAny = true;
 			}
-			if( !bAny ) return;
-			_afBoxCur = af;
-			_abBoxFix = ab;
+			if( bAny ) {
+				_afBoxCur = af;
+				_abBoxFix = ab;
+				_afBoxWant = afBox;
+			}
+			// The segments: one whose sphere's centre is a float step or two from its box's has the box's sphere, of the art's
+			// positions; the sides a step or two away that give the centre, and that its vertices can be put on...
+			if( !SegBoxSnap ) return;
+			foreach( KeyValuePair<int, List<_BoxVert>> kv in BySeg ) {
+				List<_BoxVert> V = kv.Value;
+				float[] c = { float.MaxValue, float.MaxValue, float.MaxValue, float.MinValue, float.MinValue, float.MinValue };
+				foreach( _BoxVert v in V ) {
+					c[0] = Math.Min( c[0], v.Model.X ); c[1] = Math.Min( c[1], v.Model.Y ); c[2] = Math.Min( c[2], v.Model.Z );
+					c[3] = Math.Max( c[3], v.Model.X ); c[4] = Math.Max( c[4], v.Model.Y ); c[5] = Math.Max( c[5], v.Model.Z );
+				}
+				Vec3 W = Mesh.Segs[kv.Key].Sphere.Pos;
+				float[] afW = { W.X, W.Y, W.Z }, afT = (float[])c.Clone();
+				bool[] abFix = new bool[6];
+				bool bNear = true, bOff = false, bFound = true;
+				for( int j = 0; j < 3 && bNear; j++ ) {
+					float fC = (float)(c[j] + (float)((float)(c[j + 3] - c[j]) * 0.5f));
+					if( fC == afW[j] ) continue;
+					bOff = true;
+					if( Math.Abs( (double)fC - afW[j] ) > 6 * _Ulp( Math.Max( Math.Abs( c[j] ), Math.Abs( c[j + 3] ) ) ) ) bNear = false;
+				}
+				if( !bNear || !bOff ) continue;
+				for( int j = 0; j < 3 && bFound; j++ ) {
+					if( (float)(c[j] + (float)((float)(c[j + 3] - c[j]) * 0.5f)) == afW[j] ) continue;
+					int nBest = int.MaxValue;
+					for( int dLo = -4; dLo <= 4; dLo++ ) {
+						for( int dHi = -4; dHi <= 4; dHi++ ) {
+							if( Math.Abs( dLo ) + Math.Abs( dHi ) >= nBest ) continue;
+							float fLo = _StepFloat( c[j], dLo ), fHi = _StepFloat( c[j + 3], dHi );
+							if( (float)(fLo + (float)((float)(fHi - fLo) * 0.5f)) != afW[j] ) continue;
+							// (can the vertices be there: those that made the side, and those the side passes)
+							bool bCan = true;
+							if( dLo != 0 ) {
+								List<_BoxVert> At = V.Where( v => { float f = j == 0 ? v.Model.X : j == 1 ? v.Model.Y : v.Model.Z; return dLo > 0 ? f < fLo : f == c[j]; } ).ToList();
+								bCan = dLo > 0 ? At.All( v => _HitsWith( v, j, fLo ) ) : At.Any( v => _HitsWith( v, j, fLo ) );
+							}
+							if( bCan && dHi != 0 ) {
+								List<_BoxVert> At = V.Where( v => { float f = j == 0 ? v.Model.X : j == 1 ? v.Model.Y : v.Model.Z; return dHi < 0 ? f > fHi : f == c[j + 3]; } ).ToList();
+								bCan = dHi < 0 ? At.All( v => _HitsWith( v, j, fHi ) ) : At.Any( v => _HitsWith( v, j, fHi ) );
+							}
+							if( !bCan ) continue;
+							nBest = Math.Abs( dLo ) + Math.Abs( dHi );
+							afT[j] = fLo; afT[j + 3] = fHi;
+							abFix[j] = dLo != 0; abFix[j + 3] = dHi != 0;
+						}
+					}
+					if( nBest == int.MaxValue ) bFound = false;
+				}
+				if( !bFound ) continue;
+				_SegBoxCur[kv.Key] = c; _SegBoxWant[kv.Key] = afT; _SegBoxFix[kv.Key] = abFix;
+				SegBoxFixed++;
+			}
 		}
-		static Vec3 _SnapToBox( XbMesh Mesh, Mtx43 ModelToBone, Vec3 pBone, Vec3 p ) {
-			if( _afBoxCur == null ) return p;
-			float[] af = { p.X, p.Y, p.Z }, afBox = { Mesh.BoxMin.X, Mesh.BoxMin.Y, Mesh.BoxMin.Z, Mesh.BoxMax.X, Mesh.BoxMax.Y, Mesh.BoxMax.Z };
-			for( int k = 0; k < 6; k++ ) {
-				int j = k % 3;
-				// (the vertices that made the side, and any beyond where the mesh's box has it)
-				if( !_abBoxFix[k] || af[j] == afBox[k] || !(af[j] == _afBoxCur[k] || (k < 3 ? af[j] < afBox[k] : af[j] > afBox[k])) ) continue;
-				float[] aq = (float[])af.Clone();
-				aq[j] = afBox[k];
-				Vec3 b = _PasmToBone( ModelToBone, new Vec3( aq[0], aq[1], aq[2] ) );
-				if( b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z ) { af = aq; BoxSnapped++; }
+		static Vec3 _SnapToBox( XbMesh Mesh, Mtx43 ModelToBone, Vec3 pBone, Vec3 p, int nSeg ) {
+			float[] af = { p.X, p.Y, p.Z };
+			for( int nPass = 0; nPass < 2; nPass++ ) {
+				float[] afCur = nPass == 0 ? _afBoxCur : null, afWant = nPass == 0 ? _afBoxWant : null;
+				bool[] abFix = nPass == 0 ? _abBoxFix : null;
+				if( nPass == 1 && (!_SegBoxCur.TryGetValue( nSeg, out afCur ) || !_SegBoxWant.TryGetValue( nSeg, out afWant ) || !_SegBoxFix.TryGetValue( nSeg, out abFix )) ) continue;
+				if( afCur == null ) continue;
+				for( int k = 0; k < 6; k++ ) {
+					int j = k % 3;
+					// (the vertices that made the side, and any beyond where it belongs)
+					if( !abFix[k] || af[j] == afWant[k] || !(af[j] == afCur[k] || (k < 3 ? af[j] < afWant[k] : af[j] > afWant[k])) ) continue;
+					float[] aq = (float[])af.Clone();
+					aq[j] = afWant[k];
+					Vec3 b = _PasmToBone( ModelToBone, new Vec3( aq[0], aq[1], aq[2] ) );
+					if( b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z ) { af = aq; BoxSnapped++; }
+				}
 			}
 			return new Vec3( af[0], af[1], af[2] );
 		}
@@ -2687,7 +2786,7 @@ namespace Unpasm {
 			if( bRigid && nSegBone >= 0 ) {
 				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
 				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
-				if( BoxSnap && !Mesh.GameCube ) v.Pos = _SnapToBox( Mesh, Mesh.Bones[nSegBone].ModelToBone, x.Pos, v.Pos );
+				if( BoxSnap && !Mesh.GameCube ) v.Pos = _SnapToBox( Mesh, Mesh.Bones[nSegBone].ModelToBone, x.Pos, v.Pos, Mesh.Segs.IndexOf( Seg ) );
 				v.Norm = _Rotate( m, x.Norm );
 				// Unit again: the Max exporter normalized every normal (DoExport.cpp FNormalize), and a bone matrix with a
 				// little scale in it lengthens it here, which pasm keeps (gocff_asmbl's 1.000122: vertices it then

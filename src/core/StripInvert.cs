@@ -21,7 +21,7 @@ namespace Unpasm {
 	class StripInvert {
 		public static int Tried, Found, NoOrder, SumFound, DragBad;
 		public static bool Diag, Diag2;
-		public static int MaxMs = 20000;
+		public static int MaxMs = 20000, WalkTries = 6000;
 		public static int[] LastOrd, LastRot;
 
 		int N, NList, Lo, MaxV;
@@ -792,7 +792,7 @@ namespace Unpasm {
 			if( Good == null ) { bGood = true; return Out; }
 			if( Good( Out ) ) { bGood = true; return Out; }
 			// The average position too: on among the orders a move gives that run the same...
-			for( int nTry = 0; nTry < nBudget * 4; nTry++ ) {
+			for( int nTry = 0; nTry < Math.Min( nBudget * 4, WalkTries ) && Watch.ElapsedMilliseconds < MaxMs * 2; nTry++ ) {
 				int a = Rng.Next( N ), b = Rng.Next( N );
 				if( a == b ) continue;
 				_Intro( Ord );

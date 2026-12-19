@@ -431,7 +431,7 @@ namespace Unpasm {
 				// (...or theirs does not keep the collision data's order and this one, found with it, does: o12 against o10, 16 meshes
 				// with the collision triangles and the vertices in another order than retail's)
 				if( bTake && (ROld != null || SumMissOld != null) ) bTake = InvertRule == 2 || (InvertRule >= 1 && s_bInvertGood && Good != null) || (InvertRule == 3 && !bPerfect && SumMissOld == null && (s_bInvertGood || Good == null))
-					|| (InvertRule >= 1 && !bOldColl && s_bInvertColl && (s_bInvertGood || Good == null));
+					|| (InvertRule >= 1 && !bOldColl && s_bInvertColl && (s_bInvertGood || Good == null || ROld == null || !Good( ROld )));		// (...also where neither gives the sum: gocc_gate00)
 #if LMTOOLS
 				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) InvertNote += string.Format( " [the other searches: {0}{1}; StripInvert's order {2}]", ROld == null ? "none" : !bOldColl ? "not in the collision order" : bPerfect ? "right" : "strips or first uses not all right", SumMissOld != null ? ", one without the sum" : "", bTake ? "taken" : "not taken" );
 #endif

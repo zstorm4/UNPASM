@@ -373,6 +373,7 @@ namespace Unpasm {
 			// (an order that gives the sum but not the collision data's order or first corners gives it by chance: wewk_bigtor)
 			if( Sum != null ) Good = x => { List<int[]> y = Final( x ); return !bLeft && Sum( y ); };
 			int nUnsolved0 = Unsolved, nFULeft0 = FULeft;
+			s_MakeChain = MakeChain;
 			List<int[]> R = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, MakeChain != null ? MakeChain() : null, Good );
 			if( Sum != null ) {
 				bool bGood = R != null && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect) && Good( R );
@@ -386,7 +387,39 @@ namespace Unpasm {
 			}
 			return Final( R );
 		}
+		static bool s_bInvertOnly, s_bInvertReached, s_bInvertGood;
+		static Func<Func<int[], int[]>> s_MakeChain;
+		public static int InvertRule = 1;
 		static List<int[]> _Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input, Func<int[], int[]> Chain, Func<List<int[]>, bool> Good ) {
+			if( UseInvert && TargetStrips != null && Input == null && !s_bInvertOnly ) {
+				// First the searches as they were before StripInvert, whole.  An order of theirs that is right in everything
+				// measured here stays.  Else StripInvert (this function again, to its stage only), and its order where the others
+				// found none, or (InvertRule) where it gives the sum and theirs does not...
+				UseInvert = false;
+				List<int[]> ROld = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, Chain, Good );
+				UseInvert = true;
+				bool bPerfect = ROld != null && _LastScore( ROld ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( ROld ) == _nLastFUPerfect);
+				if( bPerfect && (Good == null || Good( ROld )) ) return ROld;
+				List<int[]> SumMissOld = _SumMiss;
+				if( InvertRule == 0 && (ROld != null || SumMissOld != null) ) return ROld;
+				int[] anKeep = { Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone };
+				string sPrefix = LastPrefix;
+				s_bInvertOnly = true;
+				s_bInvertReached = false;
+				// (the chain made anew: it hands each collision triangle out once)
+				List<int[]> RI = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, s_MakeChain != null ? s_MakeChain() : null, Good );
+				s_bInvertOnly = false;
+				Solved = anKeep[0]; Unsolved = anKeep[1]; Already = anKeep[2]; FromVB = anKeep[3]; WindingFixed = anKeep[4]; WindingLeft = anKeep[5];
+				FUSolved = anKeep[6]; FULeft = anKeep[7]; FromVBSearch = anKeep[8]; FromVBSearchColl = anKeep[9]; VBSearchLeft = anKeep[10]; VBSkeletonNone = anKeep[11];
+				LastPrefix = sPrefix;
+				bool bTake = s_bInvertReached && RI != null;
+				if( bTake && (ROld != null || SumMissOld != null) ) bTake = InvertRule == 2 || (InvertRule == 1 && s_bInvertGood && Good != null);
+				if( !bTake ) { _SumMiss = SumMissOld; return ROld; }
+				if( ROld == null ) { Unsolved--; Solved++; FUSolved++; }
+				FromInvert++;
+				_SumMiss = s_bInvertGood ? null : RI;
+				return RI;
+			}
 			List<string> WantList = ListFaces.Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
 			List<string> WantStrip = StripFaces.Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
 			List<string> WantStripSet = StripFaces.Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
@@ -516,9 +549,12 @@ namespace Unpasm {
 				for( int t = 0; t < FA.Count; t++ ) { aInfoAll[t] = Chain( FA[t] ); if( aInfoAll[t] != null ) bAnyInfo = true; }
 				if( !bAnyInfo ) aInfoAll = null;
 			}
-			// The order worked back from the stripper's rounds (StripInvert.cs): with the collision data, then without...
+			// The order worked back from the stripper's rounds (StripInvert.cs), with the collision data, then without: the
+			// second call of the two at the top of this function...
 			InvertNote = "";
-			if( bFU && Input == null && TargetStrips != null && UseInvert ) {
+			if( s_bInvertOnly ) {
+				s_bInvertReached = true;
+				if( !bFU ) return null;
 				for( int nPass = aInfoAll != null ? 0 : 1; nPass < 2; nPass++ ) {
 					bool bGoodI;
 					string sNote;
@@ -543,15 +579,10 @@ namespace Unpasm {
 					}
 #endif
 					if( Score( RI ) != nPerfect || FirstUse( RI ) != nFUPerfect ) { InvertNote += " (NvStrip disagrees)"; continue; }
-					if( bGoodI ) {
-						Solved++;
-						FUSolved++;
-						FromInvert++;
-						return RI;
-					}
-					if( _SumMiss == null ) _SumMiss = RI;
-					break;
+					s_bInvertGood = bGoodI;
+					return RI;
 				}
+				return null;
 			}
 			Random Rng = new Random( nSeed );
 			// ...and, where that isn't it, a search among the orders whose first uses are all in index order: a face taken out

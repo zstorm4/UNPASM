@@ -1044,6 +1044,8 @@ namespace Unpasm {
 		}
 		public static List<SumSpec> Specs;
 		public static bool BandSum = true, BandEarly = true, BandPoly = true, BandSweep = true;
+		public static int BandWideFaces = 96, BandRunsList = 3000;
+		int m_nBandRuns;
 		public static int SweepFound;
 		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;
 		public static long BandWork = 8000000;
@@ -1598,12 +1600,14 @@ namespace Unpasm {
 					}
 				}
 			}
-			// (then wider.  Not by the clock: a run on a busy machine must give what a run on an idle one gives; BandMs is
-			// only a guard, the states kept and the orders run are what bound the work)
+			// (then wider, for a list of up to BandWideFaces faces: the first width of a longer one already fills the states
+			// kept.  Not by the clock: a run on a busy machine must give what a run on an idle one gives; BandMs is only a
+			// guard, the states kept and the orders run, BandRunsList for all the searches of one list, bound the work)
 			int nWas = 0;
 			foreach( int nWidth in new[] { BandWidth, BandWidth * 2, 31 } ) {
 				int d = Math.Max( 1, Math.Min( Math.Min( nWidth, 31 ), N - 1 ) );
 				if( d <= nWas ) break;
+				if( nWas > 0 && (N > BandWideFaces || m_nBandRuns >= BandRunsList) ) break;
 				nWas = d;
 				bool bNone;
 				if( _BandSumAt( d, Ord, Rot, Good, out OrdOut, out RotOut, out bNone ) ) return true;
@@ -1881,7 +1885,7 @@ namespace Unpasm {
 			HashSet<ulong> Tried = new HashSet<ulong>();
 			Random RngB = new Random( N * 31 + d );
 			for( int nTry = 0; nTry < BandRuns * 20 && nCur > 0; nTry++ ) {
-				if( nRuns >= BandRuns || W.ElapsedMilliseconds > BandMs * 2 ) break;
+				if( nRuns >= BandRuns || m_nBandRuns >= BandRunsList || W.ElapsedMilliseconds > BandMs * 2 ) break;
 				// (each end by the way back of the fewest changes from the order given, then by ways that leave it at random
 				// places, more and more of them)
 				int nEnd = anEnd[nTry % nCur];
@@ -1912,7 +1916,7 @@ namespace Unpasm {
 				if( !_Valid( New, Chk ) || !Chk.SequenceEqual( NewRot ) ) { nBadValid++; continue; }
 				List<int[]> O2 = _Out( New, NewRot );
 				if( !QuickSum( O2 ) ) { nBadSum++; continue; }
-				nRuns++;
+				nRuns++; m_nBandRuns++;
 				if( !_Eval( New, NewRot, false ).Solved ) { nNotRun++; continue; }
 				if( Good != null && !Good( O2 ) ) { nNotGood++; continue; }
 				OrdOut = New; RotOut = NewRot;

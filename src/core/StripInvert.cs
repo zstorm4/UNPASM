@@ -869,7 +869,68 @@ namespace Unpasm {
 				List<int[]> O2 = _Out( Ord, Rot );
 				if( Good( O2 ) ) { bGood = true; return O2; }
 			}
+			// Still not: orders drawn at random among those that keep the packets' orders and the first uses, each tried on the
+			// sum first (QuickSum: a few additions) and only one that gives it run through the stripper...
+			if( QuickSum != null && SampleTries > 0 ) {
+				int[] OrdS, RotS;
+				if( _SampleSum( Rng, Good, out OrdS, out RotS ) ) {
+					SampleFound++;
+					bGood = true;
+					LastOrd = OrdS; LastRot = RotS;
+					return _Out( OrdS, RotS );
+				}
+			}
 			return _Out( Ord, Rot );
+		}
+
+		public static Func<List<int[]>, bool> QuickSum;
+		public static int SampleTries = 60000, SampleRuns = 400, SampleFound;
+		bool _SampleSum( Random Rng, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut ) {
+			OrdOut = null; RotOut = null;
+			List<List<int>> Chains = new List<List<int>>();
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			int nC = Chains.Count;
+			int[] At = new int[nC], O = new int[N], Allowed = new int[nC];
+			bool[] abSeen = new bool[MaxV + 2];
+			int nRuns = 0;
+			for( int nTry = 0; nTry < SampleTries && nRuns < SampleRuns; nTry++ ) {
+				Array.Clear( At, 0, nC );
+				Array.Clear( abSeen, 0, abSeen.Length );
+				int nNext = Lo, nLast = -1;
+				// (how far it keeps to the chain it is on: all the ways from run after run to face by face)
+				double fStay = (nTry % 5) * 0.24;
+				bool bDead = false;
+				for( int n = 0; n < N && !bDead; n++ ) {
+					int nAllowed = 0;
+					bool bLastOK = false;
+					for( int c = 0; c < nC; c++ ) {
+						if( At[c] >= Chains[c].Count ) continue;
+						int[] f = F0[Chains[c][At[c]]];
+						int nNew = 0, nLow = int.MaxValue, nHigh = -1;
+						for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { nNew++; if( f[k] < nLow ) nLow = f[k]; if( f[k] > nHigh ) nHigh = f[k]; }
+						if( nNew > 0 && (nLow != nNext || nHigh != nNext + nNew - 1) ) continue;
+						Allowed[nAllowed++] = c;
+						if( c == nLast ) bLastOK = true;
+					}
+					if( nAllowed == 0 ) { bDead = true; break; }
+					int nPick = bLastOK && Rng.NextDouble() < fStay ? nLast : Allowed[Rng.Next( nAllowed )];
+					int id = Chains[nPick][At[nPick]++];
+					O[n] = id;
+					nLast = nPick;
+					for( int k = 0; k < 3; k++ ) if( F0[id][k] >= Lo && !abSeen[F0[id][k]] ) { abSeen[F0[id][k]] = true; nNext++; }
+				}
+				if( bDead ) continue;
+				int[] R2 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				if( !_Valid( O, R2 ) ) continue;
+				List<int[]> Out = _Out( O, R2 );
+				if( !QuickSum( Out ) ) continue;
+				nRuns++;
+				if( !_Eval( O, R2, false ).Solved ) continue;
+				if( Good != null && !Good( Out ) ) continue;
+				OrdOut = (int[])O.Clone(); RotOut = R2;
+				return true;
+			}
+			return false;
 		}
 	}
 }

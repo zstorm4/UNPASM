@@ -4391,6 +4391,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
+				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)

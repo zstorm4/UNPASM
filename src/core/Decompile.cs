@@ -1678,7 +1678,7 @@ namespace Unpasm {
 #endif
 			SegSumLeft++;
 		}
-		public static bool JointSegSum = true, NoDrawSegSum = true;
+		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true;
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
 		static List<int[]> _ForceOrder;
 
@@ -1945,6 +1945,7 @@ namespace Unpasm {
 #endif
 			}
 			// (_ForceOrder: an order found before, only to be written out: _SegmentSum)
+			StripInvert.QuickSum = SampleSum ? Sum : null;
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;

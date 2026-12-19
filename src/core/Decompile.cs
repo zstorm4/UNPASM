@@ -1289,7 +1289,23 @@ namespace Unpasm {
 					}
 				}
 
-				if( SumOrder && Redos.Count > 0 && Mesh.Bones.Count == 0 && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null && Ape.Indices.Count > 0 ) {
+					Vec3 Want = Mesh.Segs[s].Sphere.Pos;
+					List<Vec3> Seq = new List<Vec3>();
+					foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+					float fR = IntelSse.Rcp( (float)Seq.Count );
+					float fX = 0, fY = 0, fZ = 0;
+					foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					Console.WriteLine( "  segdiag: {0} seg {1}: {2} bones in mesh, {3} corners, {4} searched lists; sum {5:R},{6:R},{7:R} want {8:R},{9:R},{10:R} {11}", Mesh.Name, s, Mesh.Bones.Count, Ape.Indices.Count, Redos.Count,
+						(float)(fX * fR), (float)(fY * fR), (float)(fZ * fR), Want.X, Want.Y, Want.Z, (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z ? "RIGHT" : "not" );
+					Vec3 Mn = Ape.Verts[(int)Ape.Indices[0]].Pos, Mx = Mn;
+					foreach( uint i in Ape.Indices ) { Vec3 p = Ape.Verts[(int)i].Pos; Mn.X = Math.Min( Mn.X, p.X ); Mn.Y = Math.Min( Mn.Y, p.Y ); Mn.Z = Math.Min( Mn.Z, p.Z ); Mx.X = Math.Max( Mx.X, p.X ); Mx.Y = Math.Max( Mx.Y, p.Y ); Mx.Z = Math.Max( Mx.Z, p.Z ); }
+					Console.WriteLine( "  segdiag:   box centre {0:R},{1:R},{2:R}; materials: {3}; mesh clusters of the segment: {4}", (float)((float)(Mn.X + Mx.X) * 0.5f), (float)((float)(Mn.Y + Mx.Y) * 0.5f), (float)((float)(Mn.Z + Mx.Z) * 0.5f),
+						string.Join( " ", Ape.Materials.Select( m => m.NumIndices / 3 ) ), string.Join( " ", Mesh.Materials.SelectMany( m => m.Clusters ).Where( c => c.Seg == s ).Select( c => "L" + c.LOD + ":" + Mesh.Triangles( c ).Count ) ) );
+				}
+#endif
+				if( SumOrder && Redos.Count > 0 && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
 				}
@@ -1313,17 +1329,33 @@ namespace Unpasm {
 		// /= is a multiply by fmath_Inv), unless the box's sphere is the smaller.  Where the segment as written doesn't give
 		// the compiled centre, one of its searched display lists has another order than the art's: each in turn is searched
 		// again for an order that gives the segment's sum too (and its material's, as before), and kept if the segment then
-		// comes out right.  Meshes without bones only (model space is the VB's)...
+		// comes out right.  First for meshes without bones only (model space is the VB's); with bones since 12/18, from the
+		// positions the .ape holds (d_chunk01, godm_brid01: the same sum)...
+		// (a material's corners as pasm's segment sum meets them: its triangles in order, then, for a two-sided material, the
+		// back faces pasm makes of them, each from its second corner: v1, v0, v2.  ApeToKongFormat.cpp, "Create backfaces")
+		static void _MtlCorners( ApeSegment Ape, ApeMaterial m, List<Vec3> Out ) {
+			int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
+			for( int k = 0; k < nNum; k++ ) Out.Add( Ape.Verts[(int)Ape.Indices[nFirst + k]].Pos );
+			if( !TwoSidedSegSum || m.Layers.Count == 0 || m.Layers[0].TwoSided == 0 ) return;
+			for( int k = 0; k + 2 < nNum; k += 3 ) {
+				Out.Add( Ape.Verts[(int)Ape.Indices[nFirst + k + 1]].Pos );
+				Out.Add( Ape.Verts[(int)Ape.Indices[nFirst + k]].Pos );
+				Out.Add( Ape.Verts[(int)Ape.Indices[nFirst + k + 2]].Pos );
+			}
+		}
+		public static bool TwoSidedSegSum = true;
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
-			float fR = IntelSse.Rcp( (float)Ape.Indices.Count );
+			List<Vec3> All = new List<Vec3>();
+			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, All );
+			if( All.Count == 0 ) return;
+			float fR = IntelSse.Rcp( (float)All.Count );
 			Func<bool> Right = () => {
 				float fX = 0, fY = 0, fZ = 0;
-				foreach( uint i in Ape.Indices ) {
-					Vec3 p = Ape.Verts[(int)i].Pos;
-					fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
-				}
+				List<Vec3> Seq = new List<Vec3>();
+				foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+				foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
 				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
 			};
 			if( Right() ) return;
@@ -1337,15 +1369,23 @@ namespace Unpasm {
 			if( Want.X == (float)((float)(Min.X + Max.X) * 0.5f) && Want.Y == (float)((float)(Min.Y + Max.Y) * 0.5f) && Want.Z == (float)((float)(Min.Z + Max.Z) * 0.5f) ) return;
 			foreach( _Redo r in Redos ) {
 				int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
+				int nAt = Ape.Materials.IndexOf( r.Mtl );
+				if( nAt < 0 || (TwoSidedSegSum && r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0) ) continue;
 				float fPX = 0, fPY = 0, fPZ = 0;
-				for( int k = 0; k < nFirst; k++ ) {
-					Vec3 p = Ape.Verts[(int)Ape.Indices[k]].Pos;
-					fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z);
-				}
+				List<Vec3> Before = new List<Vec3>();
+				for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
+				foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
 				List<Vec3> After = new List<Vec3>();
-				for( int k = nFirst + nNum; k < Ape.Indices.Count; k++ ) After.Add( Ape.Verts[(int)Ape.Indices[k]].Pos );
+				for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
 				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
 				XbCluster c = r.Cluster;
+				if( Mesh.Bones.Count > 0 ) {
+					// (a mesh with bones: the sum is of the model-space positions the .ape holds, a VB vertex's from the triangles as
+					// they went into the search, which are the cluster's one for one)
+					List<int[]> VBT = Mesh.Triangles( c );
+					if( VBT.Count != r.Orig.Count ) continue;
+					for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
+				}
 				_ExtraSum = Order => {
 					float fX = fPX, fY = fPY, fZ = fPZ;
 					foreach( int[] f in Order ) {
@@ -1540,7 +1580,7 @@ namespace Unpasm {
 		}
 
 		// (StripInvert on; the list's first own vertex from the VB's other lists)
-		public static bool Invert = true, InvertLo = true, SegColl = true;
+		public static bool Invert = true, InvertLo = true, SegColl = true, BonedSegSum = true;
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;

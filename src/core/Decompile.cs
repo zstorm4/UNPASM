@@ -588,8 +588,10 @@ namespace Unpasm {
 			foreach( XbLight x in Mesh.Lights ) {
 				f.Lights.Add( Light( x, x.ParentBone >= 0 && x.ParentBone < Mesh.Bones.Count ? Mesh.Bones[x.ParentBone].Name : "", true ) );
 			}
+			_BoxSides( Mesh );
 			int nCollLOD = DecompileSegments( Mesh, f );
 			sAid = _MeshAid( Mesh, nCollLOD );
+			_afBoxCur = null;
 			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
 			int[] anWritten = BoneOrder.Solve( Mesh );
 			if( anWritten != null ) {
@@ -1280,12 +1282,17 @@ namespace Unpasm {
 						// triangle.  gobccage01: 591,590,588 was written before 588,590,589.  An order that does so already stays)
 						if( CollOnlyPlace ) {
 							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !DrawnVerts.Contains( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
+							// (...and keeps each collision packet's triangles in the packet's order, which is the art's; without that where
+							// no order does both)
+							List<int> Sorted = null, Left = null;
+							for( int nPass = 0; nPass < 2 && (Left == null || Left.Count > 0); nPass++ ) {
 							HashSet<int> In = new HashSet<int>();
-							List<int> Left = new List<int>( Part ), Sorted = new List<int>();
+							Left = new List<int>( Part ); Sorted = new List<int>();
 							int nNextOwn = 0;
 							while( Left.Count > 0 ) {
 								int nPick = -1;
 								foreach( int t in Left ) {
+									if( nPass == 0 && Left.Any( t2 => GT[t2].Tree == GT[t].Tree && GT[t2].Node == GT[t].Node && GT[t2].Packet == GT[t].Packet && GT[t2].Order < GT[t].Order ) ) continue;
 									int n = nNextOwn;
 									bool bOK = true;
 									foreach( int i in new[] { GT[t].Idx[0], GT[t].Idx[2], GT[t].Idx[1] } ) {
@@ -1299,6 +1306,7 @@ namespace Unpasm {
 								foreach( int i in GT[nPick].Idx ) if( !DrawnVerts.Contains( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
 								Left.Remove( nPick );
 								Sorted.Add( nPick );
+							}
 							}
 							if( Left.Count == 0 ) {
 								if( !Sorted.SequenceEqual( Part ) ) CollOnlySorted++;
@@ -2613,6 +2621,60 @@ namespace Unpasm {
 			return string.CompareOrdinal( s2, sMin ) < 0 ? s2 : sMin;
 		}
 
+		// The mesh's box is the lowest and highest of the art's model-space positions (ComputeMeshBoundingBoxFromKongTris), and
+		// several model-space floats can give one bone-space position: a coordinate a few float steps from the box's side is
+		// put on it where the position still compiles to the same bone-space one (godmlite, godtlamp_01, gorm_force4: the
+		// box one step off in one coordinate and nothing else)...
+		public static bool BoxSnap = true;
+		public static int BoxSnapped;
+		static float[] _afBoxCur;		// (the box of the positions as found, min x y z then max; null: no side to put right)
+		static bool[] _abBoxFix;		// (the sides where it is not the mesh's)
+		// Before a mesh's segments: the box its rigid vertices' positions give as they are found, against the mesh's...
+		static void _BoxSides( XbMesh Mesh ) {
+			_afBoxCur = null;
+			if( !BoxSnap || Mesh.GameCube || Mesh.Bones.Count == 0 ) return;
+			int nMisses = ExactMisses, nWide = ExactWide;
+			float[] af = { float.MaxValue, float.MaxValue, float.MaxValue, float.MinValue, float.MinValue, float.MinValue };
+			HashSet<long> Done = new HashSet<long>();
+			Action<int, int, int> Use = ( nSeg, nVB, i ) => {
+				if( !Done.Add( ((long)nSeg << 40) | ((long)nVB << 32) | (uint)i ) ) return;
+				XbSeg Seg = Mesh.Segs[nSeg];
+				Vec3 p = Mesh.GetVertex( nVB, i ).Pos;
+				int nSegBone = Seg.BoneMtxIndex[0] < Mesh.Bones.Count ? Seg.BoneMtxIndex[0] : -1;
+				if( Seg.BoneMtxCount <= 1 && nSegBone >= 0 ) p = _ExactModelPos( Mesh.Bones[nSegBone].BoneToModel, Mesh.Bones[nSegBone].ModelToBone, p );
+				af[0] = Math.Min( af[0], p.X ); af[1] = Math.Min( af[1], p.Y ); af[2] = Math.Min( af[2], p.Z );
+				af[3] = Math.Max( af[3], p.X ); af[4] = Math.Max( af[4], p.Y ); af[5] = Math.Max( af[5], p.Z );
+			};
+			foreach( XbMaterial m in Mesh.Materials ) foreach( XbCluster c in m.Clusters ) foreach( int[] t in Mesh.Triangles( c ) ) foreach( int i in t ) Use( c.Seg, c.VB, i );
+			foreach( XbCollTri t in Mesh.CollTris ) foreach( int i in t.Idx ) Use( t.Seg, t.VB, i );
+			ExactMisses = nMisses; ExactWide = nWide;
+			float[] afBox = { Mesh.BoxMin.X, Mesh.BoxMin.Y, Mesh.BoxMin.Z, Mesh.BoxMax.X, Mesh.BoxMax.Y, Mesh.BoxMax.Z };
+			bool[] ab = new bool[6];
+			bool bAny = false;
+			for( int k = 0; k < 6; k++ ) {
+				if( af[k] == afBox[k] ) continue;
+				// (a few float steps off only: more is another matter, a level of detail's vertices or a dropped triangle's)
+				for( int n = -8; n <= 8; n++ ) if( _StepFloat( af[k], n ) == afBox[k] ) ab[k] = bAny = true;
+			}
+			if( !bAny ) return;
+			_afBoxCur = af;
+			_abBoxFix = ab;
+		}
+		static Vec3 _SnapToBox( XbMesh Mesh, Mtx43 ModelToBone, Vec3 pBone, Vec3 p ) {
+			if( _afBoxCur == null ) return p;
+			float[] af = { p.X, p.Y, p.Z }, afBox = { Mesh.BoxMin.X, Mesh.BoxMin.Y, Mesh.BoxMin.Z, Mesh.BoxMax.X, Mesh.BoxMax.Y, Mesh.BoxMax.Z };
+			for( int k = 0; k < 6; k++ ) {
+				int j = k % 3;
+				// (the vertices that made the side, and any beyond where the mesh's box has it)
+				if( !_abBoxFix[k] || af[j] == afBox[k] || !(af[j] == _afBoxCur[k] || (k < 3 ? af[j] < afBox[k] : af[j] > afBox[k])) ) continue;
+				float[] aq = (float[])af.Clone();
+				aq[j] = afBox[k];
+				Vec3 b = _PasmToBone( ModelToBone, new Vec3( aq[0], aq[1], aq[2] ) );
+				if( b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z ) { af = aq; BoxSnapped++; }
+			}
+			return new Vec3( af[0], af[1], af[2] );
+		}
+
 		// (off: the normals as before 12/18, the plain rotation)
 		public static bool ExactNormals = true;
 		static XbMesh _NormRowsMesh;
@@ -2624,6 +2686,7 @@ namespace Unpasm {
 			if( bRigid && nSegBone >= 0 ) {
 				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
 				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
+				if( BoxSnap && !Mesh.GameCube ) v.Pos = _SnapToBox( Mesh, Mesh.Bones[nSegBone].ModelToBone, x.Pos, v.Pos );
 				v.Norm = _Rotate( m, x.Norm );
 				// Unit again: the Max exporter normalized every normal (DoExport.cpp FNormalize), and a bone matrix with a
 				// little scale in it lengthens it here, which pasm keeps (gocff_asmbl's 1.000122: vertices it then

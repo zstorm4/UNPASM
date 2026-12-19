@@ -468,6 +468,52 @@ namespace Unpasm {
 				_IntroN[id] = n;
 			}
 		}
+		// (off as built: on the 58 meshes wrong only in a sum, t13\sums.txt, 27 lists were gone through, 11 with one order that gives
+		// the list and none that gives the sum too; lmtools meshes --exhaust <faces> turns it on)
+		public static int ExhMaxFaces = 0, ExhMaxLeaves = 150000, ExhMaxMs = 6000, Exhausted;
+		// Every order that keeps each packet's order and brings the vertices in in index order, each run through the stripper;
+		// those that give the compiled strips and list go to SolO / SolR (64 at most).  bWhole: none left untried...
+		void _Exhaust( List<int[]> SolO, List<int[]> SolR, out bool bWhole, out long nLeavesOut ) {
+			List<List<int>> Chains = new List<List<int>>();
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			int[] At = new int[Chains.Count], O = new int[N];
+			bool[] abSeen = new bool[MaxV + 2];
+			long nLeaves = 0, nNodes = 0;
+			bool bCut = false;
+			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
+			Action<int, int> Rec = null;
+			Rec = ( n, nNext ) => {
+				if( bCut ) return;
+				if( n == N ) {
+					nLeaves++;
+					int[] R2 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+					if( !_Valid( O, R2 ) ) return;
+					if( _Eval( O, R2, false ).Solved ) { SolO.Add( (int[])O.Clone() ); SolR.Add( R2 ); if( SolO.Count >= 64 ) bCut = true; }
+					if( nLeaves >= ExhMaxLeaves || W.ElapsedMilliseconds > ExhMaxMs ) bCut = true;
+					return;
+				}
+				if( ++nNodes > ExhMaxLeaves * 20L ) { bCut = true; return; }
+				for( int c = 0; c < Chains.Count && !bCut; c++ ) {
+					if( At[c] >= Chains[c].Count ) continue;
+					int id = Chains[c][At[c]];
+					int[] f = F0[id];
+					// (the vertices it would bring in must be the next ones)
+					int nNew = 0, nLow = int.MaxValue, nHigh = -1;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { nNew++; if( f[k] < nLow ) nLow = f[k]; if( f[k] > nHigh ) nHigh = f[k]; }
+					if( nNew > 0 && (nLow != nNext || nHigh != nNext + nNew - 1) ) continue;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { abSeen[f[k]] = true; }
+					O[n] = id;
+					At[c]++;
+					Rec( n + 1, nNext + nNew );
+					At[c]--;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= nNext && f[k] >= Lo ) abSeen[f[k]] = false;
+				}
+			};
+			Rec( 0, Lo );
+			bWhole = !bCut;
+			nLeavesOut = nLeaves;
+		}
+
 		// A face to another place: alone when the order stays valid so (two faces that bring vertices in may change places when
 		// the later one has the earlier one's too), else with the faces it cannot pass.  RotOut gets the turns; null when neither does...
 		int[] _Shift( int[] Ord, int a, int b, int[] Rot, int[] RotOut ) {
@@ -587,6 +633,25 @@ namespace Unpasm {
 				if( RP.Solved && Good != null && Good( _Out( OrdP, RotP ) ) ) { Cur = RP; Ord = OrdP; Rot = RotP; sFirst += "+"; break; }
 				if( Cur == null || RP.Better( Cur ) ) { Cur = RP; Ord = OrdP; Rot = RotP; }
 				if( aInfo == null && nPolicy == 0 ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
+			}
+			// A small list: every order that keeps the packets' orders and the first uses, run.  Few of them give the compiled
+			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is
+			// asked, is the art's with little doubt...
+			if( aInfo != null && N <= ExhMaxFaces && !(Cur != null && Cur.Solved && sFirst.EndsWith( "+" )) ) {
+				bool bWhole;
+				long nLeaves;
+				List<int[]> SolO = new List<int[]>(), SolR = new List<int[]>();
+				_Exhaust( SolO, SolR, out bWhole, out nLeaves );
+				int nPick = -1;
+				if( Good != null ) { for( int k = 0; k < SolO.Count && nPick < 0; k++ ) if( Good( _Out( SolO[k], SolR[k] ) ) ) nPick = k; }
+				else if( SolO.Count > 0 && (Cur == null || !Cur.Solved || (bWhole && SolO.Count == 1)) ) nPick = 0;
+				sFirst += string.Format( " [all {0}{1} orders: {2} give the list{3}]", nLeaves, bWhole ? "" : "+", SolO.Count, nPick >= 0 ? (Good != null ? ", one the sum" : ", taken") : "" );
+				if( nPick >= 0 ) {
+					Ord = SolO[nPick]; Rot = SolR[nPick];
+					Cur = _Eval( Ord, Rot, true );
+					if( Good != null ) sFirst += "+";
+					Exhausted++;
+				}
 			}
 			First = sFirst;
 			if( Ord == null ) {

@@ -692,6 +692,28 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "vbbits": {
+					// The VB vertices two compiled copies of a mesh differ in by index, at full precision, with the segment of the
+					// first display list that uses each: vbbits <mst a> <mst b> <mesh>...
+					using( Mst MA = new Mst( asArgs[1] ) ) using( Mst MB = new Mst( asArgs[2] ) ) {
+						XbMesh A = XbMesh.Read( MA, MA.Find( asArgs[3] + ".ape" ) ), B = XbMesh.Read( MB, MB.Find( asArgs[3] + ".ape" ) );
+						for( int nVB = 0; nVB < A.VBs.Count && nVB < B.VBs.Count; nVB++ ) {
+							int nDiff = 0;
+							for( int i = 0; i < A.VBs[nVB].VtxCount && i < B.VBs[nVB].VtxCount; i++ ) {
+								XbMesh.Vertex x = A.GetVertex( nVB, i ), y = B.GetVertex( nVB, i );
+								bool bPos = x.Pos.X != y.Pos.X || x.Pos.Y != y.Pos.Y || x.Pos.Z != y.Pos.Z, bNorm = x.Norm.X != y.Norm.X || x.Norm.Y != y.Norm.Y || x.Norm.Z != y.Norm.Z;
+								if( !bPos && !bNorm ) continue;
+								int nSeg = -1;
+								foreach( XbMaterial m in A.Materials ) foreach( XbCluster c in m.Clusters ) if( nSeg < 0 && c.VB == nVB && A.Triangles( c ).Any( t => t.Contains( i ) ) ) nSeg = c.Seg;
+								if( ++nDiff <= 40 ) Console.WriteLine( "vb {0} vtx {1} seg {2}:{3}{4}", nVB, i, nSeg,
+									bPos ? string.Format( " pos {0:R} {1:R} {2:R} | {3:R} {4:R} {5:R}", x.Pos.X, x.Pos.Y, x.Pos.Z, y.Pos.X, y.Pos.Y, y.Pos.Z ) : "",
+									bNorm ? string.Format( " norm {0:R} {1:R} {2:R} | {3:R} {4:R} {5:R}", x.Norm.X, x.Norm.Y, x.Norm.Z, y.Norm.X, y.Norm.Y, y.Norm.Z ) : "" );
+							}
+							Console.WriteLine( "vb {0}: {1} of {2} vertices differ", nVB, nDiff, A.VBs[nVB].VtxCount );
+						}
+					}
+					return 0;
+				}
 				case "trisat": {
 					// Every drawn triangle (and collision triangle) on the given corners, by position to 1e-3, with its winding
 					// against the first's: trisat <mst> <mesh> x,y,z x,y,z x,y,z...
@@ -1976,6 +1998,7 @@ namespace Unpasm {
 						Dictionary<string, XbBone> ByName = new Dictionary<string, XbBone>();
 						foreach( XbBone b in m.Bones ) ByName[b.Name] = b;
 						HashSet<string> Made = new HashSet<string>();
+						List<Tuple<Vec3, Vec3, float[][]>> MadeFrom = new List<Tuple<Vec3, Vec3, float[][]>>();
 						Func<Vec3, string> Bits = v => BitConverter.ToInt32( BitConverter.GetBytes( v.X ), 0 ) + "," + BitConverter.ToInt32( BitConverter.GetBytes( v.Y ), 0 ) + "," + BitConverter.ToInt32( BitConverter.GetBytes( v.Z ), 0 );
 						foreach( ApeSegment Seg in f.Segments ) {
 							foreach( ApeVert v in Seg.Verts ) {
@@ -1983,12 +2006,22 @@ namespace Unpasm {
 								XbBone b;
 								if( nBone < 0 || nBone >= f.Bones.Count || !ByName.TryGetValue( f.Bones[nBone].Name, out b ) ) continue;
 								Made.Add( Bits( PasmNormal.Compile( PasmNormal.Rows( b.BoneToModel ), v.Norm ) ) );
+								MadeFrom.Add( Tuple.Create( PasmNormal.Compile( PasmNormal.Rows( b.BoneToModel ), v.Norm ), v.Norm, PasmNormal.Rows( b.BoneToModel ) ) );
 							}
 						}
 						int nM = 0, nH = 0;
 						for( int nVB = 0; nVB < m.VBs.Count; nVB++ ) {
 							if( m.VBs[nVB].WeightCount > 0 || m.VBs[nVB].OffsetNorm < 0 ) continue;
-							for( int i = 0; i < m.VBs[nVB].VtxCount; i++ ) { nM++; if( Made.Contains( Bits( m.GetVertex( nVB, i ).Norm ) ) ) nH++; }
+							for( int i = 0; i < m.VBs[nVB].VtxCount; i++ ) {
+								nM++;
+								Vec3 nC = m.GetVertex( nVB, i ).Norm;
+								if( Made.Contains( Bits( nC ) ) ) { nH++; continue; }
+								if( Environment.GetEnvironmentVariable( "UNPASM_NORMEMUDIAG" ) == null ) continue;
+								// (the emulated normal nearest to it, its source and its rows)
+								var Near = MadeFrom.OrderBy( t => Math.Abs( (double)t.Item1.X - nC.X ) + Math.Abs( (double)t.Item1.Y - nC.Y ) + Math.Abs( (double)t.Item1.Z - nC.Z ) ).First();
+								Console.WriteLine( "    vtx {0}: pasm {1:R} {2:R} {3:R} emulated {4:R} {5:R} {6:R} from {7:R} {8:R} {9:R} rows {10}", i, nC.X, nC.Y, nC.Z, Near.Item1.X, Near.Item1.Y, Near.Item1.Z, Near.Item2.X, Near.Item2.Y, Near.Item2.Z,
+									string.Join( " / ", Near.Item3.Select( r => string.Format( "{0:R} {1:R} {2:R}", r[0], r[1], r[2] ) ) ) );
+							}
 						}
 						nAll += nM; nHit += nH; nMeshesAll++;
 						if( nM == nH ) nMeshes++; else if( asArgs.Length > 3 || nMeshesAll - nMeshes <= 12 ) Console.WriteLine( "  {0}: {1} of {2}", sName, nH, nM );
@@ -4292,7 +4325,7 @@ namespace Unpasm {
 				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten,
 				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone,
 				Decompile.SegSumSolved, Decompile.SegSumLeft,
-				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft };
+				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft, StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun, StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -4304,6 +4337,10 @@ namespace Unpasm {
 			if( a.Length > 31 ) { Decompile.SumNudged += a[24]; Decompile.SumNudgeLeft += a[25]; Decompile.SegBoxFixed += a[26]; Decompile.CollOnlyPlaced += a[27]; Decompile.CollOnlySorted += a[28]; Decompile.BoxSnapped += a[29]; StripInvert.SampleFound += a[30]; StripOrder.DupSolved += a[31]; }
 			if( a.Length > 32 ) StripInvert.NearFound += a[32];
 			if( a.Length > 34 ) { Decompile.MultiSumSolved += a[33]; Decompile.MultiSumLeft += a[34]; }
+			if( a.Length > 38 ) { StripInvert.BandFound += a[35]; StripInvert.BandTried += a[36]; StripInvert.BandNoSum += a[37]; StripInvert.BandNoRun += a[38]; }
+			if( a.Length > 40 ) { StripInvert.TurnFound += a[39]; StripInvert.TurnTried += a[40]; }
+			if( a.Length > 41 ) StripInvert.SweepFound += a[41];
+			if( a.Length > 42 ) StripInvert.SweepSolved += a[42];
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -4400,6 +4437,15 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }
 				if( asArgs[i] == "--nonearsum" ) { StripInvert.NearTries = 0; continue; }
+				if( asArgs[i] == "--nobandsum" ) { StripInvert.BandSum = false; continue; }
+				if( asArgs[i] == "--noturnsum" ) { StripInvert.TurnSum = false; continue; }
+				if( asArgs[i] == "--turnsum" ) { StripInvert.TurnSum = true; continue; }
+				if( asArgs[i] == "--nobandearly" ) { StripInvert.BandEarly = false; continue; }
+				if( asArgs[i] == "--nobandpoly" ) { StripInvert.BandPoly = false; continue; }
+				if( asArgs[i] == "--nobandsweep" ) { StripInvert.BandSweep = false; continue; }
+				if( asArgs[i] == "--nosweepstart" ) { StripInvert.SweepStart = false; continue; }
+				if( asArgs[i] == "--bandwidth" && i + 1 < asArgs.Length ) { StripInvert.BandWidth = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--bandstates" && i + 1 < asArgs.Length ) { StripInvert.BandStates = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--nomultisum" ) { Decompile.MultiSum = false; continue; }
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
@@ -4649,6 +4695,8 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: rigid segments' sphere centres by positions moved a float step: {0} put right, {1} not; boxes: {2} segments' sides put right", Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed );
 			Console.WriteLine( "unpasm: materials of several display lists whose sum the orders did not give: {0} put right by a list searched again, {1} not", Decompile.MultiSumSolved, Decompile.MultiSumLeft );
 			Console.WriteLine( "unpasm: undrawn collision materials: {0} placed by their vertices, {1} put in order; {2} vertices put on a box's side; sums by orders drawn at random: {3}, by one move: {5}; lists solved with repeats apart: {4}", Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound );
+			Console.WriteLine( "unpasm: sums by every order near a right one: {0} lists found of {1} tried ({2} where no sum of the list can end at the value, {3} where no order stays near enough)", StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun );
+			Console.WriteLine( "unpasm: sums by the faces' turns alone: {0} lists found of {1} tried; by the order of a sweep: {2}; unsolved lists solved from a sweep order: {3}", StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );
 			return nFailed > 0 ? 2 : 0;

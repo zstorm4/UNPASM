@@ -1448,6 +1448,7 @@ namespace Unpasm {
 			public ApeMaterial Mtl;
 		}
 		static Func<List<int[]>, bool> _ExtraSum;
+		static StripInvert.SumSpec _ExtraSpec, _SegCheckSpec;
 		class _SegCtx { public int Seg; public ApeSegment Ape; public List<_Redo> Redos; }
 		static List<_SegCtx> _SegCtxs = new List<_SegCtx>();
 		public static int MultiSumSolved, MultiSumLeft;
@@ -1476,6 +1477,7 @@ namespace Unpasm {
 			// (the model-space positions the .ape holds now, a VB vertex's from the triangles as they went into the search)
 			for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
 			Vec3[] aAfter = After.ToArray();
+			_SegCheckSpec = new StripInvert.SumSpec { PosOf = i => { Vec3 p; if( Pos.TryGetValue( i, out p ) ) return p; return null; }, SX = fPX, SY = fPY, SZ = fPZ, After = aAfter, Mul = fR, Want = Want, What = "seg" };
 			return Order => {
 				float fX = fPX, fY = fPY, fZ = fPZ;
 				foreach( int[] f in Order ) {
@@ -1506,11 +1508,12 @@ namespace Unpasm {
 						List<int[]> WasOrder;
 						_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
 						_ExtraSum = bNow ? Check : ( Order => true );
+						_ExtraSpec = bNow ? _SegCheckSpec : null;
 						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
 						s_bMaterialPass = true;
 						bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
 						s_bMaterialPass = false;
-						_ExtraSum = null;
+						_ExtraSum = null; _ExtraSpec = null;
 						ApartTris.Clear();
 						if( bOK && T2.Count * 3 == nNum && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
 							for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) x.Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
@@ -1643,6 +1646,41 @@ namespace Unpasm {
 					afC[j] = fC;
 				}
 			}
+			// (...and where one axis alone cannot move, a bone turned against the model's axes: a vertex to another of the
+			// positions within two steps on each axis that give its bone-space position, kept while the three centres together
+			// come no further off.  godm_tank01's segment 0: no single step held)
+			if( afC[0] != afWant[0] || afC[1] != afWant[1] || afC[2] != afWant[2] ) {
+				double[] afUlp = { _Ulp( afWant[0] ), _Ulp( afWant[1] ), _Ulp( afWant[2] ) };
+				Func<double> Err = () => Math.Abs( (double)afC[0] - afWant[0] ) / afUlp[0] + Math.Abs( (double)afC[1] - afWant[1] ) / afUlp[1] + Math.Abs( (double)afC[2] - afWant[2] ) / afUlp[2];
+				int[] anFree = anUsed.Where( i => P[i][0] != afMin[0] && P[i][0] != afMax[0] && P[i][1] != afMin[1] && P[i][1] != afMax[1] && P[i][2] != afMin[2] && P[i][2] != afMax[2] ).ToArray();
+				float[][][] Alt = new float[Ape.Verts.Count][][];
+				double fE = Err();
+				for( int nTry = 0; nTry < 30000 && fE != 0 && anFree.Length > 0; nTry++ ) {
+					int i = anFree[Rng.Next( anFree.Length )];
+					if( Alt[i] == null ) {
+						List<float[]> L = new List<float[]>();
+						for( int dx = -2; dx <= 2; dx++ ) for( int dy = -2; dy <= 2; dy++ ) for( int dz = -2; dz <= 2; dz++ ) {
+							float[] q = { _StepFloat( P[i][0], dx ), _StepFloat( P[i][1], dy ), _StepFloat( P[i][2], dz ) };
+							if( q[0] <= afMin[0] || q[0] >= afMax[0] || q[1] <= afMin[1] || q[1] >= afMax[1] || q[2] <= afMin[2] || q[2] >= afMax[2] ) continue;
+							Vec3 b = _PasmToBone( M2B, new Vec3( q[0], q[1], q[2] ) );
+							if( b.X == aBone[i].X && b.Y == aBone[i].Y && b.Z == aBone[i].Z ) L.Add( q );
+						}
+						Alt[i] = L.ToArray();
+					}
+					if( Alt[i].Length < 2 ) continue;
+					float[] Old = P[i], New = Alt[i][Rng.Next( Alt[i].Length )];
+					if( New[0] == Old[0] && New[1] == Old[1] && New[2] == Old[2] ) continue;
+					float[] afOldC = (float[])afC.Clone();
+					P[i] = New;
+					for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] ) afC[j] = Centre( j );
+					double fNewE = Err();
+					if( fNewE > fE ) { P[i] = Old; afC = afOldC; continue; }
+					fE = fNewE;
+				}
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  nudge: {0} seg {1}: {2} corners, {3} vertices; centre {4:R},{5:R},{6:R} want {7:R},{8:R},{9:R}", Mesh.Name, s, anSeq.Length, anUsed.Length, afC[0], afC[1], afC[2], afWant[0], afWant[1], afWant[2] );
+#endif
 			if( afC[0] != afWant[0] || afC[1] != afWant[1] || afC[2] != afWant[2] ) { SumNudgeLeft++; return; }
 			foreach( int i in anUsed ) Ape.Verts[i].Pos = new Vec3( P[i][0], P[i][1], P[i][2] );
 			SumNudged++;
@@ -1718,6 +1756,7 @@ namespace Unpasm {
 					if( VBT.Count != r.Orig.Count ) continue;
 					for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
 				}
+				_ExtraSpec = new StripInvert.SumSpec { PosOf = i => { Vec3 p; if( !Pos.TryGetValue( i, out p ) ) Pos[i] = p = Mesh.GetVertex( c.VB, i ).Pos; return p; }, SX = fPX, SY = fPY, SZ = fPZ, After = After.ToArray(), Mul = fR, Want = Want, What = "seg" };
 				_ExtraSum = Order => {
 					float fX = fPX, fY = fPY, fZ = fPZ;
 					foreach( int[] f in Order ) {
@@ -1736,7 +1775,7 @@ namespace Unpasm {
 				};
 				List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
 				bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
-				_ExtraSum = null;
+				_ExtraSum = null; _ExtraSpec = null;
 				ApartTris.Clear();
 				if( Cands.Count > 0 ) { CandRedo.Add( r ); CandOrders.Add( Cands ); CandPos.Add( Pos ); }
 				if( !bOK || T2.Count * 3 != nNum ) continue;
@@ -2120,6 +2159,7 @@ namespace Unpasm {
 			// (whether an order gives the material's stored average position: for a material of this one display list, where
 			// the position is the corners' sum and not the box's centre: MLMaterial::CalculateBoundingSphere)
 			Func<List<int[]>, bool> Sum = null;
+			StripInvert.SumSpec OwnSpec = null;
 			XbMaterial MtlOf = Mesh.Materials.FirstOrDefault( m => m.Clusters.Contains( Cluster ) );
 			if( StripOrder.FirstUseWanted && SumOrder && MtlOf != null && MtlOf.Clusters.Count == 1 && !abFlip.Any( b => b ) ) {
 				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
@@ -2132,6 +2172,7 @@ namespace Unpasm {
 				Vec3 Avg = MtlOf.AveragePos;
 				bool bBox = Avg.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Avg.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Avg.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
 				float fInv = (float)(1f / (float)(VBTris.Count * 3));
+				if( !bBox ) OwnSpec = new StripInvert.SumSpec { PosOf = i => { Vec3 p; if( Pos.TryGetValue( i, out p ) ) return p; return null; }, Mul = fInv, Want = Avg, What = "mtl" };
 				if( !bBox ) Sum = Order => {
 					float fX = 0, fY = 0, fZ = 0;
 					foreach( int[] f in Order ) {
@@ -2171,6 +2212,7 @@ namespace Unpasm {
 					float fBX = 0, fBY = 0, fBZ = 0;
 					foreach( Vec3 p in Before ) { fBX = (float)(fBX + p.X); fBY = (float)(fBY + p.Y); fBZ = (float)(fBZ + p.Z); }
 					Vec3[] aAfter = After.ToArray();
+					if( !bBox ) OwnSpec = new StripInvert.SumSpec { PosOf = i => { Vec3 p; if( Pos.TryGetValue( i, out p ) ) return p; return null; }, SX = fBX, SY = fBY, SZ = fBZ, After = aAfter, Mul = fInv, Want = Avg, What = "mtls" };
 					if( !bBox ) Sum = Order => {
 						float fX = fBX, fY = fBY, fZ = fBZ;
 						foreach( int[] f in Order ) {
@@ -2211,6 +2253,13 @@ namespace Unpasm {
 			}
 			// (_ForceOrder: an order found before, only to be written out: _SegmentSum)
 			StripInvert.QuickSum = SampleSum ? Sum : null;
+			StripInvert.Specs = null;
+			StripInvert.PosOf = i => i >= 0 && i < Mesh.VBs[Cluster.VB].VtxCount ? (Vec3?)Mesh.GetVertex( Cluster.VB, i ).Pos : null;
+			if( SampleSum && Sum != null ) {
+				StripInvert.Specs = new List<StripInvert.SumSpec>();
+				if( OwnSpec != null ) StripInvert.Specs.Add( OwnSpec );
+				if( _ExtraSum != null && _ExtraSpec != null ) StripInvert.Specs.Add( _ExtraSpec );
+			}
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;

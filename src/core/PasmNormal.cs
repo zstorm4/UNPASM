@@ -56,7 +56,18 @@ namespace Unpasm {
 
 		// (the x87's sums carried wider than a double: three exact products added without rounding between them, to the
 		// nearest double once; what a 64-bit precision control gives but for a tie)
+		// (on since b60: pasm's x87 runs at 64-bit precision.  With sums rounded to a double between the additions 25 normals
+		// of gocf_gurn01, gom_fanbox1, gorm_ldcrt and godt_twheel had no source at all, normals along a bone's axis whose two
+		// small components are what is left of products that cancel; with the wide sums every one of them has.
+		// UNPASM_NORMNARROW=1 gives the old sums)
 		public static bool Wide = Environment.GetEnvironmentVariable( "UNPASM_NORMWIDE" ) != null;
+		// The order of each product's two additions, a digit a component (_Dot).  122 since b61: against what pasm made of
+		// unpasm's own sources (`lmtools normemu t14\p21 raw_r59n`) 396,004 of 396,071 normals, where every component as
+		// (a + b) + c gave 395,965 and the exact sum (Wide) 394,898.  It shows where two products cancel and the third is
+		// what is left: a normal along a bone's axis (gom_fanbox1, godt_twheel, gocf_gurn01, gorm_ldcrt had 25 normals with
+		// no source at all under (a + b) + c).  UNPASM_NORMORDER=<digits> for another, 0 for the old...
+		public static int Order = _EnvInt( "UNPASM_NORMORDER", 122 );
+		static int _EnvInt( string s, int nDefault ) { int n; return int.TryParse( Environment.GetEnvironmentVariable( s ), out n ) ? n : nDefault; }
 		static double _Sum3( double a, double b, double c ) {
 			if( !Wide ) return a + b + c;
 			double s1 = a + b, t = s1 - a, e1 = (a - (s1 - t)) + (b - t);
@@ -64,11 +75,18 @@ namespace Unpasm {
 			return s2 + (e1 + e2);
 		}
 
+		// (a row's product by the order of its two additions: 0 (a + b) + c, 1 a + (b + c), 2 (a + c) + b)
+		static float _Dot( float[] r, Vec3 n, int nOrder ) {
+			double a = (double)r[0] * n.X, b = (double)r[1] * n.Y, c = (double)r[2] * n.Z;
+			return nOrder == 1 ? (float)(a + (b + c)) : nOrder == 2 ? (float)((a + c) + b) : (float)((a + b) + c);
+		}
+
 		// MultDir of the transposed rows: each component a row's dot product with the normal...
 		static Vec3 _Dir( float[][] aRows, Vec3 n ) {
 			if( Wide ) return new Vec3( (float)_Sum3( (double)aRows[0][0] * n.X, (double)aRows[0][1] * n.Y, (double)aRows[0][2] * n.Z ),
 							 (float)_Sum3( (double)aRows[1][0] * n.X, (double)aRows[1][1] * n.Y, (double)aRows[1][2] * n.Z ),
 							 (float)_Sum3( (double)aRows[2][0] * n.X, (double)aRows[2][1] * n.Y, (double)aRows[2][2] * n.Z ) );
+			if( Order != 0 ) return new Vec3( _Dot( aRows[0], n, Order / 100 ), _Dot( aRows[1], n, Order / 10 % 10 ), _Dot( aRows[2], n, Order % 10 ) );
 			return new Vec3( (float)((double)aRows[0][0] * n.X + (double)aRows[0][1] * n.Y + (double)aRows[0][2] * n.Z),
 							 (float)((double)aRows[1][0] * n.X + (double)aRows[1][1] * n.Y + (double)aRows[1][2] * n.Z),
 							 (float)((double)aRows[2][0] * n.X + (double)aRows[2][1] * n.Y + (double)aRows[2][2] * n.Z) );
@@ -78,6 +96,111 @@ namespace Unpasm {
 			Vec3 v = _Dir( aRows, n );
 			float fInv = IntelSse.Rsqrt( (float)((double)v.X * v.X + (double)v.Y * v.Y + (double)v.Z * v.Z) );
 			return new Vec3( v.X * fInv, v.Y * fInv, v.Z * fInv );
+		}
+
+		// The last search: every vector pasm can have had before the last multiply (each component a float that the table
+		// value multiplies to the compiled one, the length one the table gives that value for), then the normals round the
+		// rows' inverse of it whose three products are exactly that vector.  nBox float steps each way; a component far
+		// smaller than the others is solved from each row instead...
+		public static int WideBox = 20, WideFound;
+		public static bool WideSearch( float[][] aRows, Vec3 nBone, out Vec3 qOut, bool bDiag = false ) {
+			qOut = nBone;
+			double[,] R = new double[3, 3], Ri = new double[3, 3];
+			for( int i = 0; i < 3; i++ ) for( int j = 0; j < 3; j++ ) R[i, j] = aRows[i][j];
+			double fDet = R[0, 0] * (R[1, 1] * R[2, 2] - R[1, 2] * R[2, 1]) - R[0, 1] * (R[1, 0] * R[2, 2] - R[1, 2] * R[2, 0]) + R[0, 2] * (R[1, 0] * R[2, 1] - R[1, 1] * R[2, 0]);
+			if( fDet == 0 ) return false;
+			for( int i = 0; i < 3; i++ ) {
+				for( int j = 0; j < 3; j++ ) {
+					int a = (j + 1) % 3, b = (j + 2) % 3, c2 = (i + 1) % 3, d = (i + 2) % 3;
+					Ri[i, j] = (R[a, c2] * R[b, d] - R[a, d] * R[b, c2]) / fDet;
+				}
+			}
+			double fLen2 = (double)nBone.X * nBone.X + (double)nBone.Y * nBone.Y + (double)nBone.Z * nBone.Z;
+			System.Collections.Generic.List<float> Table = new System.Collections.Generic.List<float>();
+			for( double f = 0.997; f <= 1.003; f += 0.0001 ) { float t = IntelSse.Rsqrt( (float)(fLen2 * f) ); if( !Table.Contains( t ) ) Table.Add( t ); }
+			float[] afW = { nBone.X, nBone.Y, nBone.Z };
+			int nVecs = 0;
+			foreach( float fInv in Table ) {
+				System.Collections.Generic.List<float>[] Cand = new System.Collections.Generic.List<float>[3];
+				for( int i = 0; i < 3; i++ ) {
+					Cand[i] = new System.Collections.Generic.List<float>();
+					float f0 = (float)((double)afW[i] / fInv);
+					for( int d = -4; d <= 4; d++ ) { float f = _Step( f0, d ); if( (float)(f * fInv) == afW[i] && !Cand[i].Contains( f ) ) Cand[i].Add( f ); }
+				}
+				foreach( float vx in Cand[0] ) foreach( float vy in Cand[1] ) foreach( float vz in Cand[2] ) {
+					if( IntelSse.Rsqrt( (float)((double)vx * vx + (double)vy * vy + (double)vz * vz) ) != fInv ) continue;
+					nVecs++;
+					double[] v = { vx, vy, vz };
+					Vec3 vWant = new Vec3( vx, vy, vz );
+					Vec3 c = new Vec3( (float)(Ri[0, 0] * v[0] + Ri[0, 1] * v[1] + Ri[0, 2] * v[2]), (float)(Ri[1, 0] * v[0] + Ri[1, 1] * v[1] + Ri[1, 2] * v[2]), (float)(Ri[2, 0] * v[0] + Ri[2, 1] * v[1] + Ri[2, 2] * v[2]) );
+					for( int nRange = 0; nRange <= WideBox; nRange++ ) {
+						for( int dx = -nRange; dx <= nRange; dx++ ) {
+							for( int dy = -nRange; dy <= nRange; dy++ ) {
+								for( int dz = -nRange; dz <= nRange; dz++ ) {
+									if( Math.Max( Math.Abs( dx ), Math.Max( Math.Abs( dy ), Math.Abs( dz ) ) ) != nRange ) continue;
+									Vec3 q = new Vec3( _Step( c.X, dx ), _Step( c.Y, dy ), _Step( c.Z, dz ) );
+									if( _Same( _Dir( aRows, q ), vWant ) && _Same( Compile( aRows, q ), nBone ) ) { qOut = q; WideFound++; if( bDiag ) Console.WriteLine( "  wide: found at range {0}, table {1:R}, {2} vectors tried", nRange, fInv, nVecs ); return true; }
+								}
+							}
+						}
+					}
+					// (two components stepped, the third from each row)
+					float[] ac = { c.X, c.Y, c.Z };
+					for( int j = 0; j < 3; j++ ) {
+						int a = (j + 1) % 3, b = (j + 2) % 3;
+						for( int i = 0; i < 3; i++ ) {
+							if( Math.Abs( R[i, j] ) < 1e-3 ) continue;
+							for( int da = -WideBox * 3; da <= WideBox * 3; da++ ) {
+								for( int db = -WideBox * 3; db <= WideBox * 3; db++ ) {
+									float[] q = { ac[0], ac[1], ac[2] };
+									q[a] = _Step( q[a], da ); q[b] = _Step( q[b], db );
+									float fJ = (float)((v[i] - R[i, a] * q[a] - R[i, b] * q[b]) / R[i, j]);
+									for( int dj = -2; dj <= 2; dj++ ) {
+										q[j] = _Step( fJ, dj );
+										Vec3 qv = new Vec3( q[0], q[1], q[2] );
+										if( _Same( _Dir( aRows, qv ), vWant ) && _Same( Compile( aRows, qv ), nBone ) ) { qOut = qv; WideFound++; if( bDiag ) Console.WriteLine( "  wide: found by a solved component, table {0:R}, {1} vectors tried", fInv, nVecs ); return true; }
+									}
+								}
+							}
+						}
+					}
+					// (two components far smaller than the third, a normal along a bone's axis: one stepped, the second from a
+					// row with the third as it stands, the third from another row with both, the second once more)
+					for( int j1 = 0; j1 < 3; j1++ ) {
+						for( int nSwap = 0; nSwap < 2; nSwap++ ) {
+							int j2 = (j1 + 1 + nSwap) % 3, j3 = (j1 + 2 - nSwap) % 3;
+							for( int i2 = 0; i2 < 3; i2++ ) {
+								if( Math.Abs( R[i2, j2] ) < 1e-3 ) continue;
+								for( int i3 = 0; i3 < 3; i3++ ) {
+									if( i3 == i2 || Math.Abs( R[i3, j3] ) < 1e-3 ) continue;
+									for( int d1 = -WideBox; d1 <= WideBox; d1++ ) {
+										float[] q = { ac[0], ac[1], ac[2] };
+										q[j1] = _Step( q[j1], d1 );
+										float f2 = (float)((v[i2] - R[i2, j1] * q[j1] - R[i2, j3] * q[j3]) / R[i2, j2]);
+										for( int d2 = -2; d2 <= 2; d2++ ) {
+											q[j2] = _Step( f2, d2 );
+											float f3 = (float)((v[i3] - R[i3, j1] * q[j1] - R[i3, j2] * q[j2]) / R[i3, j3]);
+											for( int d3 = -2; d3 <= 2; d3++ ) {
+												q[j3] = _Step( f3, d3 );
+												float fKeep = q[j2];
+												float f2b = (float)((v[i2] - R[i2, j1] * q[j1] - R[i2, j3] * q[j3]) / R[i2, j2]);
+												for( int d4 = -2; d4 <= 1; d4++ ) {
+													q[j2] = d4 == -2 ? fKeep : _Step( f2b, d4 );
+													Vec3 qv = new Vec3( q[0], q[1], q[2] );
+													if( _Same( _Dir( aRows, qv ), vWant ) && _Same( Compile( aRows, qv ), nBone ) ) { qOut = qv; WideFound++; if( bDiag ) Console.WriteLine( "  wide: found by two solved components, table {0:R}, {1} vectors tried", fInv, nVecs ); return true; }
+												}
+												q[j2] = fKeep;
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if( bDiag ) Console.WriteLine( "  wide: none; {0} table values, {1} vectors", Table.Count, nVecs );
+			return false;
 		}
 
 		static bool _Same( Vec3 a, Vec3 b ) {
@@ -257,6 +380,10 @@ namespace Unpasm {
 					aRows[0][0], aRows[0][1], aRows[0][2], aRows[1][0], aRows[1][1], aRows[1][2], aRows[2][0], aRows[2][1], aRows[2][2], afLen2[0], afLen2[1], afLen2[2] );
 			}
 #endif
+			if( !s_bFine ) {
+				Vec3 qWide;
+				if( WideBox > 0 && WideSearch( aRows, nBone, out qWide, Environment.GetEnvironmentVariable( "UNPASM_NORMDIAG" ) != null ) ) { bFound = true; Exact++; return qWide; }
+			}
 			Missed++;
 			bFound = false;
 			return nPlain;

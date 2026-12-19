@@ -581,6 +581,10 @@ namespace Unpasm {
 		}
 
 		public string Note = "", First = "";
+		public static bool SweepStart = true;
+		public static int SweepSolved;
+		public static Func<int, Vec3?> PosOf;		// (a VB vertex's position, for _Partners)
+		bool m_bSweepStart;
 
 		// ListFaces, StripFaces: the compiled list (strip faces as drawn); TargetStrips: the compiled strips' indices; nLo: the
 		// first vertex of the VB the list brought in; aInfo: each face's collision triangle or null (ListFaces, then StripFaces).
@@ -591,6 +595,14 @@ namespace Unpasm {
 			Tried++;
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 			sNote = s.Note;
+			// (not solved: once more from the orders a sweep over the mesh gives, the order a modeller's mesh most likely had)
+			if( R == null && SweepStart && PosOf != null ) {
+				StripInvert s2 = new StripInvert();
+				s2.m_bSweepStart = true;
+				bool bGood2;
+				List<int[]> R2 = s2._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood2 );
+				if( R2 != null ) { R = R2; bGood = bGood2; sNote = s2.Note + " [from a sweep order]"; SweepSolved++; }
+			}
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
 			return R;
@@ -646,13 +658,17 @@ namespace Unpasm {
 			string sFirst = "";
 			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
 				int[] RotP = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
-				int[] OrdP = nPolicy == 4 ? _FirstOrder( RotP, true ) : _RunOrder( RotP, nPolicy );
+				int[] OrdP;
+				if( m_bSweepStart ) {
+					if( nPolicy == 4 ) break;
+					OrdP = _SweepOrder( out RotP, (nPolicy & 1) == 0, (nPolicy & 2) != 0 );
+				} else OrdP = nPolicy == 4 ? _FirstOrder( RotP, true ) : _RunOrder( RotP, nPolicy );
 				if( OrdP == null || !_Valid( OrdP, RotP ) ) { sFirst += " -"; continue; }
 				Res RP = _Eval( OrdP, RotP, true );
 				sFirst += " " + (RP.Solved ? "ok" : RP.Bad + "/" + RP.Rounds);
 				if( RP.Solved && Good != null && Good( _Out( OrdP, RotP ) ) ) { Cur = RP; Ord = OrdP; Rot = RotP; sFirst += "+"; break; }
 				if( Cur == null || RP.Better( Cur ) ) { Cur = RP; Ord = OrdP; Rot = RotP; }
-				if( aInfo == null && nPolicy == 0 ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
+				if( aInfo == null && nPolicy == 0 && !m_bSweepStart ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
 			}
 			// A small list: every order that keeps the packets' orders and the first uses, run.  Few of them give the compiled
 			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is
@@ -893,6 +909,9 @@ namespace Unpasm {
 			// ...and nearer by: of the order that is right so far, each one move away (a face to another place, or turned where
 			// nothing says from which corner it went in), tried on the sum first and only then run; a step on among the orders
 			// that run the same, and again...
+			// (the draws below are the sampler's own, from where the walk above left the generator: what the near search
+			// draws must not change what the sampler finds.  godm_tank01's segment 0 was lost that way)
+			Random RngSample = _CloneRng( Rng );
 			if( QuickSum != null && NearTries > 0 ) {
 				int nRuns = 0;
 				for( int nStep = 0; nStep < NearSteps && nRuns < NearRuns && Watch.ElapsedMilliseconds < MaxMs * 3; nStep++ ) {
@@ -940,11 +959,70 @@ namespace Unpasm {
 			// sum first (QuickSum: a few additions) and only one that gives it run through the stripper...
 			if( QuickSum != null && SampleTries > 0 ) {
 				int[] OrdS, RotS;
-				if( _SampleSum( Rng, Good, out OrdS, out RotS ) ) {
+				if( _SampleSum( RngSample, Good, out OrdS, out RotS ) ) {
 					SampleFound++;
 					bGood = true;
 					LastOrd = OrdS; LastRot = RotS;
 					return _Out( OrdS, RotS );
+				}
+			}
+			// Still not: every order near the right ones at once (_BandSum)...
+			if( QuickSum != null && BandSum && Specs != null && Specs.Count > 0 ) {
+				int[] OrdB, RotB;
+				// (first the order a sweep over the mesh gives, polygon by polygon: _SweepOrder)
+				bool bBand = false;
+				OrdB = RotB = null;
+				if( BandSweep ) {
+					// (four ways; each with the faces turned by class first, then the wider search from each)
+					List<int[]> SwO = new List<int[]>(), SwR = new List<int[]>();
+					for( int nWay = 0; nWay < 4 && !bBand; nWay++ ) {
+						int[] RotS;
+						int[] OrdS = _SweepOrder( out RotS, (nWay & 1) == 0, (nWay & 2) != 0 );
+						if( OrdS == null || SwO.Any( o => o.SequenceEqual( OrdS ) ) ) continue;
+						SwO.Add( OrdS ); SwR.Add( RotS );
+						int[] RotC;
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) == "2" ) Console.WriteLine( "    sweep: order {0}: {1}", nWay, string.Join( " ", OrdS.Select( id => string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => F0[id][(RotS[id] + k) % 3] ) ) ) ) );
+#endif
+						if( _ClassTurns( OrdS, RotS, Good, out RotC ) ) { OrdB = OrdS; RotB = RotC; bBand = true; SweepFound++; }
+					}
+					for( int n = 0; n < SwO.Count && !bBand; n++ ) bBand = _BandSum( SwO[n], SwR[n], Good, out OrdB, out RotB );
+				}
+				bBand = bBand || _BandSum( OrdF, RotF, Good, out OrdB, out RotB ) || (!Ord.SequenceEqual( OrdF ) && _BandSum( Ord, Rot, Good, out OrdB, out RotB ));
+				if( !bBand && BandEarly ) {
+					// (and near the order a modeller's mesh more likely had: each face as soon as its vertices are all in)
+					int[] RotE;
+					int[] OrdE = _Earliest( OrdF, RotF, out RotE );
+					if( OrdE != null && !OrdE.SequenceEqual( OrdF ) && !OrdE.SequenceEqual( Ord ) ) bBand = _BandSum( OrdE, RotE, Good, out OrdB, out RotB );
+					// (...but not before the other triangle of its polygon: a ring's last quad has its vertices in from the start)
+					if( !bBand && BandPoly ) {
+						int[] RotP;
+						int[] OrdP = _Earliest( OrdF, RotF, out RotP, true );
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) == "2" ) {
+							int[] anPt = _Partners();
+							Console.WriteLine( "    band: polygon order {0}: {1}", OrdP == null ? "none" : OrdE != null && OrdP.SequenceEqual( OrdE ) ? "the earliest" : "", OrdP == null ? "" : string.Join( " ", OrdP.Select( id => string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => F0[id][(RotP[id] + k) % 3] ) ) + (anPt != null && anPt[id] >= 0 ? "~" + F0[anPt[id]].Sum() : "") ) ) );
+							if( OrdE != null ) Console.WriteLine( "    band: earliest order: {0}", string.Join( " ", OrdE.Select( id => string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => F0[id][(RotE[id] + k) % 3] ) ) ) ) );
+						}
+#endif
+						if( OrdP != null && !OrdP.SequenceEqual( OrdF ) && !OrdP.SequenceEqual( Ord ) && (OrdE == null || !OrdP.SequenceEqual( OrdE )) ) bBand = _BandSum( OrdP, RotP, Good, out OrdB, out RotB );
+					}
+				}
+				if( bBand ) {
+					BandFound++;
+					bGood = true;
+					LastOrd = OrdB; LastRot = RotB;
+					return _Out( OrdB, RotB );
+				}
+			}
+			// ...and the order as it is with its free faces turned (_TurnSum)
+			if( QuickSum != null && TurnSum && Specs != null && Specs.Count > 0 ) {
+				int[] RotT;
+				if( _TurnSum( OrdF, RotF, Good, out RotT ) ) {
+					TurnFound++;
+					bGood = true;
+					LastOrd = OrdF; LastRot = RotT;
+					return _Out( OrdF, RotT );
 				}
 			}
 			// (FirstOnFail: nothing gives the sum, and then the first order found stands, not the one the walks ended on)
@@ -953,6 +1031,909 @@ namespace Unpasm {
 		}
 
 		public static bool FirstOnFail;
+
+		// A sum an order is held to, taken apart: what was summed before this list's corners, each vertex's position in it, what is
+		// added after, and the product that must come out (a material's average position, a segment's sphere centre)...
+		public class SumSpec {
+			public Func<int, Vec3?> PosOf;
+			public float SX, SY, SZ;
+			public Vec3[] After;
+			public float Mul;
+			public Vec3 Want;
+			public string What = "";
+		}
+		public static List<SumSpec> Specs;
+		public static bool BandSum = true, BandEarly = true, BandPoly = true, BandSweep = true;
+		public static int SweepFound;
+		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;
+		public static long BandWork = 8000000;
+
+		[System.Runtime.InteropServices.StructLayout( System.Runtime.InteropServices.LayoutKind.Explicit )]
+		struct FloatBits {
+			[System.Runtime.InteropServices.FieldOffset( 0 )] public float F;
+			[System.Runtime.InteropServices.FieldOffset( 0 )] public uint U;
+		}
+		// (floats counted in their order: the next float up is one more)
+		static long _Ordinal( float f ) {
+			FloatBits b = new FloatBits();
+			b.F = f;
+			return (b.U & 0x80000000u) == 0 ? (long)b.U : -(long)(b.U & 0x7fffffffu);
+		}
+		static float _FromOrdinal( long o ) {
+			FloatBits b = new FloatBits();
+			b.U = o >= 0 ? (uint)o : (0x80000000u | (uint)(-o));
+			return b.F;
+		}
+		// The sums right after this list's last corner that end at the wanted value: what comes after is added to any of them
+		// alike, and of two sums the greater never ends lower, so they are one run of floats (or none)...
+		static bool _SumRange( float[] afAfter, float fMul, float fWant, out float fLo, out float fHi ) {
+			fLo = fHi = 0;
+			Func<long, float> End = o => {
+				float x = _FromOrdinal( o );
+				for( int k = 0; k < afAfter.Length; k++ ) x = (float)(x + afAfter[k]);
+				return (float)(x * fMul);
+			};
+			long nMin = _Ordinal( -float.MaxValue ), nMax = _Ordinal( float.MaxValue );
+			// (the first that ends at it or over)
+			long a = nMin, b = nMax;
+			while( a < b ) {
+				long m = a + (b - a) / 2;
+				if( End( m ) >= fWant ) b = m; else a = m + 1;
+			}
+			if( End( a ) != fWant ) return false;
+			long nLo = a;
+			// (the last that ends at it)
+			b = nMax;
+			while( a < b ) {
+				long m = a + (b - a + 1) / 2;
+				if( End( m ) <= fWant ) a = m; else b = m - 1;
+			}
+			fLo = _FromOrdinal( nLo ); fHi = _FromOrdinal( a );
+			return true;
+		}
+
+		// The order a modeller's mesh most likely had, from the vertices' first uses alone.  A mesh is written polygon by
+		// polygon in a sweep: the two triangles of a quad one after the other, each polygon next to the one before, a new
+		// row from where the last began.  So: the partner of the face just placed, if it can go now; else, of the faces that
+		// can go now and whose partner could follow them, one across an edge of the face just placed before others, one that
+		// brings no vertex in before one that brings the next in (bNextFirst; else these two the other way round), one that
+		// brings fewer vertices in (bMoreFirst: more, a quad's (a,b,c) before its (a,c,d)), then the first as drawn.  (gomc_sky01's dome: the cap's fan, then the band's quads from where the fan began, the quad that closes the
+		// ring last though its vertices are all in from the first quad on.)  A free face goes in as drawn...
+		int[] _SweepOrder( out int[] RotOut, bool bNextFirst, bool bMoreFirst ) {
+			int[] R = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+			RotOut = R;
+			int[] anPartner = _Partners();
+			if( anPartner == null ) return null;
+			Dictionary<long, List<int>> ByEdge = new Dictionary<long, List<int>>();
+			Func<int, int, long> Key = ( a, b ) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+			for( int id = 0; id < N; id++ ) {
+				for( int k = 0; k < 3; k++ ) {
+					long key = Key( F0[id][k], F0[id][(k + 1) % 3] );
+					List<int> L;
+					if( !ByEdge.TryGetValue( key, out L ) ) ByEdge[key] = L = new List<int>();
+					L.Add( id );
+				}
+			}
+			Dictionary<int, List<int>> ByPacket = new Dictionary<int, List<int>>();
+			for( int id = 0; id < N; id++ ) {
+				if( Info[id] == null ) continue;
+				List<int> L;
+				if( !ByPacket.TryGetValue( Info[id][0], out L ) ) ByPacket[Info[id][0]] = L = new List<int>();
+				L.Add( id );
+			}
+			bool[] abSeen = new bool[MaxV + 2], abPlaced = new bool[N];
+			int nNext = Lo, nLast = -1, nTurn = 0, nNew = 0;
+			// (0: can't go now; 1: brings no vertex in; 2: brings the next in, turned nTurn)
+			Func<int, int> Kind = id => {
+				if( Info[id] != null ) foreach( int id2 in ByPacket[Info[id][0]] ) if( !abPlaced[id2] && Info[id2][1] < Info[id][1] ) return 0;
+				int[] f = F0[id];
+				nNew = 0;
+				for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) nNew++;
+				nTurn = R[id];
+				if( nNew == 0 ) return 1;
+				for( int t = 0; t < 3; t++ ) {
+					int r = RotFix[id] >= 0 ? RotFix[id] : t, n = nNext;
+					bool b = true;
+					for( int k = 0; k < 3; k++ ) { int v = f[(r + k) % 3]; if( v >= Lo && !abSeen[v] ) { if( v != n ) { b = false; break; } n++; } }
+					if( b ) { nTurn = r; return 2; }
+					if( RotFix[id] >= 0 ) break;
+				}
+				return 0;
+			};
+			Func<int, int, bool> Adjacent = ( a, b ) => {
+				if( a < 0 || b < 0 ) return false;
+				for( int k = 0; k < 3; k++ ) if( ByEdge[Key( F0[a][k], F0[a][(k + 1) % 3] )].Contains( b ) ) return true;
+				return false;
+			};
+			List<int> Out = new List<int>();
+			while( Out.Count < N ) {
+				int nPick = -1, nPickTurn = 0, nPickNew = 0;
+				if( nLast >= 0 && anPartner[nLast] >= 0 && !abPlaced[anPartner[nLast]] && Kind( anPartner[nLast] ) != 0 ) {
+					nPick = anPartner[nLast]; nPickTurn = nTurn; nPickNew = nNew;
+				} else {
+					long nBest = long.MaxValue;
+					for( int nPass = 0; nPass < 2 && nPick < 0; nPass++ ) {
+						for( int id = 0; id < N; id++ ) {
+							if( abPlaced[id] ) continue;
+							int k = Kind( id );
+							if( k == 0 ) continue;
+							int nT = nTurn, nN = nNew;
+							if( nPass == 0 && anPartner[id] >= 0 && !abPlaced[anPartner[id]] ) {
+								// (could its partner follow it?)
+								List<int> Marked = new List<int>();
+								foreach( int v in F0[id] ) if( v >= Lo && !abSeen[v] ) { abSeen[v] = true; Marked.Add( v ); }
+								nNext += nN;
+								abPlaced[id] = true;
+								bool bFollows = Kind( anPartner[id] ) != 0;
+								abPlaced[id] = false;
+								nNext -= nN;
+								foreach( int v in Marked ) abSeen[v] = false;
+								if( !bFollows ) continue;
+							}
+							long nAdj = Adjacent( nLast, id ) ? 0 : 1, nKind = k == 1 ? 0 : 1;
+							long nKey = ((bNextFirst ? nAdj : nKind) << 40) | ((bNextFirst ? nKind : nAdj) << 36) | ((long)(bMoreFirst ? 3 - nN : nN) << 32) | (uint)id;
+							if( nKey < nBest ) { nBest = nKey; nPick = id; nPickTurn = nT; nPickNew = nN; }
+						}
+					}
+					if( nPick < 0 ) return null;
+				}
+				R[nPick] = nPickTurn;
+				foreach( int v in F0[nPick] ) if( v >= Lo ) abSeen[v] = true;
+				nNext += nPickNew;
+				abPlaced[nPick] = true;
+				Out.Add( nPick );
+				nLast = nPick;
+			}
+			int[] anOut = Out.ToArray();
+			return _Valid( anOut, R ) ? anOut : null;
+		}
+
+		// A strip's faces by their place in it, even and odd: a row of quads drawn as a strip has the first triangles of its
+		// quads at the even places and the second at the odd, and the modeller's tool wrote each kind from the same corner.
+		// So the faces of a class turned alike: every choice while they are few, else all strips alike and one class apart...
+		bool _ClassTurns( int[] Ord, int[] Rot, Func<List<int[]>, bool> Good, out int[] RotOut ) {
+			RotOut = null;
+			int[] anClass = Enumerable.Repeat( -1, N ).ToArray();
+			int nClasses = 0;
+			{
+				int id = NList;
+				for( int st = 0; st < TStrips.Count; st++ ) {
+					int[] a = TStrips[st];
+					bool[] abUsed = new bool[2];
+					for( int t = 0; t + 2 < a.Length; t++ ) {
+						if( a[t] == a[t + 1] || a[t + 1] == a[t + 2] || a[t] == a[t + 2] ) continue;
+						if( id >= N ) return false;
+						if( RotFix[id] < 0 ) { anClass[id] = st * 2 + (t & 1); abUsed[t & 1] = true; }
+						id++;
+					}
+				}
+				if( id != N ) return false;
+				Dictionary<int, int> Map = new Dictionary<int, int>();
+				for( int i = 0; i < N; i++ ) {
+					if( anClass[i] < 0 ) continue;
+					int c;
+					if( !Map.TryGetValue( anClass[i], out c ) ) Map[anClass[i]] = c = Map.Count;
+					anClass[i] = c | ((anClass[i] & 1) << 16);
+				}
+				nClasses = Map.Count;
+			}
+			if( nClasses == 0 ) return false;
+			List<int[]> Combos = new List<int[]>();
+			double fAll = Math.Pow( 3, nClasses );
+			if( fAll <= 20000 ) {
+				for( int n = 0; n < (int)fAll; n++ ) {
+					int[] c = new int[nClasses];
+					for( int k = 0, m = n; k < nClasses; k++, m /= 3 ) c[k] = m % 3;
+					Combos.Add( c );
+				}
+			} else {
+				// (all strips alike, 9 ways by even and odd; then each with one class apart)
+				for( int e = 0; e < 3; e++ ) {
+					for( int o = 0; o < 3; o++ ) {
+						int[] c = new int[nClasses];
+						for( int i = 0; i < N; i++ ) if( anClass[i] >= 0 ) c[anClass[i] & 0xFFFF] = (anClass[i] >> 16) == 0 ? e : o;
+						Combos.Add( c );
+						for( int k = 0; k < nClasses; k++ ) for( int t = 1; t < 3; t++ ) { int[] c2 = (int[])c.Clone(); c2[k] = (c2[k] + t) % 3; Combos.Add( c2 ); }
+					}
+				}
+			}
+			int nRuns = 0;
+			foreach( int[] c in Combos ) {
+				int[] NewRot = (int[])Rot.Clone();
+				for( int i = 0; i < N; i++ ) if( anClass[i] >= 0 ) NewRot[i] = c[anClass[i] & 0xFFFF];
+				if( !_Valid( Ord, NewRot ) ) continue;
+				List<int[]> O2 = _Out( Ord, NewRot );
+				if( !QuickSum( O2 ) ) continue;
+				if( ++nRuns > 200 ) break;
+				if( !_Eval( Ord, NewRot, false ).Solved ) continue;
+				if( Good != null && !Good( O2 ) ) continue;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    sweep: {0} faces ({1} list), {2} classes of strip faces: found, turns {3}", N, NList, nClasses, string.Join( "", c ) );
+#endif
+				RotOut = NewRot;
+				return true;
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    sweep: {0} faces ({1} list), {2} classes of strip faces, {3} choices: none ({4} gave the sums)", N, NList, nClasses, Combos.Count, nRuns );
+#endif
+			return false;
+		}
+
+		// Each face's partner: the face across one of its edges whose plane is its own (normals within a degree and a half), the
+		// nearest in plane where there are two; -1: none.  Positions from the first sum asked...
+		int[] _Partners() {
+			Func<int, Vec3?> Pos = PosOf != null ? PosOf : Specs != null && Specs.Count > 0 ? Specs[0].PosOf : null;
+			if( Pos == null ) return null;
+			double[][] Nrm = new double[N][];
+			for( int id = 0; id < N; id++ ) {
+				Vec3? a = Pos( F0[id][0] ), b = Pos( F0[id][1] ), c = Pos( F0[id][2] );
+				if( a == null || b == null || c == null ) return null;
+				double ux = (double)b.Value.X - a.Value.X, uy = (double)b.Value.Y - a.Value.Y, uz = (double)b.Value.Z - a.Value.Z;
+				double vx = (double)c.Value.X - a.Value.X, vy = (double)c.Value.Y - a.Value.Y, vz = (double)c.Value.Z - a.Value.Z;
+				double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+				double fLen = Math.Sqrt( nx * nx + ny * ny + nz * nz );
+				Nrm[id] = fLen > 0 ? new[] { nx / fLen, ny / fLen, nz / fLen } : new[] { 0.0, 0.0, 0.0 };
+			}
+			Dictionary<long, List<int>> ByEdge = new Dictionary<long, List<int>>();
+			Func<int, int, long> Key = ( a, b ) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+			for( int id = 0; id < N; id++ ) {
+				for( int k = 0; k < 3; k++ ) {
+					long key = Key( F0[id][k], F0[id][(k + 1) % 3] );
+					List<int> L;
+					if( !ByEdge.TryGetValue( key, out L ) ) ByEdge[key] = L = new List<int>();
+					L.Add( id );
+				}
+			}
+			int[] anPartner = new int[N];
+			for( int id = 0; id < N; id++ ) {
+				anPartner[id] = -1;
+				double fBest = 0.9996;
+				for( int k = 0; k < 3; k++ ) {
+					foreach( int id2 in ByEdge[Key( F0[id][k], F0[id][(k + 1) % 3] )] ) {
+						if( id2 == id ) continue;
+						double fDot = Nrm[id][0] * Nrm[id2][0] + Nrm[id][1] * Nrm[id2][1] + Nrm[id][2] * Nrm[id2][2];
+						if( fDot > fBest ) { fBest = fDot; anPartner[id] = id2; }
+					}
+				}
+			}
+			// (a pair is two faces that choose each other)
+			for( int id = 0; id < N; id++ ) if( anPartner[id] >= 0 && anPartner[anPartner[id]] != id ) anPartner[id] = -1 - anPartner[id];
+			for( int id = 0; id < N; id++ ) if( anPartner[id] < -1 ) anPartner[id] = -1;
+			return anPartner;
+		}
+
+		// The sums by the faces' turns alone.  A strip face that no collision triangle holds to a corner went into the sum from
+		// any of its three (two, where it brings two vertices in), and nothing compiled says which; the sampler and the searches
+		// above leave it as drawn.  The order stays the right one; the turns of its first half are drawn at random many times
+		// and the sums they leave at the middle kept; then turns of the second half are drawn, and for each the sums at the
+		// middle that it would carry to the wanted values are worked back (a greater sum never ends lower, so they are a run
+		// of floats an axis, found by bisection) and looked up among those kept.  Two million draws a half meet in a space of
+		// millions of millions of sums...
+		public static bool TurnSum = false;		// (off: it found 2 lists of gomc_sky01 and none of 26 on o17's DIFF meshes, the sweep order finds those, and it is bound by the clock; --turnsum)
+		public static int TurnFirst = 2000000, TurnSecond = 3000000, TurnRuns = 400, TurnMs = 90000, TurnFound, TurnTried, TurnMet;
+		static ulong _Mix( ulong x ) {
+			x += 0x9E3779B97F4A7C15UL;
+			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9UL;
+			x = (x ^ (x >> 27)) * 0x94D049BB133111EBUL;
+			return x ^ (x >> 31);
+		}
+		bool _TurnSum( int[] Ord, int[] Rot, Func<List<int[]>, bool> Good, out int[] RotOut ) {
+			RotOut = null;
+			List<SumSpec> Sp = Specs;
+			if( Sp == null || Sp.Count == 0 || FS != F0 || N < 4 ) return false;
+			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
+			int nA = Sp.Count * 3;
+			// (the turns each place may take, the order as it is)
+			int[][] aTurns = new int[N][];
+			List<int> Free = new List<int>();
+			{
+				bool[] abSeen = new bool[MaxV + 2];
+				int nNext = Lo;
+				for( int q = 0; q < N; q++ ) {
+					int id = Ord[q];
+					int[] f = F0[id];
+					int nNew = 0;
+					for( int c = 0; c < 3; c++ ) if( f[c] >= Lo && !abSeen[f[c]] ) nNew++;
+					if( RotFix[id] >= 0 ) {
+						aTurns[q] = new[] { Rot[id] };
+					} else {
+						List<int> L = new List<int>();
+						for( int t = 0; t < 3; t++ ) {
+							int r = (Rot[id] + t) % 3, n = nNext;
+							bool bOK = true;
+							for( int c = 0; c < 3 && bOK; c++ ) {
+								int v = f[(r + c) % 3];
+								if( v >= Lo && !abSeen[v] ) { if( v != n ) bOK = false; n++; }
+							}
+							if( bOK ) L.Add( r );
+						}
+						if( L.Count == 0 ) return false;
+						aTurns[q] = L.ToArray();
+						if( L.Count > 1 ) Free.Add( q );
+					}
+					for( int c = 0; c < 3; c++ ) if( f[c] >= Lo ) abSeen[f[c]] = true;
+					nNext += nNew;
+				}
+			}
+			if( Free.Count < 6 ) return false;
+			TurnTried++;
+			float[][] P = new float[nA][];
+			for( int a = 0; a < nA; a++ ) P[a] = new float[MaxV + 1];
+			{
+				bool[] abHave = new bool[MaxV + 1];
+				for( int id = 0; id < N; id++ ) {
+					foreach( int v in F0[id] ) {
+						if( abHave[v] ) continue;
+						abHave[v] = true;
+						for( int si = 0; si < Sp.Count; si++ ) {
+							Vec3? p = Sp[si].PosOf( v );
+							if( p == null ) return false;
+							P[si * 3][v] = p.Value.X; P[si * 3 + 1][v] = p.Value.Y; P[si * 3 + 2][v] = p.Value.Z;
+						}
+					}
+				}
+			}
+			float[] afLo = new float[nA], afHi = new float[nA], afStart = new float[nA];
+			for( int a = 0; a < nA; a++ ) {
+				SumSpec x = Sp[a / 3];
+				int j = a % 3;
+				float[] afAfter = x.After == null ? new float[0] : x.After.Select( p => j == 0 ? p.X : j == 1 ? p.Y : p.Z ).ToArray();
+				afStart[a] = j == 0 ? x.SX : j == 1 ? x.SY : x.SZ;
+				if( !_SumRange( afAfter, x.Mul, j == 0 ? x.Want.X : j == 1 ? x.Want.Y : x.Want.Z, out afLo[a], out afHi[a] ) ) return false;
+			}
+			int h = Free[Free.Count / 2];
+			// (how many ways each half has: no more draws than a few times that)
+			double fWays1 = 1, fWays2 = 1;
+			foreach( int q in Free ) { if( q < h ) fWays1 *= aTurns[q].Length; else fWays2 *= aTurns[q].Length; }
+			int nM1 = (int)Math.Min( (double)TurnFirst, fWays1 * 3 ), nM2 = (int)Math.Min( (double)TurnSecond, fWays2 * 3 );
+			// (the exact sum of the second half, and how large the sums get on the way, for where to look)
+			double[] afRest = new double[nA], afStep = new double[nA];
+			for( int a = 0; a < nA; a++ ) {
+				float fS = afStart[a];
+				double fMax = Math.Max( Math.Abs( fS ), Math.Max( Math.Abs( afLo[a] ), Math.Abs( afHi[a] ) ) );
+				for( int q = 0; q < N; q++ ) {
+					int[] f = F0[Ord[q]];
+					for( int c = 0; c < 3; c++ ) {
+						float fP = P[a][f[c]];
+						fS = (float)(fS + fP);
+						fMax = Math.Max( fMax, Math.Abs( fS ) );
+						if( q >= h ) afRest[a] += fP;
+					}
+				}
+				afStep[a] = (double)_FromOrdinal( _Ordinal( (float)(fMax * 4) ) + 1 ) - (double)(float)(fMax * 4);
+			}
+			FloatBits fb = new FloatBits();
+			// (the first half)
+			Dictionary<ulong, int> Met = new Dictionary<ulong, int>();
+			float[] afS = new float[nA];
+			for( int i = 0; i < nM1; i++ ) {
+				for( int a = 0; a < nA; a++ ) afS[a] = afStart[a];
+				for( int q = 0; q < h; q++ ) {
+					int[] f = F0[Ord[q]];
+					int[] T = aTurns[q];
+					int r = T.Length == 1 ? T[0] : T[(int)(_Mix( (ulong)i * 1000003UL + (ulong)q ) % (ulong)T.Length)];
+					int v0 = f[r], v1 = f[(r + 1) % 3], v2 = f[(r + 2) % 3];
+					for( int a = 0; a < nA; a++ ) {
+						float[] Pa = P[a];
+						float x = afS[a];
+						x = (float)(x + Pa[v0]); x = (float)(x + Pa[v1]); x = (float)(x + Pa[v2]);
+						afS[a] = x;
+					}
+				}
+				ulong hk = 1469598103934665603UL;
+				for( int a = 0; a < nA; a++ ) { fb.F = afS[a]; hk = (hk ^ fb.U) * 1099511628211UL; hk ^= hk >> 29; }
+				if( !Met.ContainsKey( hk ) ) Met[hk] = i;
+				if( (i & 0xFFFF) == 0 && W.ElapsedMilliseconds > TurnMs / 3 ) break;
+			}
+			// (the second half)
+			int nLen = (N - h) * 3, nRuns = 0, nHits = 0, nNotRun = 0, nNotGood = 0, nDrawn = 0;
+			int[] anSeq = new int[nLen];
+			long[] anLo = new long[nA], anHi = new long[nA];
+			HashSet<ulong> Tried = new HashSet<ulong>();
+			for( int j = 0; j < nM2 && nRuns < TurnRuns; j++ ) {
+				if( (j & 0xFFF) == 0 && W.ElapsedMilliseconds > TurnMs ) break;
+				nDrawn++;
+				for( int q = h; q < N; q++ ) {
+					int[] f = F0[Ord[q]];
+					int[] T = aTurns[q];
+					int r = T.Length == 1 ? T[0] : T[(int)(_Mix( (ulong)j * 1000003UL + (ulong)q + 0x5555555555UL ) % (ulong)T.Length)];
+					int n = (q - h) * 3;
+					anSeq[n] = f[r]; anSeq[n + 1] = f[(r + 1) % 3]; anSeq[n + 2] = f[(r + 2) % 3];
+				}
+				bool bAny = true;
+				long nCombos = 1;
+				for( int a = 0; a < nA && bAny; a++ ) {
+					float[] Pa = P[a];
+					double fC = (double)afLo[a] - afRest[a], fW = (6.0 * (N - h) + 8) * afStep[a] + ((double)afHi[a] - afLo[a]);
+					long oA = _Ordinal( (float)(fC - fW) ), oB = _Ordinal( (float)(fC + fW) );
+					// (the first sum that ends at the low value or over)
+					long lo = oA, hi = oB;
+					while( lo < hi ) {
+						long m = lo + (hi - lo) / 2;
+						float x = _FromOrdinal( m );
+						for( int k = 0; k < nLen; k++ ) x = (float)(x + Pa[anSeq[k]]);
+						if( x >= afLo[a] ) hi = m; else lo = m + 1;
+					}
+					{
+						float x = _FromOrdinal( lo );
+						for( int k = 0; k < nLen; k++ ) x = (float)(x + Pa[anSeq[k]]);
+						if( x < afLo[a] || x > afHi[a] ) { bAny = false; break; }
+					}
+					anLo[a] = lo;
+					// (the last that ends at the high value or under)
+					hi = oB;
+					while( lo < hi ) {
+						long m = lo + (hi - lo + 1) / 2;
+						float x = _FromOrdinal( m );
+						for( int k = 0; k < nLen; k++ ) x = (float)(x + Pa[anSeq[k]]);
+						if( x <= afHi[a] ) lo = m; else hi = m - 1;
+					}
+					anHi[a] = lo;
+					nCombos *= anHi[a] - anLo[a] + 1;
+					if( nCombos > 4096 ) bAny = false;
+				}
+				if( !bAny ) continue;
+				// (each sum of those runs, an axis each: is it one the first half left?)
+				long[] anAt = (long[])anLo.Clone();
+				for( long c = 0; c < nCombos; c++ ) {
+					ulong hk = 1469598103934665603UL;
+					for( int a = 0; a < nA; a++ ) { fb.F = _FromOrdinal( anAt[a] ); hk = (hk ^ fb.U) * 1099511628211UL; hk ^= hk >> 29; }
+					int i;
+					if( Met.TryGetValue( hk, out i ) ) {
+						nHits++;
+						int[] NewRot = (int[])Rot.Clone();
+						for( int q = 0; q < N; q++ ) {
+							int[] T = aTurns[q];
+							if( T.Length == 1 ) { NewRot[Ord[q]] = T[0]; continue; }
+							NewRot[Ord[q]] = q < h ? T[(int)(_Mix( (ulong)i * 1000003UL + (ulong)q ) % (ulong)T.Length)] : T[(int)(_Mix( (ulong)j * 1000003UL + (ulong)q + 0x5555555555UL ) % (ulong)T.Length)];
+						}
+						int[] Chk = (int[])NewRot.Clone();
+						if( _Valid( Ord, Chk ) && Chk.SequenceEqual( NewRot ) && Tried.Add( _Hash( NewRot ) ) ) {
+							List<int[]> O2 = _Out( Ord, NewRot );
+							if( QuickSum( O2 ) ) {
+								nRuns++;
+								if( !_Eval( Ord, NewRot, false ).Solved ) nNotRun++;
+								else if( Good != null && !Good( O2 ) ) nNotGood++;
+								else {
+#if LMTOOLS
+									if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    turn: {0} faces, {1} free, {2} sums: found at run {3}; {4} sums of the first half, {5} draws of the second, {6} met; {7} ms", N, Free.Count, Sp.Count, nRuns, Met.Count, nDrawn, nHits, W.ElapsedMilliseconds );
+#endif
+									TurnMet += nHits;
+									RotOut = NewRot;
+									return true;
+								}
+							}
+						}
+					}
+					for( int a = 0; a < nA; a++ ) { if( anAt[a] < anHi[a] ) { anAt[a]++; break; } anAt[a] = anLo[a]; }
+				}
+			}
+			TurnMet += nHits;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    turn: {0} faces, {1} free, {2} sums: not found; {3} sums of the first half, {4} draws of the second, {5} met, {6} run, not by the stripper {7}, not good {8}; {9} ms", N, Free.Count, Sp.Count, Met.Count, nDrawn, nHits, nRuns, nNotRun, nNotGood, W.ElapsedMilliseconds );
+#endif
+			return false;
+		}
+
+		// A valid order's faces that bring no vertex in, each moved up to where its vertices are all in (and its packet's faces
+		// before it are placed)...
+		int[] _Earliest( int[] Ord, int[] Rot, out int[] RotOut, bool bPoly = false ) {
+			RotOut = (int[])Rot.Clone();
+			// (bPoly: a modeller's mesh is polygons, each one's triangles one after the other.  A face's partner is the face
+			// across an edge that lies in its plane; a face that brings no vertex in waits for its partner, or goes with it
+			// when both are free; and a free strip face goes in as drawn, the turn a row of quads was most likely written with)
+			int[] anPartner = null;
+			if( bPoly ) {
+				anPartner = _Partners();
+				if( anPartner == null ) return null;
+				for( int id = NList; id < N; id++ ) if( RotFix[id] < 0 ) RotOut[id] = 0;
+			}
+			bool[] abSeen = new bool[MaxV + 2], abPlaced = new bool[N], abChain = new bool[N];
+			foreach( int id in Ord ) {
+				foreach( int v in F0[id] ) if( v >= Lo && !abSeen[v] ) { abSeen[v] = true; abChain[id] = true; }
+			}
+			Array.Clear( abSeen, 0, abSeen.Length );
+			Dictionary<int, List<int>> ByPacket = new Dictionary<int, List<int>>();
+			foreach( int id in Ord ) {
+				if( Info[id] == null ) continue;
+				List<int> L;
+				if( !ByPacket.TryGetValue( Info[id][0], out L ) ) ByPacket[Info[id][0]] = L = new List<int>();
+				L.Add( id );
+			}
+			List<int> Float = Ord.Where( id => !abChain[id] ).ToList(), New = new List<int>();
+			Func<int, bool> Free0 = id => {
+				foreach( int v in F0[id] ) if( v >= Lo && !abSeen[v] ) return false;
+				if( Info[id] != null ) foreach( int id2 in ByPacket[Info[id][0]] ) if( !abPlaced[id2] && Info[id2][1] < Info[id][1] ) return false;
+				return true;
+			};
+			Func<int, bool> Free = id => {
+				if( !Free0( id ) ) return false;
+				if( anPartner == null || anPartner[id] < 0 || abPlaced[anPartner[id]] ) return true;
+				return !abChain[anPartner[id]] && Free0( anPartner[id] );
+			};
+			Action Floaters = () => {
+				for( bool bAny = true; bAny; ) {
+					bAny = false;
+					for( int n = 0; n < Float.Count; n++ ) {
+						int id = Float[n];
+						if( abPlaced[id] || !Free( id ) ) continue;
+						abPlaced[id] = true;
+						New.Add( id );
+						bAny = true;
+					}
+				}
+			};
+			foreach( int id in Ord ) {
+				if( !abChain[id] ) continue;
+				abPlaced[id] = true;
+				New.Add( id );
+				foreach( int v in F0[id] ) if( v >= Lo ) abSeen[v] = true;
+				Floaters();
+			}
+			if( New.Count != N ) return null;
+			int[] a = New.ToArray();
+			return _Valid( a, RotOut ) ? a : null;
+		}
+
+		// The sums by every order near one that is right in its strips: the faces no more than BandWidth places from where that
+		// order has them, and a strip face that nothing holds to a corner turned each way.  Orders are gone through all at once,
+		// face by face: what an order's start leaves behind is the faces placed and the sums so far, and two starts that leave
+		// the same go on as one.  Of the many that leaves, those whose sums can no longer end at the wanted values are dropped
+		// (what is left to add is known, and each addition rounds by half a step at most), then the furthest off down to
+		// BandStates.  The orders that end on every sum are run through the stripper, those with the fewest changes first...
+		bool _BandSum( int[] Ord, int[] Rot, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut ) {
+			OrdOut = null; RotOut = null;
+			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
+			// (the order given itself, where it was made here and never tried)
+			{
+				int[] Chk = (int[])Rot.Clone();
+				if( _Valid( Ord, Chk ) && Chk.SequenceEqual( Rot ) ) {
+					List<int[]> O0 = _Out( Ord, Rot );
+					if( QuickSum( O0 ) && _Eval( Ord, Rot, false ).Solved && (Good == null || Good( O0 )) ) {
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces ({1} list): the order given", N, NList );
+#endif
+						OrdOut = Ord; RotOut = Rot;
+						return true;
+					}
+				}
+			}
+			// (then wider.  Not by the clock: a run on a busy machine must give what a run on an idle one gives; BandMs is
+			// only a guard, the states kept and the orders run are what bound the work)
+			int nWas = 0;
+			foreach( int nWidth in new[] { BandWidth, BandWidth * 2, 31 } ) {
+				int d = Math.Max( 1, Math.Min( Math.Min( nWidth, 31 ), N - 1 ) );
+				if( d <= nWas ) break;
+				nWas = d;
+				bool bNone;
+				if( _BandSumAt( d, Ord, Rot, Good, out OrdOut, out RotOut, out bNone ) ) return true;
+				if( bNone ) break;
+			}
+			return false;
+		}
+		bool _BandSumAt( int d, int[] Ord, int[] Rot, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut, out bool bNone ) {
+			OrdOut = null; RotOut = null;
+			bNone = true;
+			List<SumSpec> Sp = Specs;
+			if( Sp == null || Sp.Count == 0 || FS != F0 || N < 2 ) return false;
+			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
+			int nA = Sp.Count * 3;
+			int K = (int)Math.Max( 2000L, Math.Min( (long)BandStates, BandWork / N ) ), HK = K * 4, EK = K * 6;
+			BandTried++;
+			float[][] P = new float[nA][];
+			for( int a = 0; a < nA; a++ ) P[a] = new float[MaxV + 1];
+			bool[] abHave = new bool[MaxV + 1];
+			for( int id = 0; id < N; id++ ) {
+				foreach( int v in F0[id] ) {
+					if( abHave[v] ) continue;
+					abHave[v] = true;
+					for( int si = 0; si < Sp.Count; si++ ) {
+						Vec3? p = Sp[si].PosOf( v );
+						if( p == null ) return false;
+						P[si * 3][v] = p.Value.X; P[si * 3 + 1][v] = p.Value.Y; P[si * 3 + 2][v] = p.Value.Z;
+					}
+				}
+			}
+			float[] afLo = new float[nA], afHi = new float[nA], afStart = new float[nA];
+			for( int a = 0; a < nA; a++ ) {
+				SumSpec x = Sp[a / 3];
+				int j = a % 3;
+				float[] afAfter = x.After == null ? new float[0] : x.After.Select( p => j == 0 ? p.X : j == 1 ? p.Y : p.Z ).ToArray();
+				afStart[a] = j == 0 ? x.SX : j == 1 ? x.SY : x.SZ;
+				if( !_SumRange( afAfter, x.Mul, j == 0 ? x.Want.X : j == 1 ? x.Want.Y : x.Want.Z, out afLo[a], out afHi[a] ) ) { BandNoSum++; return false; }
+			}
+			bNone = false;
+			// (along the order given: the sums without rounding up to each place, and how large they get)
+			double[][] ExRef = new double[nA][], ExFace = new double[nA][];
+			double[] afScale = new double[nA], afCentre = new double[nA], afHalf = new double[nA];
+			for( int a = 0; a < nA; a++ ) {
+				ExRef[a] = new double[N + 1]; ExFace[a] = new double[N];
+				float fS = afStart[a];
+				double fMax = Math.Max( Math.Abs( fS ), Math.Max( Math.Abs( afLo[a] ), Math.Abs( afHi[a] ) ) );
+				for( int q = 0; q < N; q++ ) {
+					int[] f = F0[Ord[q]];
+					int r = Rot[Ord[q]];
+					for( int k = 0; k < 3; k++ ) {
+						float fP = P[a][f[(r + k) % 3]];
+						fS = (float)(fS + fP);
+						fMax = Math.Max( fMax, Math.Abs( fS ) );
+						ExFace[a][q] += fP;
+					}
+					ExRef[a][q + 1] = ExRef[a][q] + ExFace[a][q];
+				}
+				afScale[a] = (double)_FromOrdinal( _Ordinal( (float)fMax ) + 1 ) - (double)(float)fMax;
+				afCentre[a] = ((double)afLo[a] + afHi[a]) * 0.5;
+				afHalf[a] = ((double)afHi[a] - afLo[a]) * 0.5;
+			}
+			string sOff = "";
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) {
+				// (how far the sum without rounding is from the wanted one, in steps of the largest sum on the way; and with one or two faces more)
+				for( int a = 0; a < nA; a++ ) sOff += (a % 3 == 0 ? " " + Sp[a / 3].What + ":" : ",") + (afScale[a] > 0 ? (((double)afStart[a] + ExRef[a][N] - afCentre[a]) / afScale[a]).ToString( "F1" ) : "-");
+				sOff += "; sums over " + string.Join( " ", Enumerable.Range( 0, nA ).Select( a => (afStart[a] + ExRef[a][N]).ToString( "G6" ) ) );
+			}
+#endif
+			int[] anAxisIn = new int[nA];
+			long[] anNear = new long[nA], anMinOff = new long[nA], anMaxOff = new long[nA];
+			for( int a = 0; a < nA; a++ ) { anNear[a] = long.MaxValue; anMinOff[a] = long.MaxValue; anMaxOff[a] = long.MinValue; }
+			int nEndTried = 0;
+			// (where the order given first uses each vertex, and how many it has brought in before each place)
+			int[] anFirst = new int[MaxV + 1], anIntro = new int[N + 1];
+			for( int v = 0; v <= MaxV; v++ ) anFirst[v] = int.MaxValue;
+			for( int q = 0; q < N; q++ ) {
+				anIntro[q + 1] = anIntro[q];
+				foreach( int v in F0[Ord[q]] ) if( v >= Lo && anFirst[v] == int.MaxValue ) { anFirst[v] = q; anIntro[q + 1]++; }
+			}
+			// (the faces of its packet a face must come after: those of the highest place below its own)
+			int[][] aPred = new int[N][];
+			{
+				Dictionary<int, List<int>> ByPacket = new Dictionary<int, List<int>>();
+				for( int q = 0; q < N; q++ ) {
+					int[] Inf = Info[Ord[q]];
+					if( Inf == null ) continue;
+					List<int> L;
+					if( !ByPacket.TryGetValue( Inf[0], out L ) ) ByPacket[Inf[0]] = L = new List<int>();
+					L.Add( q );
+				}
+				foreach( List<int> L in ByPacket.Values ) {
+					foreach( int q in L ) {
+						int nMine = Info[Ord[q]][1], nBest = int.MinValue;
+						foreach( int q2 in L ) { int n2 = Info[Ord[q2]][1]; if( n2 < nMine && n2 > nBest ) nBest = n2; }
+						if( nBest == int.MinValue ) continue;
+						aPred[q] = L.Where( q2 => Info[Ord[q2]][1] == nBest ).ToArray();
+					}
+				}
+			}
+			int[] cP = new int[K], nP = new int[HK], cCost = new int[K], nCost = new int[HK], nPar = new int[HK], nMv = new int[HK];
+			ulong[] cM = new ulong[K], nM = new ulong[HK];
+			float[] cS = new float[K * nA], nS = new float[HK * nA];
+			double[] nScore = new double[HK];
+			// (every way found into a state kept, by state: the orders that end on the sums are many more than the sums they end on)
+			int[][] EStart = new int[N + 1][], EPar = new int[N + 1][], EMv = new int[N + 1][], ECost = new int[N + 1][];
+			ECost[0] = new int[1];
+			int[] eChild = new int[EK], ePar = new int[EK], eMv = new int[EK];
+			int[] anStamp = new int[MaxV + 1];
+			int nStamp = 0, nCur = 1;
+			for( int a = 0; a < nA; a++ ) cS[a] = afStart[a];
+			Dictionary<ulong, int> Seen = new Dictionary<ulong, int>();
+			Random RngSel = new Random( N * 17 + d );
+			double[] afExtra = new double[nA];
+			float[] afNew = new float[nA];
+			bool[] abNew = new bool[3];
+			FloatBits fb = new FloatBits();
+			for( int k = 0; k < N; k++ ) {
+				int nNext = 0, nRem = N - k - 1, nEdges = 0;
+				double fSlack = 3.0 * nRem + 1;
+				Seen.Clear();
+				if( W.ElapsedMilliseconds > BandMs ) return false;
+				for( int i = 0; i < nCur; i++ ) {
+					int p = cP[i];
+					ulong m = cM[i];
+					nStamp++;
+					int nSeenExtra = 0;
+					for( int a = 0; a < nA; a++ ) afExtra[a] = 0;
+					{
+						ulong mm = m;
+						for( int b = 0; mm != 0; mm >>= 1, b++ ) {
+							if( (mm & 1) == 0 ) continue;
+							int q = p + 1 + b;
+							foreach( int v in F0[Ord[q]] ) if( v >= Lo && anFirst[v] >= p && anStamp[v] != nStamp ) { anStamp[v] = nStamp; nSeenExtra++; }
+							for( int a = 0; a < nA; a++ ) afExtra[a] += ExFace[a][q];
+						}
+					}
+					int nNx = Lo + anIntro[p] + nSeenExtra;
+					int nQMax = k - p >= d ? p : Math.Min( N - 1, Math.Min( k + d, p + 63 ) );
+					for( int q = p; q <= nQMax; q++ ) {
+						if( q > p && ((m >> (q - p - 1)) & 1) != 0 ) continue;
+						int id = Ord[q];
+						int[] f = F0[id];
+						if( aPred[q] != null ) {
+							bool bAll = true;
+							foreach( int q2 in aPred[q] ) if( !(q2 < p || (q2 > p && q2 - p - 1 < 64 && ((m >> (q2 - p - 1)) & 1) != 0)) ) { bAll = false; break; }
+							if( !bAll ) continue;
+						}
+						int nNewV = 0;
+						for( int c = 0; c < 3; c++ ) { abNew[c] = f[c] >= Lo && anFirst[f[c]] >= p && anStamp[f[c]] != nStamp; if( abNew[c] ) nNewV++; }
+						int p2 = p;
+						ulong m2 = m;
+						if( q == p ) {
+							p2 = p + 1;
+							while( (m2 & 1) != 0 ) { m2 >>= 1; p2++; }
+							m2 >>= 1;
+						} else {
+							m2 |= 1UL << (q - p - 1);
+						}
+						int nTurns = RotFix[id] >= 0 ? 1 : 3;
+						for( int t = 0; t < nTurns; t++ ) {
+							int r = (Rot[id] + t) % 3;
+							if( nNewV > 0 ) {
+								int n = nNx;
+								bool bOK = true;
+								for( int c = 0; c < 3 && bOK; c++ ) {
+									int cc = (r + c) % 3;
+									if( abNew[cc] ) { if( f[cc] != n ) bOK = false; n++; }
+								}
+								if( !bOK ) continue;
+							}
+							int v0 = f[r], v1 = f[(r + 1) % 3], v2 = f[(r + 2) % 3];
+							double fScore = 0;
+							bool bIn = true;
+							ulong h = (ulong)(uint)p2 * 0x9E3779B97F4A7C15UL ^ m2 * 0xC2B2AE3D27D4EB4FUL;
+							for( int a = 0; a < nA && (bIn || nRem == 0); a++ ) {
+								float[] Pa = P[a];
+								float x = cS[i * nA + a];
+								x = (float)(x + Pa[v0]); x = (float)(x + Pa[v1]); x = (float)(x + Pa[v2]);
+								afNew[a] = x;
+								if( nRem == 0 ) {
+									if( x < afLo[a] || x > afHi[a] ) bIn = false; else anAxisIn[a]++;
+									if( a == 0 ) nEndTried++;
+									long nOff = x < afLo[a] ? _Ordinal( x ) - _Ordinal( afLo[a] ) : x > afHi[a] ? _Ordinal( x ) - _Ordinal( afHi[a] ) : 0;
+									if( Math.Abs( nOff ) < Math.Abs( anNear[a] ) ) anNear[a] = nOff;
+									if( nOff < anMinOff[a] ) anMinOff[a] = nOff;
+									if( nOff > anMaxOff[a] ) anMaxOff[a] = nOff;
+								} else {
+									double fDev = Math.Abs( (double)x + (ExRef[a][N] - ExRef[a][p] - afExtra[a] - ExFace[a][q]) - afCentre[a] ) - afHalf[a];
+									if( fDev > fSlack * afScale[a] ) bIn = false;
+									else if( fDev > 0 && afScale[a] > 0 ) fScore = Math.Max( fScore, fDev / afScale[a] );
+								}
+								fb.F = x;
+								h = (h ^ fb.U) * 1099511628211UL;
+								h ^= h >> 29;
+							}
+							if( !bIn ) continue;
+							int nAt;
+							int nEC = (q != p ? 1 : 0) + (t != 0 ? 1 : 0);
+							if( Seen.TryGetValue( h, out nAt ) ) {
+								if( nEdges < EK ) { eChild[nEdges] = nAt; ePar[nEdges] = i; eMv[nEdges] = (q << 4) | (r << 2) | nEC; nEdges++; }
+								if( cCost[i] + nEC < nCost[nAt] ) nCost[nAt] = cCost[i] + nEC;
+								continue;
+							}
+							if( nNext >= HK ) continue;
+							Seen[h] = nNext;
+							if( nEdges < EK ) { eChild[nEdges] = nNext; ePar[nEdges] = i; eMv[nEdges] = (q << 4) | (r << 2) | nEC; nEdges++; }
+							nP[nNext] = p2; nM[nNext] = m2;
+							for( int a = 0; a < nA; a++ ) nS[nNext * nA + a] = afNew[a];
+							nCost[nNext] = cCost[i] + nEC;
+							nScore[nNext] = fScore + nCost[nNext] * 1e-6;
+							nPar[nNext] = i; nMv[nNext] = (q << 4) | (r << 2) | nEC;
+							nNext++;
+						}
+					}
+				}
+				if( nNext == 0 ) {
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces, {1} sums, width {2}: nothing left at face {3} ({4} states before); off{5}{6}", N, Sp.Count, d, k, nCur, sOff, nRem == 0 ? "; of " + nEndTried + " ends right by axis " + string.Join( " ", anAxisIn ) + "; nearest, least, most floats off " + string.Join( " ", Enumerable.Range( 0, nA ).Select( a => anNear[a] + "/" + anMinOff[a] + "/" + anMaxOff[a] ) ) : "" );
+#endif
+					BandNoRun++;
+					return false;
+				}
+				int nKeep = Math.Min( nNext, K );
+				int[] anSel = Enumerable.Range( 0, nNext ).ToArray();
+				if( nNext > K ) {
+					// (half the nearest, half any of the rest: an order whose rounding all goes one way is far off until its end)
+					double[] afKey = new double[nNext];
+					Array.Copy( nScore, afKey, nNext );
+					Array.Sort( afKey, anSel );
+					// (...and a quarter those of the fewest changes from the order given)
+					{
+						int nFrom = K / 2, nLen = nNext - nFrom;
+						int[] anRest = new int[nLen], anKeyC = new int[nLen];
+						Array.Copy( anSel, nFrom, anRest, 0, nLen );
+						for( int n = 0; n < nLen; n++ ) anKeyC[n] = nCost[anRest[n]];
+						Array.Sort( anKeyC, anRest );
+						Array.Copy( anRest, 0, anSel, nFrom, nLen );
+					}
+					for( int n = K / 2 + K / 4; n < K; n++ ) {
+						int j = n + RngSel.Next( nNext - n );
+						int t = anSel[n]; anSel[n] = anSel[j]; anSel[j] = t;
+					}
+				}
+				int[] anNewAt = new int[nNext];
+				for( int n = 0; n < nNext; n++ ) anNewAt[n] = -1;
+				for( int n = 0; n < nKeep; n++ ) {
+					int j = anSel[n];
+					anNewAt[j] = n;
+					cP[n] = nP[j]; cM[n] = nM[j]; cCost[n] = nCost[j];
+					Array.Copy( nS, j * nA, cS, n * nA, nA );
+				}
+				// (the ways in, by the state they lead to; a state's first is the one it was found by, or the edges ran out and it is given it)
+				int[] anCount = new int[nKeep + 1];
+				bool[] abHasEdge = new bool[nKeep];
+				for( int e = 0; e < nEdges; e++ ) { int c = anNewAt[eChild[e]]; if( c >= 0 ) { anCount[c + 1]++; abHasEdge[c] = true; } }
+				for( int n = 0; n < nKeep; n++ ) if( !abHasEdge[n] ) anCount[n + 1]++;
+				for( int n = 0; n < nKeep; n++ ) anCount[n + 1] += anCount[n];
+				int[] aEP = new int[anCount[nKeep]], aEM = new int[anCount[nKeep]], anFill = new int[nKeep];
+				for( int e = 0; e < nEdges; e++ ) {
+					int c = anNewAt[eChild[e]];
+					if( c < 0 ) continue;
+					int at = anCount[c] + anFill[c]++;
+					aEP[at] = ePar[e]; aEM[at] = eMv[e];
+				}
+				for( int n = 0; n < nKeep; n++ ) if( !abHasEdge[n] ) { aEP[anCount[n]] = nPar[anSel[n]]; aEM[anCount[n]] = nMv[anSel[n]]; }
+				EStart[k + 1] = anCount; EPar[k + 1] = aEP; EMv[k + 1] = aEM;
+				ECost[k + 1] = new int[nKeep];
+				Array.Copy( cCost, ECost[k + 1], nKeep );
+				nCur = nKeep;
+			}
+			// (the orders that end on every sum, the fewest changes first, through the stripper)
+			int[] anEnd = Enumerable.Range( 0, nCur ).OrderBy( n => cCost[n] ).ToArray();
+			int nRuns = 0, nBadValid = 0, nBadSum = 0, nNotRun = 0, nNotGood = 0, nTwice = 0;
+			HashSet<ulong> Tried = new HashSet<ulong>();
+			Random RngB = new Random( N * 31 + d );
+			for( int nTry = 0; nTry < BandRuns * 20 && nCur > 0; nTry++ ) {
+				if( nRuns >= BandRuns || W.ElapsedMilliseconds > BandMs * 2 ) break;
+				// (each end by the way back of the fewest changes from the order given, then by ways that leave it at random
+				// places, more and more of them)
+				int nEnd = anEnd[nTry % nCur];
+				double fStray = nTry < nCur ? 0 : Math.Min( 0.5, (double)(nTry / nCur) / N );
+				int[] New = new int[N], NewRot = (int[])Rot.Clone();
+				int nIdx = nEnd;
+				for( int k = N; k >= 1; k-- ) {
+					int nFrom = EStart[k][nIdx], nWays = EStart[k][nIdx + 1] - nFrom;
+					int e = nFrom;
+					if( nWays > 1 ) {
+						if( fStray > 0 && RngB.NextDouble() < fStray ) {
+							e = nFrom + RngB.Next( nWays );
+						} else {
+							int nBest = int.MaxValue;
+							for( int w = 0; w < nWays; w++ ) {
+								int c = ECost[k - 1][EPar[k][nFrom + w]] + (EMv[k][nFrom + w] & 3);
+								if( c < nBest ) { nBest = c; e = nFrom + w; }
+							}
+						}
+					}
+					int mv = EMv[k][e];
+					New[k - 1] = Ord[mv >> 4];
+					NewRot[Ord[mv >> 4]] = (mv >> 2) & 3;
+					nIdx = EPar[k][e];
+				}
+				if( !Tried.Add( _Hash( New ) ^ (_Hash( NewRot ) * 31) ) ) { nTwice++; continue; }
+				int[] Chk = (int[])NewRot.Clone();
+				if( !_Valid( New, Chk ) || !Chk.SequenceEqual( NewRot ) ) { nBadValid++; continue; }
+				List<int[]> O2 = _Out( New, NewRot );
+				if( !QuickSum( O2 ) ) { nBadSum++; continue; }
+				nRuns++;
+				if( !_Eval( New, NewRot, false ).Solved ) { nNotRun++; continue; }
+				if( Good != null && !Good( O2 ) ) { nNotGood++; continue; }
+				OrdOut = New; RotOut = NewRot;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces ({1} list), {2} sums, width {3}: found at run {4} of {5} ends; {6} ms; changes: {7}", N, NList, Sp.Count, d, nRuns, nCur, W.ElapsedMilliseconds, string.Join( " ", Enumerable.Range( 0, N ).Where( q => New[q] != Ord[q] || NewRot[New[q]] != Rot[New[q]] ).Take( 40 ).Select( q => q + ":" + string.Join( ",", F0[Ord[q]] ) + "r" + Rot[Ord[q]] + ">" + string.Join( ",", F0[New[q]] ) + "r" + NewRot[New[q]] ) ) );
+#endif
+				return true;
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces ({1} list), {2} sums, width {3}, {4} states: {5} sums' ends, {6} orders run, bad {7}, not valid {8}, not by the stripper {9}, not good {10}; {11} ms", N, NList, Sp.Count, d, K, nCur, nRuns, nBadSum, nBadValid, nNotRun, nNotGood, W.ElapsedMilliseconds );
+#endif
+			return false;
+		}
+		static Random _CloneRng( Random Rng ) {
+			using( System.IO.MemoryStream Ms = new System.IO.MemoryStream() ) {
+				System.Runtime.Serialization.Formatters.Binary.BinaryFormatter Fmt = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
+				Fmt.Serialize( Ms, Rng );
+				Ms.Position = 0;
+				return (Random)Fmt.Deserialize( Ms );
+			}
+		}
 		public static Func<List<int[]>, bool> QuickSum;
 		public static int SampleTries = 60000, SampleRuns = 400, SampleFound;
 		public static long SampleWork = 400000000;

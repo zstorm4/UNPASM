@@ -388,7 +388,7 @@ namespace Unpasm {
 			return Final( R );
 		}
 		static bool s_bInvertOnly, s_bInvertReached, s_bInvertGood, s_bInvertColl;
-		public static bool CollRule = true;
+		public static bool CollRule = true, NoCollRule = true;
 		static Func<Func<int[], int[]>> s_MakeChain;
 		public static int InvertRule = 1;
 		static List<int[]> _Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input, Func<int[], int[]> Chain, Func<List<int[]>, bool> Good ) {
@@ -401,19 +401,22 @@ namespace Unpasm {
 				UseInvert = true;
 				bool bPerfect = ROld != null && _LastScore( ROld ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( ROld ) == _nLastFUPerfect);
 				// (does theirs keep the collision data's order: each packet's triangles in the packet's order, each from its first corner)
-				bool bOldColl = true;
+				bool bOldColl = true, bAnyInfo = false;
 				if( ROld != null && s_MakeChain != null && InvertRule != 0 && CollRule ) {
 					Func<int[], int[]> Ch = s_MakeChain();
 					Dictionary<int, int> Last = new Dictionary<int, int>();
 					foreach( int[] f in ROld ) {
 						int[] Inf = Ch( f );
 						if( Inf == null ) continue;
+						bAnyInfo = true;
 						int nLast;
 						if( f[0] != Inf[2] || (Last.TryGetValue( Inf[0], out nLast ) && Inf[1] < nLast) ) { bOldColl = false; break; }
 						Last[Inf[0]] = Inf[1];
 					}
 				}
-				if( bPerfect && bOldColl && (Good == null || Good( ROld )) ) return ROld;
+				// (a list with no collision data at all: StripInvert's first order is asked too, see below)
+				bool bNoInfo = NoCollRule && InvertRule != 0 && CollRule && ROld != null && !bAnyInfo;
+				if( bPerfect && bOldColl && !bNoInfo && (Good == null || Good( ROld )) ) return ROld;
 				List<int[]> SumMissOld = _SumMiss;
 				if( InvertRule == 0 && (ROld != null || SumMissOld != null) ) return ROld;
 				int[] anKeep = { Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone };
@@ -432,6 +435,11 @@ namespace Unpasm {
 				// with the collision triangles and the vertices in another order than retail's)
 				if( bTake && (ROld != null || SumMissOld != null) ) bTake = InvertRule == 2 || (InvertRule >= 1 && s_bInvertGood && Good != null) || (InvertRule == 3 && !bPerfect && SumMissOld == null && (s_bInvertGood || Good == null))
 					|| (InvertRule >= 1 && !bOldColl && s_bInvertColl && (s_bInvertGood || Good == null || ROld == null || !Good( ROld )));		// (...also where neither gives the sum: gocc_gate00)
+				// (...or the list has no collision data: the other searches' order there is one of many their random walk could end
+				// on, with any corner first; StripInvert's first is the compiled order's runs.  gwdmgrenade's material 5: theirs
+				// right by every measure here and pasm strips it otherwise; in o10, with StripInvert first everywhere, none of
+				// the meshes lost had such a list)
+				if( !bTake && s_bInvertReached && RI != null && bNoInfo && (s_bInvertGood || Good == null || !Good( ROld )) ) bTake = true;
 #if LMTOOLS
 				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) InvertNote += string.Format( " [the other searches: {0}{1}; StripInvert's order {2}]", ROld == null ? "none" : !bOldColl ? "not in the collision order" : bPerfect ? "right" : "strips or first uses not all right", SumMissOld != null ? ", one without the sum" : "", bTake ? "taken" : "not taken" );
 #endif

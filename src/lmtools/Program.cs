@@ -4369,6 +4369,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
+				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)

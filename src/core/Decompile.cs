@@ -1451,6 +1451,7 @@ namespace Unpasm {
 		class _SegCtx { public int Seg; public ApeSegment Ape; public List<_Redo> Redos; }
 		static List<_SegCtx> _SegCtxs = new List<_SegCtx>();
 		public static int MultiSumSolved, MultiSumLeft;
+		static bool s_bMaterialPass;
 		// (whether an order of r's list keeps its segment's sphere centre, and whether the segment has it now; null: not to be asked)
 		static Func<List<int[]>, bool> _SegCheck( XbMesh Mesh, int s, ApeSegment Ape, _Redo r, out bool bRightNow ) {
 			bRightNow = false;
@@ -1506,7 +1507,9 @@ namespace Unpasm {
 						_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
 						_ExtraSum = bNow ? Check : ( Order => true );
 						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+						s_bMaterialPass = true;
 						bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
+						s_bMaterialPass = false;
 						_ExtraSum = null;
 						ApartTris.Clear();
 						if( bOK && T2.Count * 3 == nNum && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
@@ -2143,7 +2146,9 @@ namespace Unpasm {
 			// (...and for a material of several display lists, MultiSum: pasm sums them list after list.  The lists searched
 			// before this one have their orders; one searched later has not, and then this one is not held to the sum: the last
 			// searched is.  gowz_mngate, grmtgun_001, gorrelecorb: each list right by its segment's sum, the material's not)
-			if( MultiSum && StripOrder.FirstUseWanted && SumOrder && MtlOf != null && MtlOf.Clusters.Count > 1 && !abFlip.Any( b => b ) ) {
+			// (only in _MaterialSumPass: held to it in its first search, a list that cannot give it came back in another order
+			// than before and lost its segment's sum: grmtgun_001)
+			if( MultiSum && s_bMaterialPass && StripOrder.FirstUseWanted && SumOrder && MtlOf != null && MtlOf.Clusters.Count > 1 && !abFlip.Any( b => b ) ) {
 				List<Vec3> Before = new List<Vec3>(), After = new List<Vec3>();
 				bool bKnown = true, bPast = false;
 				foreach( XbCluster c in MtlOf.Clusters ) {
@@ -2206,7 +2211,6 @@ namespace Unpasm {
 			}
 			// (_ForceOrder: an order found before, only to be written out: _SegmentSum)
 			StripInvert.QuickSum = SampleSum ? Sum : null;
-			StripInvert.FirstOnFail = MtlOf != null && MtlOf.Clusters.Count > 1 && _ExtraSum == null;
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;

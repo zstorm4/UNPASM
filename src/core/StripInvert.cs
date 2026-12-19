@@ -874,6 +874,7 @@ namespace Unpasm {
 			if( !Cur.Solved ) return null;
 			LastOrd = Ord; LastRot = Rot;
 			List<int[]> Out = _Out( Ord, Rot );
+			int[] OrdF = Ord, RotF = Rot;
 			if( Good == null ) { bGood = true; return Out; }
 			if( Good( Out ) ) { bGood = true; return Out; }
 			// The average position too: on among the orders a move gives that run the same...
@@ -889,6 +890,52 @@ namespace Unpasm {
 				List<int[]> O2 = _Out( Ord, Rot );
 				if( Good( O2 ) ) { bGood = true; return O2; }
 			}
+			// ...and nearer by: of the order that is right so far, each one move away (a face to another place, or turned where
+			// nothing says from which corner it went in), tried on the sum first and only then run; a step on among the orders
+			// that run the same, and again...
+			if( QuickSum != null && NearTries > 0 ) {
+				int nRuns = 0;
+				for( int nStep = 0; nStep < NearSteps && nRuns < NearRuns && Watch.ElapsedMilliseconds < MaxMs * 3; nStep++ ) {
+					_Intro( Ord );
+					for( int nTry = 0; nTry < NearTries && nRuns < NearRuns; nTry++ ) {
+						int[] NewRot = new int[N];
+						int[] New;
+						int a = Rng.Next( N ), b = Rng.Next( N );
+						if( (nTry & 3) == 3 ) {
+							// (a turn: a strip face with no collision corner that brings no vertex in)
+							int id = Ord[a];
+							if( RotFix[id] >= 0 || id < NList ) continue;
+							New = Ord; NewRot = (int[])Rot.Clone();
+							NewRot[id] = (Rot[id] + 1 + (b & 1)) % 3;
+							if( !_Valid( New, NewRot ) ) continue;
+						} else {
+							if( a == b ) continue;
+							New = _Shift( Ord, a, b, Rot, NewRot );
+							if( New == null ) continue;
+						}
+						List<int[]> O2 = _Out( New, NewRot );
+						if( !QuickSum( O2 ) ) continue;
+						nRuns++;
+						if( !_Eval( New, NewRot, false ).Solved ) continue;
+						if( !Good( O2 ) ) continue;
+						NearFound++;
+						bGood = true;
+						LastOrd = New; LastRot = NewRot;
+						return O2;
+					}
+					// (a step on)
+					for( int nTry = 0; nTry < 40; nTry++ ) {
+						int a = Rng.Next( N ), b = Rng.Next( N );
+						if( a == b ) continue;
+						int[] NewRot = new int[N];
+						int[] New = _Shift( Ord, a, b, Rot, NewRot );
+						if( New == null || !_Eval( New, NewRot, false ).Solved ) continue;
+						Ord = New; Rot = NewRot;
+						break;
+					}
+				}
+				LastOrd = Ord; LastRot = Rot;
+			}
 			// Still not: orders drawn at random among those that keep the packets' orders and the first uses, each tried on the
 			// sum first (QuickSum: a few additions) and only one that gives it run through the stripper...
 			if( QuickSum != null && SampleTries > 0 ) {
@@ -900,11 +947,15 @@ namespace Unpasm {
 					return _Out( OrdS, RotS );
 				}
 			}
+			// (FirstOnFail: nothing gives the sum, and then the first order found stands, not the one the walks ended on)
+			if( FirstOnFail ) { LastOrd = OrdF; LastRot = RotF; return _Out( OrdF, RotF ); }
 			return _Out( Ord, Rot );
 		}
 
+		public static bool FirstOnFail;
 		public static Func<List<int[]>, bool> QuickSum;
 		public static int SampleTries = 60000, SampleRuns = 400, SampleFound;
+		public static int NearTries = 3000, NearSteps = 30, NearRuns = 600, NearFound;
 		bool _SampleSum( Random Rng, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut ) {
 			OrdOut = null; RotOut = null;
 			List<List<int>> Chains = new List<List<int>>();

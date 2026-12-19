@@ -29,7 +29,7 @@ namespace Unpasm {
 		// (set by the decompiler for StripInvert: the compiled strips' indices, and the first vertex the list brought into its VB
 		// where the other lists of the VB tell it: -1 for the top run of the list's own indices)
 		public static List<int[]> TargetStrips;
-		public static bool DupOwn = true;
+		public static bool DupOwn = true, CollAlready = true;
 		public static int DupSolved;
 		static bool s_bInvertDup;
 		public static int LoOverride = -1;
@@ -543,7 +543,10 @@ namespace Unpasm {
 				nFUPerfect = (long)nVerts * 1000000 + nVerts;
 			}
 			_nLastFUPerfect = nFUPerfect;
-			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) ) {
+			// (CollAlready: asked again for StripInvert's order with the collision data, an order that is right as it stands or
+			// from the VB is not the answer: gocrceildr1's list of 28, its own input, was not in the collision data's order)
+			bool bPast = CollAlready && s_bInvertOnly && Chain != null && bFU;
+			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) && !bPast ) {
 				if( Good == null || Good( Cur ) ) {
 					Already++;
 					Solved++;
@@ -561,7 +564,7 @@ namespace Unpasm {
 #endif
 				List<int[]> Seed = _VBSeed( Cur );
 				long nSeed2 = Score( Seed );
-				if( nSeed2 == nPerfect && (!bFU || FirstUse( Seed ) == nFUPerfect) ) {
+				if( nSeed2 == nPerfect && (!bFU || FirstUse( Seed ) == nFUPerfect) && !bPast ) {
 					if( Good == null || Good( Seed ) ) {
 						FromVB++;
 						Solved++;

@@ -593,6 +593,20 @@ namespace Unpasm {
 			sAid = _MeshAid( Mesh, nCollLOD );
 			_afBoxCur = null;
 			_SegBoxCur.Clear();
+			_NoDrawPackets.Clear();
+			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
+			_SegCtxs.Clear();
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null ) {
+				for( int nM = 0; nM < Mesh.Materials.Count; nM++ ) {
+					XbMaterial m = Mesh.Materials[nM];
+					if( m.Clusters.Count < 2 ) continue;
+					int n = _MtlSumRight( Mesh, m, null, null );
+					Console.WriteLine( "  mtldiag: {0} mtl {1}: {2} lists ({3}): {4}", Mesh.Name, nM, m.Clusters.Count, string.Join( " ", m.Clusters.Select( c => "s" + c.Seg + "L" + c.LOD + ":" + Mesh.Triangles( c ).Count + (_FinalOrder.ContainsKey( c ) ? "" : c.StripCount == 0 && c.ListTriCount < 12 ? "=" : "?") ) ), n == 1 ? "RIGHT" : n == 2 ? "box" : n == 0 ? "not" : "unknown" );
+				}
+			}
+#endif
+			_FinalOrder.Clear();
 			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
 			int[] anWritten = BoneOrder.Solve( Mesh );
 			if( anWritten != null ) {
@@ -1278,6 +1292,7 @@ namespace Unpasm {
 						nPart++;
 						m.FirstIndex = (uint)Ape.Indices.Count;
 						List<int> Part = Enumerable.Range( 0, GT.Count ).Where( t => anPlace[t] == nPlace ).ToList();
+						bool bInPacketOrder = false;
 						// (in the order that brings their own vertices in as the VB has them: each time the first, in the collision
 						// data's order, that brings in none or just the next ones, from its first corner on: 0, 2, 1 of the collision
 						// triangle.  gobccage01: 591,590,588 was written before 588,590,589.  An order that does so already stays)
@@ -1287,6 +1302,7 @@ namespace Unpasm {
 							// no order does both)
 							List<int> Sorted = null, Left = null;
 							for( int nPass = 0; nPass < 2 && (Left == null || Left.Count > 0); nPass++ ) {
+							bInPacketOrder = nPass == 0;
 							HashSet<int> In = new HashSet<int>();
 							Left = new List<int>( Part ); Sorted = new List<int>();
 							int nNextOwn = 0;
@@ -1312,8 +1328,12 @@ namespace Unpasm {
 							if( Left.Count == 0 ) {
 								if( !Sorted.SequenceEqual( Part ) ) CollOnlySorted++;
 								Part = Sorted;
+							} else {
+								bInPacketOrder = false;
 							}
 						}
+						// (for the search by the segment's sum, NoDrawSegSum: each triangle's packet, where they stand in the packets' order)
+						if( bInPacketOrder ) _NoDrawPackets[m] = Part.Select( t => ((long)GT[t].Tree << 40) | ((long)GT[t].Node << 16) | (uint)GT[t].Packet ).ToArray();
 						foreach( int t in Part ) {
 							XbCollTri Tri = GT[t];
 							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[0] ) );
@@ -1411,6 +1431,7 @@ namespace Unpasm {
 #endif
 				if( SumOrder && Redos.Count > 0 && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
+				if( SumOrder && MultiSum && Redos.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _SegCtxs.Add( new _SegCtx { Seg = s, Ape = Ape, Redos = Redos } );
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
 				}
@@ -1427,6 +1448,119 @@ namespace Unpasm {
 			public ApeMaterial Mtl;
 		}
 		static Func<List<int[]>, bool> _ExtraSum;
+		class _SegCtx { public int Seg; public ApeSegment Ape; public List<_Redo> Redos; }
+		static List<_SegCtx> _SegCtxs = new List<_SegCtx>();
+		public static int MultiSumSolved, MultiSumLeft;
+		// (whether an order of r's list keeps its segment's sphere centre, and whether the segment has it now; null: not to be asked)
+		static Func<List<int[]>, bool> _SegCheck( XbMesh Mesh, int s, ApeSegment Ape, _Redo r, out bool bRightNow ) {
+			bRightNow = false;
+			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
+			int nAt = Ape.Materials.IndexOf( r.Mtl );
+			if( nAt < 0 ) return null;
+			List<Vec3> All = new List<Vec3>(), Before = new List<Vec3>(), After = new List<Vec3>();
+			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, All );
+			if( All.Count == 0 ) return null;
+			float fR = IntelSse.Rcp( (float)All.Count );
+			float fAX = 0, fAY = 0, fAZ = 0;
+			foreach( Vec3 p in All ) { fAX = (float)(fAX + p.X); fAY = (float)(fAY + p.Y); fAZ = (float)(fAZ + p.Z); }
+			bRightNow = (float)(fAX * fR) == Want.X && (float)(fAY * fR) == Want.Y && (float)(fAZ * fR) == Want.Z;
+			for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
+			for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
+			float fPX = 0, fPY = 0, fPZ = 0;
+			foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
+			Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
+			XbCluster c = r.Cluster;
+			List<int[]> VBT = Mesh.Triangles( c );
+			if( VBT.Count != r.Orig.Count ) return null;
+			// (the model-space positions the .ape holds now, a VB vertex's from the triangles as they went into the search)
+			for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
+			Vec3[] aAfter = After.ToArray();
+			return Order => {
+				float fX = fPX, fY = fPY, fZ = fPZ;
+				foreach( int[] f in Order ) {
+					foreach( int i in f ) {
+						Vec3 p;
+						if( !Pos.TryGetValue( i, out p ) ) return false;
+						fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+					}
+				}
+				for( int k = 0; k < aAfter.Length; k++ ) { fX = (float)(fX + aAfter[k].X); fY = (float)(fY + aAfter[k].Y); fZ = (float)(fZ + aAfter[k].Z); }
+				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+			};
+		}
+		// A material of several display lists whose sum the orders found do not give: each of its searched lists again, now that
+		// the others' orders are known, held to the material's sum and to its segment's where the segment has it...
+		static void _MaterialSumPass( XbMesh Mesh ) {
+			foreach( XbMaterial m in Mesh.Materials ) {
+				if( m.Clusters.Count < 2 || _MtlSumRight( Mesh, m, null, null ) != 0 ) continue;
+				bool bDone = false;
+				foreach( _SegCtx x in _SegCtxs ) {
+					foreach( _Redo r in x.Redos ) {
+						if( bDone || !m.Clusters.Contains( r.Cluster ) ) continue;
+						if( r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0 ) continue;
+						int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
+						bool bNow;
+						Func<List<int[]>, bool> Check = _SegCheck( Mesh, x.Seg, x.Ape, r, out bNow );
+						if( Check == null ) continue;
+						List<int[]> WasOrder;
+						_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
+						_ExtraSum = bNow ? Check : ( Order => true );
+						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+						bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
+						_ExtraSum = null;
+						ApartTris.Clear();
+						if( bOK && T2.Count * 3 == nNum && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
+							for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) x.Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
+							bDone = true;
+#if LMTOOLS
+							if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  mtlsum: {0} material {1}: put right by the list of segment {2} searched again", Mesh.Name, Mesh.Materials.IndexOf( m ), x.Seg );
+#endif
+						} else if( WasOrder != null ) {
+							_FinalOrder[r.Cluster] = WasOrder;
+						} else {
+							_FinalOrder.Remove( r.Cluster );
+						}
+					}
+				}
+				if( bDone ) MultiSumSolved++; else MultiSumLeft++;
+			}
+		}
+		// (a display list's corners in the art's order where that is known: as found for the stripper, or the compiled list's
+		// own where pasm did not strip it; null where it is not)
+		static Dictionary<XbCluster, List<int[]>> _FinalOrder = new Dictionary<XbCluster, List<int[]>>();
+		public static bool MultiSum = true;
+		static List<int[]> _KnownOrder( XbMesh Mesh, XbCluster c ) {
+			List<int[]> L;
+			if( _FinalOrder.TryGetValue( c, out L ) ) return L;
+			if( c.StripCount == 0 && c.ListTriCount < 12 ) return Mesh.Triangles( c );
+			return null;
+		}
+		// (a material of several display lists: does the sum of their corners, list after list, give its stored average position;
+		// 1 yes, 0 no, 2 the box's centre, -1 a list's order not known)
+		static int _MtlSumRight( XbMesh Mesh, XbMaterial m, XbCluster cOf, List<int[]> OrderOf ) {
+			float fX = 0, fY = 0, fZ = 0;
+			int nCount = 0;
+			bool bFirst = true;
+			Vec3 Min = new Vec3( 0, 0, 0 ), Max = Min;
+			foreach( XbCluster c in m.Clusters ) {
+				List<int[]> L = c == cOf ? OrderOf : _KnownOrder( Mesh, c );
+				if( L == null ) return -1;
+				foreach( int[] f in L ) foreach( int i in f ) {
+					Vec3 p = Mesh.GetVertex( c.VB, i ).Pos;
+					fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+					if( bFirst ) { Min = Max = p; bFirst = false; }
+					Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+					Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+					nCount++;
+				}
+			}
+			if( nCount == 0 ) return -1;
+			Vec3 Avg = m.AveragePos;
+			float fInv = (float)(1f / (float)nCount);
+			if( (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z ) return 1;
+			if( Avg.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Avg.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Avg.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) ) return 2;
+			return 0;
+		}
 		public static int SegSumSolved, SegSumLeft;
 
 		// The segment's sphere centre is a sum too: pasm adds every corner of every triangle of the segment's materials, in
@@ -1637,6 +1771,9 @@ namespace Unpasm {
 					bool[] abUsed = new bool[nTris];
 					int[] anOrd = new int[nTris];
 					int[] anFound = null;
+					// (a packet's triangles stay in the packet's order: gomrescrt01 to 06 had the sum from an order that was not the collision data's)
+					long[] anPacket;
+					if( !_NoDrawPackets.TryGetValue( m, out anPacket ) || anPacket.Length != nTris ) anPacket = null;
 					long nLeaves = 0;
 					Action<int, int, float, float, float> Rec = null;
 					Rec = ( n, nIn, fX, fY, fZ ) => {
@@ -1651,6 +1788,8 @@ namespace Unpasm {
 							if( abUsed[t] ) continue;
 							int nNew = nIn;
 							bool bOK = true;
+							if( anPacket != null ) for( int t2 = 0; t2 < t && bOK; t2++ ) if( !abUsed[t2] && anPacket[t2] == anPacket[t] ) bOK = false;
+							if( !bOK ) continue;
 							foreach( uint i in T[t] ) {
 								int nPos;
 								if( !SeqAt.TryGetValue( i, out nPos ) || nPos < nNew ) continue;
@@ -1760,6 +1899,7 @@ namespace Unpasm {
 			SegSumLeft++;
 		}
 		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true, SegSumGuard = true;
+		static Dictionary<ApeMaterial, long[]> _NoDrawPackets = new Dictionary<ApeMaterial, long[]>();
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
 		static List<int[]> _ForceOrder;
 
@@ -2000,6 +2140,45 @@ namespace Unpasm {
 					return (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z;
 				};
 			}
+			// (...and for a material of several display lists, MultiSum: pasm sums them list after list.  The lists searched
+			// before this one have their orders; one searched later has not, and then this one is not held to the sum: the last
+			// searched is.  gowz_mngate, grmtgun_001, gorrelecorb: each list right by its segment's sum, the material's not)
+			if( MultiSum && StripOrder.FirstUseWanted && SumOrder && MtlOf != null && MtlOf.Clusters.Count > 1 && !abFlip.Any( b => b ) ) {
+				List<Vec3> Before = new List<Vec3>(), After = new List<Vec3>();
+				bool bKnown = true, bPast = false;
+				foreach( XbCluster c in MtlOf.Clusters ) {
+					if( c == Cluster ) { bPast = true; continue; }
+					List<int[]> L = _KnownOrder( Mesh, c );
+					if( L == null ) { bKnown = false; break; }
+					foreach( int[] f in L ) foreach( int i in f ) (bPast ? After : Before).Add( Mesh.GetVertex( c.VB, i ).Pos );
+				}
+				if( bKnown && bPast ) {
+					Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
+					foreach( int[] f in VBTris ) foreach( int i in f ) if( !Pos.ContainsKey( i ) ) Pos[i] = Mesh.GetVertex( Cluster.VB, i ).Pos;
+					Vec3 Min = Pos.Values.First(), Max = Min;
+					foreach( Vec3 p in Pos.Values.Concat( Before ).Concat( After ) ) {
+						Min.X = Math.Min( Min.X, p.X ); Min.Y = Math.Min( Min.Y, p.Y ); Min.Z = Math.Min( Min.Z, p.Z );
+						Max.X = Math.Max( Max.X, p.X ); Max.Y = Math.Max( Max.Y, p.Y ); Max.Z = Math.Max( Max.Z, p.Z );
+					}
+					Vec3 Avg = MtlOf.AveragePos;
+					bool bBox = Avg.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Avg.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Avg.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f));
+					float fInv = (float)(1f / (float)(VBTris.Count * 3 + Before.Count + After.Count));
+					float fBX = 0, fBY = 0, fBZ = 0;
+					foreach( Vec3 p in Before ) { fBX = (float)(fBX + p.X); fBY = (float)(fBY + p.Y); fBZ = (float)(fBZ + p.Z); }
+					Vec3[] aAfter = After.ToArray();
+					if( !bBox ) Sum = Order => {
+						float fX = fBX, fY = fBY, fZ = fBZ;
+						foreach( int[] f in Order ) {
+							foreach( int i in f ) {
+								Vec3 p = Pos[i];
+								fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z);
+							}
+						}
+						for( int k = 0; k < aAfter.Length; k++ ) { fX = (float)(fX + aAfter[k].X); fY = (float)(fY + aAfter[k].Y); fZ = (float)(fZ + aAfter[k].Z); }
+						return (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z;
+					};
+				}
+			}
 			if( _ExtraSum != null ) {
 				// (and the segment's: _SegmentSum)
 				Func<List<int[]>, bool> Own = Sum, Extra = _ExtraSum;
@@ -2027,6 +2206,7 @@ namespace Unpasm {
 			}
 			// (_ForceOrder: an order found before, only to be written out: _SegmentSum)
 			StripInvert.QuickSum = SampleSum ? Sum : null;
+			StripInvert.FirstOnFail = MtlOf != null && MtlOf.Clusters.Count > 1 && _ExtraSum == null;
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;
@@ -2066,6 +2246,7 @@ namespace Unpasm {
 				}
 			}
 			if( P == null ) return false;
+			if( bSolved && !abFlip.Any( b => b ) ) _FinalOrder[Cluster] = P;
 			// Each face of the order back to its triangle (the first unused one on those corners it's a rotation of, as it
 			// went in: back-to-back faces share corners) and rotation...
 			Dictionary<string, List<int>> BySet = new Dictionary<string, List<int>>();

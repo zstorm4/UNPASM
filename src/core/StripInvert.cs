@@ -955,6 +955,7 @@ namespace Unpasm {
 		public static bool FirstOnFail;
 		public static Func<List<int[]>, bool> QuickSum;
 		public static int SampleTries = 60000, SampleRuns = 400, SampleFound;
+		public static long SampleWork = 400000000;
 		public static int NearTries = 3000, NearSteps = 30, NearRuns = 600, NearFound;
 		bool _SampleSum( Random Rng, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut ) {
 			OrdOut = null; RotOut = null;
@@ -964,7 +965,11 @@ namespace Unpasm {
 			int[] At = new int[nC], O = new int[N], Allowed = new int[nC];
 			bool[] abSeen = new bool[MaxV + 2];
 			int nRuns = 0;
-			for( int nTry = 0; nTry < SampleTries && nRuns < SampleRuns; nTry++ ) {
+			// (a draw costs the faces times the packets: no more than SampleWork of that in all.  gormpzzle, three lists of some
+			// 1400 faces in a segment whose sum nothing gives, was still drawing after two hours in o16)
+			long nPer = Math.Max( 1L, (long)N * Math.Max( 1, nC ) );
+			int nMaxTries = (int)Math.Min( (long)SampleTries, Math.Max( 200L, SampleWork / nPer ) );
+			for( int nTry = 0; nTry < nMaxTries && nRuns < SampleRuns; nTry++ ) {
 				Array.Clear( At, 0, nC );
 				Array.Clear( abSeen, 0, abSeen.Length );
 				int nNext = Lo, nLast = -1;

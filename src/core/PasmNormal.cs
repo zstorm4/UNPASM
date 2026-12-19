@@ -32,6 +32,7 @@ namespace Unpasm {
 
 		public static int Exact, Missed;
 		public static bool FineTable = true;
+		static bool s_bFine;
 		public static int[] VarHits = new int[4];
 
 		// The bone's rows as pasm unitizes them: [row][x, y, z]...
@@ -111,7 +112,11 @@ namespace Unpasm {
 			float[] afTable = { IntelSse.Rsqrt( (float)(fLen2 * 0.9995) ), IntelSse.Rsqrt( (float)(fLen2 * 1.0005) ), IntelSse.Rsqrt( (float)fLen2 ), IntelSse.Rsqrt( (float)(fLen2 * 0.999) ), IntelSse.Rsqrt( (float)(fLen2 * 1.001) ) };
 			// (...and those between: the table's steps are 0.00049 wide under 1, and a normal of unit rows sits at a step's edge:
 			// with the five above 1.00024414 was never tried for a compiled normal a little over 1 long, gom_gen_02, godm_grind)
-			if( FineTable ) afTable = afTable.Concat( new[] { 0.9998, 0.9996, 0.99975, 0.9999, 1.0002, 1.0004, 0.9993, 0.9991, 1.0007, 0.9988, 1.0012 }.Select( f => IntelSse.Rsqrt( (float)(fLen2 * f) ) ) ).ToArray();
+			// (only after the whole search with the five has found none: what it finds stays as it was)
+			if( s_bFine ) {
+				float[] afOld = afTable;
+				afTable = new[] { 0.9998, 0.9996, 0.99975, 0.9999, 1.0002, 1.0004, 0.9993, 0.9991, 1.0007, 0.9988, 1.0012 }.Select( f => IntelSse.Rsqrt( (float)(fLen2 * f) ) ).Where( f => !afOld.Contains( f ) ).ToArray();
+			}
 			for( int t = 0; t < afTable.Length; t++ ) {
 				bool bDone = false;
 				for( int k = 0; k < t; k++ ) if( afTable[k] == afTable[t] ) bDone = true;
@@ -206,6 +211,15 @@ namespace Unpasm {
 						c = c1;
 					}
 				}
+			}
+			if( FineTable && !s_bFine ) {
+				s_bFine = true;
+				int nMissed = Missed;
+				Vec3 qFine = ModelNormal( aRows, nBone, nPlain, out bFound );
+				s_bFine = false;
+				if( bFound ) return qFine;
+				Missed = nMissed;
+				bFound = true;
 			}
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_NORMVAR" ) != null && fDet != 0 ) {

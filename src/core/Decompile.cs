@@ -3396,6 +3396,10 @@ namespace Unpasm {
 			return true;
 		}
 
+#if LMTOOLS
+		public static Dictionary<int, List<KeyValuePair<int, List<int>>>> OrphanRunsOf( XbMesh Mesh ) { return _OrphanRuns( Mesh ); }
+#endif
+
 		static Dictionary<int, List<KeyValuePair<int, List<int>>>> _OrphanRuns( XbMesh Mesh ) {
 			Dictionary<int, List<KeyValuePair<int, List<int>>>> Out = new Dictionary<int, List<KeyValuePair<int, List<int>>>>();
 			Dictionary<int, HashSet<int>> Used = new Dictionary<int, HashSet<int>>();

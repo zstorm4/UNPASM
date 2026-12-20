@@ -939,6 +939,21 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "orphanruns": {
+					// Each mesh's orphan runs (VB vertices no drawn or collision triangle uses), by segment: orphanruns <mst>...
+					using( Mst Master = new Mst( asArgs[1] ) ) {
+						foreach( MstEntry e in Master.Entries.Where( x => x.Ext == "ape" ).OrderBy( x => x.Name, StringComparer.OrdinalIgnoreCase ) ) {
+							XbMesh Mesh;
+							try { Mesh = XbMesh.Read( Master, e ); } catch( Exception ) { continue; }
+							Dictionary<int, List<KeyValuePair<int, List<int>>>> Runs;
+							try { Runs = Decompile.OrphanRunsOf( Mesh ); } catch( Exception ) { continue; }
+							foreach( KeyValuePair<int, List<KeyValuePair<int, List<int>>>> kv in Runs ) {
+								foreach( KeyValuePair<int, List<int>> r in kv.Value ) Console.WriteLine( "{0}\t{1}\t{2}\t{3}-{4}\t{5}", e.Name, kv.Key, r.Key, r.Value.Min(), r.Value.Max(), r.Value.Count );
+							}
+						}
+					}
+					return 0;
+				}
 				case "locoverscan": {
 					// The display lists whose own vertices start elsewhere with InvertLoCover (a lower-ending list not taken as
 					// numbered first unless the lists ending that low use every vertex up to it): locoverscan <mst>...

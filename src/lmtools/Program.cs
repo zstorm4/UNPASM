@@ -4971,7 +4971,9 @@ namespace Unpasm {
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)
 				if( asArgs[i] == "--invertbudget" && i + 1 < asArgs.Length ) { StripOrder.InvertBudget = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: stripper runs a list, 1500 as built)
-				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
+				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built, counted in work: --workperms)
+				if( asArgs[i] == "--clockcaps" ) { StripInvert.ClockCaps = true; continue; }		// (StripInvert's time limits read off the clock, as before: the output depends on the machine's load)
+				if( asArgs[i] == "--workperms" && i + 1 < asArgs.Length ) { StripInvert.WorkPerMs = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (StripInvert: stripper work counted as one millisecond)
 				if( asArgs[i] == "--nohiddenswap" ) { StripInvert.HiddenSwap = false; continue; }		// (StripInvert reads list ties without the swaps' hidden degenerate faces, as o18)
 				if( asArgs[i] == "--nohiddenlearn" ) { StripInvert.HiddenLearn = false; continue; }		// (no hidden swap face learnt from an experiment's small strip where no list face is odd, as o20)...
 				if( asArgs[i] == "--norefinefaceorder" ) { StripOrder.RefineFaceOrder = false; continue; }		// (Refine: a packet whose order does not hold whole is left as it is, as before)

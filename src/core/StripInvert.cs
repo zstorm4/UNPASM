@@ -22,6 +22,14 @@ namespace Unpasm {
 		public static int Tried, Found, NoOrder, SumFound, DragBad;
 		public static bool Diag, Diag2;
 		public static int MaxMs = 20000, WalkTries = 6000;
+		// The search's time limit (MaxMs) is counted in work, not read off the clock, so a run on a busy machine gives the files
+		// a run on an idle one gives: a "millisecond" is WorkPerMs faces put into strips or set up by the stripper (StripSim.Work,
+		// measured at one job on this PC: 2,200-4,500 a millisecond, so no list stops sooner than a one-job run stopped by the clock).  The exhaustive search, the turn and band searches keep only their counts.  With
+		// --clockcaps every limit is read off the clock, as before...
+		public static bool ClockCaps = false;
+		public static double WorkPerMs = 6000;
+		public static long ScanPerWork = 20;		// (faces looked at by the order's own checks (StripSim.Scan) as one face put into a strip)
+		long _VMs( System.Diagnostics.Stopwatch W, long nWork0 ) { return ClockCaps ? W.ElapsedMilliseconds : (long)((Sim.Work + Sim.Scan / ScanPerWork - nWork0) / WorkPerMs); }
 		public static int[] LastOrd, LastRot;
 
 		int N, NList, Lo, MaxV;
@@ -64,6 +72,7 @@ namespace Unpasm {
 		Dictionary<int, int> _Last = new Dictionary<int, int>();
 		bool _Valid( int[] Ord, int[] Rot ) {
 			_nSeen++;
+			Sim.Scan += N;
 			int nNext = Lo;
 			_Last.Clear();
 			for( int i = 0; i < N; i++ ) {
@@ -609,10 +618,12 @@ namespace Unpasm {
 					// (FindStartPoint: the first face of the most open edges)
 					int nBestCtr = -1, nBest = -1;
 					for( int i = 0; i < N; i++ ) if( Bnd[Ord[i]] > nBestCtr ) { nBestCtr = Bnd[Ord[i]]; nBest = i; }
+					Sim.Scan += N;
 					nStart = nBestCtr == 0 ? 0 : nBest;
 				}
 				int n = nStart, nFound = -1;
 				do {
+					Sim.Scan++;
 					if( StrRound[Ord[n]] >= nRound ) { nFound = Ord[n]; break; }
 					if( ++n >= N ) n = 0;
 				} while( n != nStart );
@@ -744,7 +755,7 @@ namespace Unpasm {
 						if( nFree >= 0 ) Console.WriteLine( "    exhfree: {0}", string.Join( " ", O ) );
 						if( SolO.Count >= (nFree >= 0 ? 100000 : 64) ) bCut = true;
 					}
-					if( nLeaves >= ExhMaxLeaves || W.ElapsedMilliseconds > ExhMaxMs ) bCut = true;
+					if( nLeaves >= ExhMaxLeaves || (ClockCaps && W.ElapsedMilliseconds > ExhMaxMs) ) bCut = true;
 					return;
 				}
 				if( ++nNodes > ExhMaxLeaves * 20L ) { bCut = true; return; }
@@ -785,6 +796,7 @@ namespace Unpasm {
 		HashSet<int> _DragPackets = new HashSet<int>();
 		bool[] _DragIn;
 		int[] _Drag( int[] Ord, int a, int b ) {
+			Sim.Scan += N;
 			if( _DragIn == null ) _DragIn = new bool[N];
 			_DragPackets.Clear();
 			_nSeen++;
@@ -989,6 +1001,7 @@ namespace Unpasm {
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
 			System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+			long nWork0 = Sim.Work + Sim.Scan / ScanPerWork;
 			List<Tab> T = null;
 			// Twice from the first order: the strict way (a move is kept when the round comes right or fewer faces are in its
 			// way), then the loose way (any move the tables like that loses no round).  Each solves lists the other does not...
@@ -999,7 +1012,7 @@ namespace Unpasm {
 			if( nMode == 1 ) { Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0; }
 			nBudget = nBudgetAll * (nMode + 1) / 2;
 			long nMaxMs = (long)MaxMs * (nMode + 1) / 2;
-			while( !Cur.Solved && nEvals < nBudget && Watch.ElapsedMilliseconds < nMaxMs ) {
+			while( !Cur.Solved && nEvals < nBudget && _VMs( Watch, nWork0 ) < nMaxMs ) {
 				nIter++;
 				if( Cur.Bad > Cur.Rounds ) {
 					// (every round right, the strips' order not: what order of commits would give it, and on from the round that breaks it)
@@ -1136,7 +1149,7 @@ namespace Unpasm {
 				}
 			}
 #if LMTOOLS
-			if( Environment.GetEnvironmentVariable( "UNPASM_CLOCKDIAG" ) != null ) Console.WriteLine( "    clock: mode {0}, {1} faces, {2} runs, {3} ms{4}", nMode, N, nEvals, Watch.ElapsedMilliseconds, !Cur.Solved && nEvals < nBudget && Watch.ElapsedMilliseconds >= nMaxMs ? " CLOCK" : "" );
+			if( Environment.GetEnvironmentVariable( "UNPASM_CLOCKDIAG" ) != null ) Console.WriteLine( "    clock: mode {0}, {1} faces, {2} runs, {3} ms{4}, work {5}", nMode, N, nEvals, Watch.ElapsedMilliseconds, !Cur.Solved && nEvals < nBudget && _VMs( Watch, nWork0 ) >= nMaxMs ? " CLOCK" : "", Sim.Work + Sim.Scan / ScanPerWork - nWork0 );
 #endif
 			}
 			nBudget = nBudgetAll;
@@ -1152,7 +1165,7 @@ namespace Unpasm {
 			if( Good == null ) { bGood = true; return Out; }
 			if( Good( Out ) ) { bGood = true; return Out; }
 			// The average position too: on among the orders a move gives that run the same...
-			for( int nTry = 0; nTry < Math.Min( nBudget * 4, WalkTries ) && Watch.ElapsedMilliseconds < MaxMs * 2; nTry++ ) {
+			for( int nTry = 0; nTry < Math.Min( nBudget * 4, WalkTries ) && _VMs( Watch, nWork0 ) < MaxMs * 2; nTry++ ) {
 				int a = Rng.Next( N ), b = Rng.Next( N );
 				if( a == b ) continue;
 				_Intro( Ord );
@@ -1172,7 +1185,7 @@ namespace Unpasm {
 			Random RngSample = _CloneRng( Rng );
 			if( QuickSum != null && NearTries > 0 ) {
 				int nRuns = 0;
-				for( int nStep = 0; nStep < NearSteps && nRuns < NearRuns && Watch.ElapsedMilliseconds < MaxMs * 3; nStep++ ) {
+				for( int nStep = 0; nStep < NearSteps && nRuns < NearRuns && _VMs( Watch, nWork0 ) < MaxMs * 3; nStep++ ) {
 					_Intro( Ord );
 					for( int nTry = 0; nTry < NearTries && nRuns < NearRuns; nTry++ ) {
 						int[] NewRot = new int[N];
@@ -1685,7 +1698,7 @@ namespace Unpasm {
 				ulong hk = 1469598103934665603UL;
 				for( int a = 0; a < nA; a++ ) { fb.F = afS[a]; hk = (hk ^ fb.U) * 1099511628211UL; hk ^= hk >> 29; }
 				if( !Met.ContainsKey( hk ) ) Met[hk] = i;
-				if( (i & 0xFFFF) == 0 && W.ElapsedMilliseconds > TurnMs / 3 ) break;
+				if( (i & 0xFFFF) == 0 && ClockCaps && W.ElapsedMilliseconds > TurnMs / 3 ) break;
 			}
 			// (the second half)
 			int nLen = (N - h) * 3, nRuns = 0, nHits = 0, nNotRun = 0, nNotGood = 0, nDrawn = 0;
@@ -1693,7 +1706,7 @@ namespace Unpasm {
 			long[] anLo = new long[nA], anHi = new long[nA];
 			HashSet<ulong> Tried = new HashSet<ulong>();
 			for( int j = 0; j < nM2 && nRuns < TurnRuns; j++ ) {
-				if( (j & 0xFFF) == 0 && W.ElapsedMilliseconds > TurnMs ) break;
+				if( (j & 0xFFF) == 0 && ClockCaps && W.ElapsedMilliseconds > TurnMs ) break;
 				nDrawn++;
 				for( int q = h; q < N; q++ ) {
 					int[] f = F0[Ord[q]];
@@ -1989,7 +2002,7 @@ namespace Unpasm {
 				int nNext = 0, nRem = N - k - 1, nEdges = 0;
 				double fSlack = 3.0 * nRem + 1;
 				Seen.Clear();
-				if( W.ElapsedMilliseconds > BandMs ) return false;
+				if( ClockCaps && W.ElapsedMilliseconds > BandMs ) return false;
 				for( int i = 0; i < nCur; i++ ) {
 					int p = cP[i];
 					ulong m = cM[i];
@@ -2145,7 +2158,7 @@ namespace Unpasm {
 			HashSet<ulong> Tried = new HashSet<ulong>();
 			Random RngB = new Random( N * 31 + d );
 			for( int nTry = 0; nTry < BandRuns * 20 && nCur > 0; nTry++ ) {
-				if( nRuns >= BandRuns || m_nBandRuns >= BandRunsList || W.ElapsedMilliseconds > BandMs * 2 ) break;
+				if( nRuns >= BandRuns || m_nBandRuns >= BandRunsList || (ClockCaps && W.ElapsedMilliseconds > BandMs * 2) ) break;
 				// (each end by the way back of the fewest changes from the order given, then by ways that leave it at random
 				// places, more and more of them)
 				int nEnd = anEnd[nTry % nCur];

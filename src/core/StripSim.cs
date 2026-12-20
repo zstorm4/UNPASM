@@ -74,6 +74,7 @@ namespace Unpasm {
 				}
 			}
 			_nNextStrip = 0; _nNextExp = 0;
+			Work += N;
 			_fMeshJump = 0.0f;
 			_bFirstTime = true;
 			Done = false;
@@ -122,7 +123,9 @@ namespace Unpasm {
 			if( FV[n + 2] != a && FV[n + 2] != b ) return FV[n + 2];
 			return -1;
 		}
+		public long Work, Scan;		// (faces put into strips and faces set up; faces looked at by StripInvert's checks: its clock, which a busy machine does not change)
 		void _Add( List<int> L, int f ) {
+			Work++;
 			int n = f * 3;
 			L.Add( f ); L.Add( FV[n] ); L.Add( FV[n + 1] ); L.Add( FV[n + 2] );
 			_Stamp[FV[n]] = _nStamp; _Stamp[FV[n + 1]] = _nStamp; _Stamp[FV[n + 2]] = _nStamp;

@@ -3004,6 +3004,9 @@ namespace Unpasm {
 				}
 			}
 			if( P == null ) return false;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_PDUMP" ) != null ) Console.WriteLine( "  pdump: {0} cluster at {1}: {2}", Mesh.Name, Cluster.ListStart, string.Join( " ", P.Select( f => string.Join( ",", f ) ) ) );
+#endif
 			if( bSolved && !abFlip.Any( b => b ) ) _FinalOrder[Cluster] = P;
 			// Each face of the order back to its triangle (the first unused one on those corners it's a rotation of, as it
 			// went in: back-to-back faces share corners) and rotation...

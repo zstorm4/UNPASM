@@ -258,6 +258,8 @@ namespace Unpasm {
 		static Func<List<int[]>, long> _LastScore, _LastFirstUse;
 		static long _nLastPerfect;
 		public static int Refined, RefineKept, RefineRotLeft, RefineOrderLeft;
+		public static bool RefineFaceOrder = true;		// (a packet whose order does not hold whole: its faces put right a neighbour pair at a time; --norefinefaceorder)...
+		public static bool RefineDiag = Environment.GetEnvironmentVariable( "UNPASM_REFINEDIAG" ) != null;		// (every Refine that leaves a packet out of order: noisy, as Refine runs inside the searches)
 
 		// After Solve found an order P: the same faces put the way pasm's collision data shows the art had them, where the
 		// strips still come out as compiled and the first uses no worse.  pasm made the collision triangles from the art's
@@ -339,8 +341,34 @@ namespace Unpasm {
 							for( int i = 0; i < L.Count; i++ ) aNew[L[i]] = aInfo[Sorted[i]];
 							aInfo = aNew;
 							Cur = One;
+						} else if( RefineFaceOrder && L.Count <= 400 ) {
+							// (else neighbours swapped, a pair at a time, where the packet's order wants them the other way and the
+							// order still holds; left when some pair could not be)...
+							bool bSwapped = true;
+							for( int nPass = 0; bSwapped && nPass < L.Count; nPass++ ) {
+								bSwapped = false;
+								for( int i = 0; i + 1 < L.Count; i++ ) {
+									int ta = L[i], tb = L[i + 1];
+									if( aInfo[ta][1] <= aInfo[tb][1] ) continue;
+									List<int[]> Two = Cur.Select( f => f ).ToList();
+									Two[ta] = Cur[tb]; Two[tb] = Cur[ta];
+									if( !Holds( Two ) ) continue;
+									int[][] aNew = (int[][])aInfo.Clone();
+									aNew[ta] = aInfo[tb]; aNew[tb] = aInfo[ta];
+									aInfo = aNew;
+									Cur = Two;
+									bSwapped = true;
+								}
+							}
+							int nOff = 0;
+							for( int i = 0; i + 1 < L.Count; i++ ) if( aInfo[L[i]][1] > aInfo[L[i + 1]][1] ) nOff++;
+							if( nOff > 0 ) {
+								RefineOrderLeft++;
+								if( RefineDiag ) Console.WriteLine( "    refine: packet {0:x}: {1} faces, {2} neighbours still out of order", aInfo[L[0]][0], L.Count, nOff );
+							}
 						} else {
 							RefineOrderLeft++;
+							if( RefineDiag ) Console.WriteLine( "    refine: packet {0:x}: {1} faces left out of order", aInfo[L[0]][0], L.Count );
 						}
 					}
 				}

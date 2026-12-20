@@ -4853,6 +4853,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
 				if( asArgs[i] == "--nohiddenswap" ) { StripInvert.HiddenSwap = false; continue; }		// (StripInvert reads list ties without the swaps' hidden degenerate faces, as o18)
 				if( asArgs[i] == "--norefinefaceorder" ) { StripOrder.RefineFaceOrder = false; continue; }		// (Refine: a packet whose order does not hold whole is left as it is, as before)
+				if( asArgs[i] == "--noflipinvert" ) { Decompile.FlipInvert = false; continue; }		// (faces to flip: no StripInvert order with them turned back the art's way, as before)
 				if( asArgs[i] == "--nosegmtlorder" ) { Decompile.SegMtlOrder = false; continue; }		// (a later segment's materials in the compiled order, as before)
 				if( asArgs[i] == "--nocopyplace" ) { Decompile.CopyPlace = false; continue; }		// (the copies the stripper dropped after the rest, as before)
 				if( asArgs[i] == "--noorphanplace" ) { Decompile.OrphanPlace = false; continue; }		// (NO_DRAW runs at the segment's end, as before)

@@ -684,7 +684,9 @@ namespace Unpasm {
 				for( int nM = 0; nM < Mesh.Materials.Count; nM++ ) {
 					XbMaterial m = Mesh.Materials[nM];
 					if( m.Clusters.Count < 2 ) continue;
+					MtlSumDiag = true;
 					int n = _MtlSumRight( Mesh, m, null, null );
+					MtlSumDiag = false;
 					Console.WriteLine( "  mtldiag: {0} mtl {1}: {2} lists ({3}): {4}", Mesh.Name, nM, m.Clusters.Count, string.Join( " ", m.Clusters.Select( c => "s" + c.Seg + "L" + c.LOD + ":" + Mesh.Triangles( c ).Count + (_FinalOrder.ContainsKey( c ) ? "" : c.StripCount == 0 && c.ListTriCount < 12 ? "=" : "?") ) ), n == 1 ? "RIGHT" : n == 2 ? "box" : n == 0 ? "not" : "unknown" );
 				}
 			}
@@ -1914,6 +1916,7 @@ namespace Unpasm {
 		// own where pasm did not strip it; null where it is not)
 		static Dictionary<XbCluster, List<int[]>> _FinalOrder = new Dictionary<XbCluster, List<int[]>>();
 		public static bool MultiSum = true;
+		static bool MtlSumDiag;
 		static List<int[]> _KnownOrder( XbMesh Mesh, XbCluster c ) {
 			List<int[]> L;
 			if( _FinalOrder.TryGetValue( c, out L ) ) return L;
@@ -1942,6 +1945,9 @@ namespace Unpasm {
 			if( nCount == 0 ) return -1;
 			Vec3 Avg = m.AveragePos;
 			float fInv = (float)(1f / (float)nCount);
+#if LMTOOLS
+			if( MtlSumDiag ) Console.WriteLine( "  mtlsumdiag: {0} corners: {1:R},{2:R},{3:R} want {4:R},{5:R},{6:R}", nCount, (float)(fX * fInv), (float)(fY * fInv), (float)(fZ * fInv), Avg.X, Avg.Y, Avg.Z );
+#endif
 			if( (float)(fX * fInv) == Avg.X && (float)(fY * fInv) == Avg.Y && (float)(fZ * fInv) == Avg.Z ) return 1;
 			if( Avg.X == (float)(Min.X + (float)((float)(Max.X - Min.X) * 0.5f)) && Avg.Y == (float)(Min.Y + (float)((float)(Max.Y - Min.Y) * 0.5f)) && Avg.Z == (float)(Min.Z + (float)((float)(Max.Z - Min.Z) * 0.5f)) ) return 2;
 			return 0;
@@ -2666,6 +2672,36 @@ namespace Unpasm {
 
 		// (StripInvert on; the list's first own vertex from the VB's other lists)
 		public static bool Invert = true, InvertLo = true, SegColl = true, BonedSegSum = true;
+		public static bool FlipInvert = true;
+		public static int FlipsByInvert;
+		// (StripInvert's order R of the faces as drawn, with the faces to flip as Base has them, the art's way: each one's
+		// first corners tried until the stripper draws the compiled strips from it; null if none does)
+		static List<int[]> _FlipInto( List<int[]> R, List<int[]> Base, bool[] abFlip, List<int[]> ListFaces, List<int[]> StripFaces ) {
+			Dictionary<string, int[]> Art = new Dictionary<string, int[]>();
+			for( int t = 0; t < Base.Count; t++ ) if( abFlip[t] ) Art[string.Join( ",", Base[t].OrderBy( i => i ) )] = Base[t];
+			List<int> At = new List<int>();
+			List<int[]> P = R.Select( f => (int[])f.Clone() ).ToList();
+			for( int i = 0; i < P.Count; i++ ) {
+				int[] a;
+				if( !Art.TryGetValue( string.Join( ",", P[i].OrderBy( v => v ) ), out a ) ) continue;
+				At.Add( i );
+			}
+			if( At.Count == 0 || At.Count > 7 ) return null;
+			// (rotation k of the art's face: k 0 starts at the corner the drawn face starts at)
+			Func<int, int, int[]> Turn = ( i, k ) => {
+				int[] a = Art[string.Join( ",", R[i].OrderBy( v => v ) )];
+				int n = Array.IndexOf( a, R[i][0] );
+				return new[] { a[(n + k) % 3], a[(n + k + 1) % 3], a[(n + k + 2) % 3] };
+			};
+			int nCombos = 1;
+			for( int j = 0; j < At.Count; j++ ) nCombos *= 3;
+			for( int c = 0; c < nCombos; c++ ) {
+				int x = c;
+				for( int j = 0; j < At.Count; j++ ) { P[At[j]] = Turn( At[j], x % 3 ); x /= 3; }
+				if( StripOrder.DrawsAs( P, ListFaces, StripFaces ) ) return P;
+			}
+			return null;
+		}
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
@@ -2826,6 +2862,19 @@ namespace Unpasm {
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
 #endif
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			// (faces to flip and no order found from them: StripInvert's order of the faces as drawn, with each of those
+			// turned back the art's way, kept if the stripper then draws the compiled strips; a flipped face's own winding
+			// matters only where a strip starts on it, so its first corner is tried as found, then the others)...
+			if( P == null && _ForceOrder == null && FlipInvert && abFlip.Any( b => b ) ) {
+				// (the faces as they went in, the art's way: StripInvert's first uses are of the corners in that order)
+				List<int[]> ArtList = Base.Take( ListFaces.Count ).ToList(), ArtStrip = Base.Skip( ListFaces.Count ).ToList();
+				StripOrder.DrawnList = ListFaces; StripOrder.DrawnStrip = StripFaces;
+				List<int[]> R = StripOrder.Solve( ArtList, ArtStrip, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, null, bColl ? MakeChain : null, null );
+				StripOrder.DrawnList = null; StripOrder.DrawnStrip = null;
+				if( R != null && StripOrder.DrawsAs( R, ListFaces, StripFaces ) ) P = R;
+				else if( R != null ) P = _FlipInto( R, Base, abFlip, ListFaces, StripFaces );
+				if( P != null ) FlipsByInvert++;
+			}
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;
 #if LMTOOLS

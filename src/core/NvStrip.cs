@@ -219,6 +219,18 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// (the faces as compiled, where those given are the art's and some of them drawn the other way round: what the
+		// stripper's output is held to; null: the faces given)
+		public static List<int[]> DrawnList, DrawnStrip;
+		// (does the stripper, given P, draw these list faces and strip faces, as compiled)
+		public static bool DrawsAs( List<int[]> P, List<int[]> ListFaces, List<int[]> StripFaces ) {
+			List<string> GS, GL;
+			_Run( P, out GS, out GL );
+			if( GS.Count != StripFaces.Count || GL.Count != ListFaces.Count ) return false;
+			for( int i = 0; i < StripFaces.Count; i++ ) if( GS[i] != _Rot( StripFaces[i][0], StripFaces[i][1], StripFaces[i][2] ) ) return false;
+			for( int i = 0; i < ListFaces.Count; i++ ) if( GL[i] != _Exact( ListFaces[i][0], ListFaces[i][1], ListFaces[i][2] ) ) return false;
+			return true;
+		}
 		static void _Run( List<int[]> P, out List<string> GotStrip, out List<string> GotList ) {
 			Dictionary<int, int> First = new Dictionary<int, int>();
 			int[] anIn = new int[P.Count * 3];
@@ -482,9 +494,9 @@ namespace Unpasm {
 				_SumMiss = s_bInvertGood ? null : RI;
 				return RI;
 			}
-			List<string> WantList = ListFaces.Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
-			List<string> WantStrip = StripFaces.Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
-			List<string> WantStripSet = StripFaces.Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
+			List<string> WantList = (DrawnList ?? ListFaces).Select( f => _Exact( f[0], f[1], f[2] ) ).ToList();
+			List<string> WantStrip = (DrawnStrip ?? StripFaces).Select( f => _Rot( f[0], f[1], f[2] ) ).ToList();
+			List<string> WantStripSet = (DrawnStrip ?? StripFaces).Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
 			int nTotal = WantList.Count + WantStrip.Count;
 			// Score: where the output first differs (strips, then list), then how many places match...
 			Func<List<int[]>, long> Score = P => {

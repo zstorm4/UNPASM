@@ -16,7 +16,10 @@
 //  - Neighbours, over the whole world in that order: triangle i looks at every later
 //    triangle j with two corners within 0.01 of two of its own; the edge is named by which
 //    two corners (0-1, 1-2 or 2-0) on each side, both remember the other on that edge, and
-//    i stops looking once three edges have been found for it (later ones overwrite).
+//    i stops looking once three edges have been found for it (later ones overwrite). Before
+//    the corners, EdgeMatch drops a pair whose centres (the middle of each one's box) are
+//    further apart on any axis than their two radii, a radius fmath_Sqrt's (rcpss of
+//    rsqrtss, about 12 bits): two slivers meeting end to end can fail it (we06 vol 1).
 //  - Charts: in order, each triangle no chart has taken starts one and takes every
 //    neighbour (and theirs) in the same volume whose normal is within 0.9 (dot product) of
 //    the first triangle's and leans to the same axis (largest |n|; ties to x, then y).
@@ -52,6 +55,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/16/26 3DS port    Created, from the cloud light fitter's packing simulator.
 // 12/16/26 3DS port    The lumel as pasm has it in floats (0.1f times the whole number): we07's 0.9 is 0.90000004.
+// 12/20/26 3DS port    Neighbours: EdgeMatch's bounding-sphere test, with pasm's approximate fmath_Sqrt (we06 vol 1).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -160,6 +164,23 @@ namespace Unpasm {
 			Func<int, int, int> EdgeOf = ( c0, c1 ) => (c0 == 0 && c1 == 1) || (c0 == 1 && c1 == 0) ? 0 : (c0 + c1 == 3 ? 1 : 2);
 			int[][] E = T.Select( t => new[] { -1, -1, -1 } ).ToArray();
 			int[] nFound = new int[T.Count];
+			// (EdgeMatch's sphere test: AssignLightsToTri's centre, (min + max) * 0.5 of the corners, and radius,
+			// CFVec3::Mag() of max - centre with fmath_Sqrt = rcpss( rsqrtss ), as IntelSse has them)...
+			float[] Cen = new float[T.Count * 3], Rad = new float[T.Count];
+			for( int i = 0; i < T.Count; i++ ) {
+				float[] o = new float[3];
+				for( int k = 0; k < 3; k++ ) {
+					float lo = Math.Min( T[i].P[k], Math.Min( T[i].P[3 + k], T[i].P[6 + k] ) ), hi = Math.Max( T[i].P[k], Math.Max( T[i].P[3 + k], T[i].P[6 + k] ) );
+					Cen[3 * i + k] = (float)(((double)lo + hi) * 0.5);
+					o[k] = hi - Cen[3 * i + k];
+				}
+				Rad[i] = IntelSse.Rcp( IntelSse.Rsqrt( (float)((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]) ) );
+			}
+			Func<int, int, bool> Apart = ( a, b ) => {
+				float fD = Rad[a] + Rad[b];
+				for( int k = 0; k < 3; k++ ) if( Math.Abs( Cen[3 * a + k] - Cen[3 * b + k] ) > fD ) return true;
+				return false;
+			};
 			SortedSet<int> Near = new SortedSet<int>();
 			for( int i = 0; i < T.Count; i++ ) {
 				if( nFound[i] >= 3 ) continue;
@@ -173,6 +194,7 @@ namespace Unpasm {
 				}
 				foreach( int j in Near ) {
 					if( nFound[i] >= 3 ) break;
+					if( Apart( i, j ) ) continue;
 					// (the first two of i's corners, in corner order, that match one of j's each)...
 					int[] ci = new int[2], cj = new int[2];
 					int n = 0;

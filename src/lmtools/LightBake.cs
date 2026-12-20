@@ -49,6 +49,7 @@
 // 11/13/26 3DS port    Created.
 // 12/03/26 3DS port    Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
 // 12/11/26 lmtools     Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
+// 12/20/26 lmtools     -dump: the sample's index (k), to join a dump with -ldump rows.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -486,12 +487,12 @@ namespace Unpasm {
 						if( sDump != null ) {
 							int[][] Last = Variants[Variants.Count - 1].Item2;
 							using( StreamWriter W = new StreamWriter( sDump ) ) {
-								W.WriteLine( "x,y,z,nx,ny,nz,rR,rG,rB,pR,pG,pB,oR,oG,oB,dLight,u" );
+								W.WriteLine( "x,y,z,nx,ny,nz,rR,rG,rB,pR,pG,pB,oR,oG,oB,dLight,u,k" );
 								for( int k = 0; k < N; k++ ) {
 									if( P[k] == null ) continue;
 									LmSample s = S.Samples[k];
 									double d = Lights.Where( l => l.Type != 2 ).Select( l => Math.Sqrt( (l.X - s.X) * (l.X - s.X) + (l.Y - s.Y) * (l.Y - s.Y) + (l.Z - s.Z) * (l.Z - s.Z) ) ).DefaultIfEmpty( -1 ).Min();
-									W.WriteLine( string.Format( IC, "{0:0.##},{1:0.##},{2:0.##},{3:0.###},{4:0.###},{5:0.###},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15:0.#},{16}", s.X, s.Y, s.Z, s.NX, s.NY, s.NZ, s.R, s.G, s.B, P[k][0], P[k][1], P[k][2], Last[k][0], Last[k][1], Last[k][2], d, s.U ) );
+									W.WriteLine( string.Format( IC, "{0:0.##},{1:0.##},{2:0.##},{3:0.###},{4:0.###},{5:0.###},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15:0.#},{16},{17}", s.X, s.Y, s.Z, s.NX, s.NY, s.NZ, s.R, s.G, s.B, P[k][0], P[k][1], P[k][2], Last[k][0], Last[k][1], Last[k][2], d, s.U, k ) );
 								}
 							}
 						}

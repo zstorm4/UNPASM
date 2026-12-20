@@ -1528,6 +1528,11 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "dxtraw": {
+					// dxtraw <mst> <name.tga> <out>: a texture entry's bytes as the master stores them (to read pasm's DXT3 blocks)
+					using( Mst A = new Mst( asArgs[1] ) ) { MstEntry e = A.Find( asArgs[2] ); System.IO.File.WriteAllBytes( asArgs[3], A.Read( e ) ); }
+					return 0;
+				}
 				case "lmcompare": {
 					// Two master files' lightmapping of the same worlds, triangle by triangle: each lightmapped triangle of the
 					// first found in the second by its corner positions, both lightmaps sampled (bilinear) at four points of

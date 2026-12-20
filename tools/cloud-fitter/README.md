@@ -1,0 +1,25 @@
+# Cloud light fitter: tuning scripts
+
+Scripts the cloud light fitter used to tune multiplayer lightmap data files against retail, with pasm itself (under Wine on Linux) doing the bakes. They drive `lmtools` from this repo. Paths are the ones on the cloud machine (`/home/user/...`); change them for another setup. pasm itself, its source and any retail files are not included.
+
+## Scoring
+- `tune/lmv_score.py <bake>.lmv` - the by-triangle score: retail's lightmap and ours sampled bilinearly at 4 points of every lightmapped triangle; mean of the R, G, B RMS (0-255). The `.lmv` comes from `lmtools lmcompare <retail mst> <our mst> <world> -export <dir>`.
+
+## Simulating pasm on our own layout
+- `lmtools lmbake <our bake's mst> <world> <lights> -source <built .wld> -ldump <out>` with `PASMRASTER=1` samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it). Each light's contribution per texel goes in the `-ldump` file.
+- `tune/gen2.py <lights> <out>` adds perturbed copies of each light (`q<j>_<param>`) so one `lmbake -ldump` gives finite differences for strength, position, radius, cone and direction.
+- `tune/pipe.py` - pasm's lightmap post-process after the bake: grow into empty texels 9 times, 3x3 blur over filled texels (truncating), floor 20.
+- `tune/iter.sh <round> <variant> <tag>` - runs those two steps for one bake.
+
+## Scoring a change through pasm's own compressor
+pasm compresses lightmaps to DXT3, and small input changes win or lose whole blocks. So candidate lightmaps are compressed by pasm itself:
+- `tune/oracle.py` writes up to 4 sets of 4 lightmap TGAs into 16 slot textures (`Local/LightMaps/zzoracle/zz{a-d}{0016..0046}.tga`, each with an `.aid`: `generate_mips = 0`, `xb_tex_format = dxt3`), selects them in pasm (`pasm-wine/zzsel.sh`) and compiles only them, then reads the DXT3 back with `lmtools dxtraw <mst> <name.tga> <out>`. Output is byte-identical to a full bake's.
+- `tune/tuner8.py <ldump> <lights> <bake dir> <out> [step]` - per-light strength search: lights are packed into groups whose footprints don't share DXT blocks, each group is tried at +-step through the compressor, and each light keeps the sign that lowers the error on its own footprint.
+- `tune/tuner9.py` - the same for one colour channel (`CH=0/1/2`). Colours stay normalised (largest component 1, the rest folded into intensity).
+- `tune/apply.py` applies a `.rep` of changes to a lights file.
+
+Lessons: take only the top 25-40 changes by gain (all of them scored worse each time). Keep retail's own lamps out of the search. A channel search does not model pasm's brightness cap (a colour longer than 2 is scaled to length 2), so raising red near capped texels lowers blue there; skip lights whose footprint reaches capped texels.
+
+## Driving pasm under Wine (pasm-wine/)
+xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions are for that layout.
+- `runround4.sh <round> <variants...>` (env `W`, `WD`): for each built variant, `prep3.sh` clears the world's old lightmaps, VIS and master, copies the `.wld`/`.aid` in, rescans (`waitscan.sh`) and selects the world (`select3.sh`, checked by `selcheck.py`); then compiles and `finish2.sh` saves the master, pasm's uncompressed TGAs, the `.lmv` and the score.

@@ -28,6 +28,7 @@
 // 12/03/26 3DS port    The 2003 pasm's rules (worker 1's simulator, 12/02): masks pass (1 - alpha) grey; placed
 //                      objects cast with their .ape's NO_DRAW materials; duplicate lights dropped (FindLight);
 //                      the 0.01 start (BaseTexel); the ambient minimum from lightmap lights only (AmbientFloor).
+// 12/20/26 lmtools     PASMRASTER=1: samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -551,6 +552,7 @@ namespace Unpasm {
 		// not always the master's decoded textures: six had their corner texel put back from the art on 11/18...
 		static string _sLocal;
 		static bool _bLocalDone;
+		public static bool PasmRaster = Environment.GetEnvironmentVariable( "PASMRASTER" ) == "1";
 		public static string LocalFolder {
 			get {
 				if( !_bLocalDone ) {
@@ -805,6 +807,43 @@ namespace Unpasm {
 				return s;
 			};
 			int nAdded = 0;
+			// (env PASMRASTER=1: pasm's own texels, Radiosity.cpp Rasterize: every texel a triangle's edges or
+			// rows touch, sampled at the texel centre on the triangle's plane (barycentrics unclamped, the normal's clamped);
+			// the first triangle to reach a texel owns it, as the element mask does)...
+			if( PasmRaster ) {
+				double fA = fArea2;
+				int ry0 = Math.Max( 0, (int)Math.Floor( vv.Min() ) ), ry1 = Math.Min( T.Height - 1, (int)Math.Floor( vv.Max() ) );
+				for( int y = ry0; y <= ry1; y++ ) {
+					// (the triangle clipped to the row strip [y, y + 1]: its x range)
+					double xmin = double.MaxValue, xmax = double.MinValue;
+					for( int k = 0; k < 3; k++ ) {
+						double ax2 = u[k], ay2 = vv[k], bx2 = u[(k + 1) % 3], by2 = vv[(k + 1) % 3];
+						if( ay2 >= y && ay2 <= y + 1 ) { xmin = Math.Min( xmin, ax2 ); xmax = Math.Max( xmax, ax2 ); }
+						foreach( double yc in new double[] { y, y + 1 } ) {
+							if( (ay2 - yc) * (by2 - yc) < 0 ) { double xc = ax2 + (bx2 - ax2) * (yc - ay2) / (by2 - ay2); xmin = Math.Min( xmin, xc ); xmax = Math.Max( xmax, xc ); }
+						}
+					}
+					if( xmin > xmax ) continue;
+					for( int x = Math.Max( 0, (int)Math.Floor( xmin ) ); x <= Math.Min( T.Width - 1, (int)Math.Floor( xmax ) ); x++ ) {
+						double px = x + 0.5, py = y + 0.5;
+						double w0 = ((u[1] - px) * (vv[2] - py) - (u[2] - px) * (vv[1] - py)) / fA;
+						double w1 = ((u[2] - px) * (vv[0] - py) - (u[0] - px) * (vv[2] - py)) / fA;
+						double w2 = 1 - w0 - w1;
+						long nKey = ((long)nTex << 32) | ((long)y << 16) | (long)x;
+						if( !Done.Add( nKey ) ) continue;
+						nAdded++;
+						uint c = T.ARGB[y * T.Width + x];
+						LmSample s = Make( w0, w1, w2, (int)((c >> 16) & 0xff), (int)((c >> 8) & 0xff), (int)(c & 0xff), x, y );
+						// (normal from clamped barycentrics)
+						double c0 = Math.Max( 0, Math.Min( 1, w0 ) ), c1 = Math.Max( 0, Math.Min( 1, w1 ) ), c2 = Math.Max( 0, Math.Min( 1, 1 - c0 - c1 ) );
+						double mx = c0 * v[0].Norm.X + c1 * v[1].Norm.X + c2 * v[2].Norm.X, my = c0 * v[0].Norm.Y + c1 * v[1].Norm.Y + c2 * v[2].Norm.Y, mz = c0 * v[0].Norm.Z + c1 * v[1].Norm.Z + c2 * v[2].Norm.Z;
+						double ml = Math.Sqrt( mx * mx + my * my + mz * mz );
+						if( ml > 0.0001 ) { s.NX = mx / ml; s.NY = my / ml; s.NZ = mz / ml; }
+						S.Samples.Add( s );
+					}
+				}
+				return;
+			}
 			int x0 = (int)Math.Floor( u.Min() ), x1 = (int)Math.Ceiling( u.Max() ), y0 = (int)Math.Floor( vv.Min() ), y1 = (int)Math.Ceiling( vv.Max() );
 			for( int y = Math.Max( 0, y0 ); y <= Math.Min( T.Height - 1, y1 ); y++ ) {
 				for( int x = Math.Max( 0, x0 ); x <= Math.Min( T.Width - 1, x1 ); x++ ) {

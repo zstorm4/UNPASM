@@ -1333,7 +1333,25 @@ namespace Unpasm {
 					}
 					DrawnFirst.Add( First );
 				}
-				foreach( var Group in CollOnly.OrderBy( g => g.Key.Coll ).ThenBy( g => g.Key.TwoUV ) ) {
+				// (each drawn material's triangles by their VB corners: where an undrawn group brings in no vertex of its own, its
+				// packets' place among the drawn materials' in the leaves, CollOnlyPacketOrder)
+				Dictionary<string, int> DrawnTriMtl = new Dictionary<string, int>();
+				for( int k = 0; k < DrawnMtls.Count; k++ ) {
+					for( int j = 0; j + 2 < (int)DrawnMtls[k].NumIndices; j += 3 ) {
+						long[] an = new long[3];
+						bool bAll = true;
+						for( int c = 0; c < 3; c++ ) if( !ApeToVB.TryGetValue( (int)Ape.Indices[(int)DrawnMtls[k].FirstIndex + j + c], out an[c] ) ) bAll = false;
+						if( !bAll ) continue;
+						string sKey = string.Join( ",", an.OrderBy( n => n ) );
+						int nHas;
+						if( DrawnTriMtl.TryGetValue( sKey, out nHas ) ) { if( nHas != k ) DrawnTriMtl[sKey] = -1; } else DrawnTriMtl[sKey] = k;
+					}
+				}
+				// (the vertices of undrawn groups written before: in already, as the drawn ones, CollOnlySharedIn.  gobc_stand1: the type
+				// 17 group has 6 triangles on the type 9 group's vertices)
+				HashSet<long> UndrawnIn = new HashSet<long>();
+				Func<long, bool> KnownVert = nKey => DrawnVerts.Contains( nKey ) || (CollOnlySharedIn && UndrawnIn.Contains( nKey ));
+				foreach( var Group in _CollOnlyGroupOrder( Mesh, s, CollOnly.OrderBy( g => g.Key.Coll ).ThenBy( g => g.Key.TwoUV ).ToList() ) ) {
 					// (each triangle's place: by the lowest own vertex it brings in; one that brings none stays with the one before it)
 					List<XbCollTri> GT = Group.ToList();
 					int[] anPlace = new int[GT.Count];
@@ -1359,6 +1377,19 @@ namespace Unpasm {
 						anPlace[t] = nPlacePrev;
 						anKey[t] = nKeyPrev;
 					}
+					// (one place for the whole group: the vertices leave it free among the drawn materials of other VBs before it, or
+					// anywhere where it has no vertex of its own; the leaves' packets choose)
+					if( CollOnlyPacketOrder && anPlace.All( n => n == anPlace[0] ) ) {
+						int nFree = 0;
+						if( anKey.Any( k => k != long.MaxValue ) ) {
+							for( int k = anPlace[0] - 1; k >= 0; k-- ) if( DrawnFirst[k].ContainsKey( GT[0].VB ) ) { nFree = k + 1; break; }
+						}
+						int nAt = _CollOnlyPacketPlace( Mesh, s, GT, DrawnTriMtl, DrawnMtls.Count, nFree, anPlace[0] );
+						if( nAt >= 0 && nAt != anPlace[0] ) {
+							for( int t = 0; t < GT.Count; t++ ) anPlace[t] = nAt;
+							CollOnlyPacketPlaced++;
+						}
+					}
 #if LMTOOLS
 					if( Environment.GetEnvironmentVariable( "UNPASM_COLLONLYDIAG" ) != null ) {
 						Console.WriteLine( "  collonly: {0} seg {1}: {2} triangles, VB {3}; drawn materials' first vertices: {4}; triangles (corners: place): {5}", Mesh.Name, s, GT.Count, GT[0].VB,
@@ -1383,7 +1414,7 @@ namespace Unpasm {
 						// data's order, that brings in none or just the next ones, from its first corner on: 0, 2, 1 of the collision
 						// triangle.  gobccage01: 591,590,588 was written before 588,590,589.  An order that does so already stays)
 						if( CollOnlyPlace ) {
-							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !DrawnVerts.Contains( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
+							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !KnownVert( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
 							// (...and keeps each collision packet's triangles in the packet's order, which is the art's; without that where
 							// no order does both)
 							List<int> Sorted = null, Left = null;
@@ -1399,14 +1430,14 @@ namespace Unpasm {
 									int n = nNextOwn;
 									bool bOK = true;
 									foreach( int i in new[] { GT[t].Idx[0], GT[t].Idx[2], GT[t].Idx[1] } ) {
-										if( DrawnVerts.Contains( ((long)GT[t].VB << 32) | (uint)i ) || In.Contains( i ) ) continue;
+										if( KnownVert( ((long)GT[t].VB << 32) | (uint)i ) || In.Contains( i ) ) continue;
 										if( n >= Own.Count || Own[n] != i ) { bOK = false; break; }
 										n++;
 									}
 									if( bOK ) { nPick = t; break; }
 								}
 								if( nPick < 0 ) break;
-								foreach( int i in GT[nPick].Idx ) if( !DrawnVerts.Contains( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
+								foreach( int i in GT[nPick].Idx ) if( !KnownVert( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
 								Left.Remove( nPick );
 								Sorted.Add( nPick );
 							}
@@ -1422,6 +1453,7 @@ namespace Unpasm {
 						if( bInPacketOrder ) _NoDrawPackets[m] = Part.Select( t => ((long)GT[t].Tree << 40) | ((long)GT[t].Node << 16) | (uint)GT[t].Packet ).ToArray();
 						foreach( int t in Part ) {
 							XbCollTri Tri = GT[t];
+							foreach( int i in Tri.Idx ) UndrawnIn.Add( ((long)Tri.VB << 32) | (uint)i );
 							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[0] ) );
 							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[2] ) );
 							Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[1] ) );
@@ -1525,6 +1557,83 @@ namespace Unpasm {
 				foreach( long nKey in VertMap.Keys ) PrevSegVerts.Add( nKey );
 			}
 			return nCollLOD;
+		}
+
+		// The order of a segment's undrawn (collision-only) materials.  pasm makes the collision triangles material after material
+		// and a leaf keeps them in that order (MLMesh_Coll.cpp), so a leaf's packets stand in the order of their first triangles: where
+		// a leaf has packets of two undrawn materials alone, the one first in the leaf came first in the art (gobc_stand1: the packet of
+		// collision type 9 before that of type 17 in every leaf).  Of the groups free to go, the first in the order given; where the
+		// leaves disagree, the order given...
+		public static bool CollOnlyPacketOrder = true;
+		public static int CollOnlyPacketOrdered, CollOnlyPacketPlaced;
+		public static bool CollOnlySharedIn = true;
+
+		// An undrawn group's place among the drawn materials by the leaves' packets, within what its vertices leave free (nFree..nPlace;
+		// gocff_lckr: the packet of mask 61441, VB 0, before VB 1's drawn packet).  After every drawn material whose packet comes before
+		// one of it, before every one whose packet comes after; the latest such place, -1 where the leaves say nothing or disagree...
+		static int _CollOnlyPacketPlace( XbMesh Mesh, int s, List<XbCollTri> GT, Dictionary<string, int> DrawnTriMtl, int nDrawn, int nFree, int nPlace ) {
+			HashSet<XbCollTri> Own = new HashSet<XbCollTri>( GT );
+			int nLo = nFree, nHi = nPlace;		// (its place k: before drawn material k, nDrawn = after all)
+			bool bAny = false;
+			foreach( var Leaf in Mesh.CollTris.Where( t => t.Seg == s ).GroupBy( t => ((long)t.Tree << 32) | (uint)t.Node ) ) {
+				List<int> Seq = new List<int>();		// (each packet: -2 the group's, k a drawn material's alone, -1 other)
+				foreach( var Packet in Leaf.GroupBy( t => t.Packet ).OrderBy( p => p.Key ) ) {
+					int nK = -3;
+					foreach( XbCollTri t in Packet ) {
+						int n;
+						if( Own.Contains( t ) ) n = -2;
+						else if( !DrawnTriMtl.TryGetValue( string.Join( ",", t.Idx.Select( i => ((long)t.VB << 32) | (uint)i ).OrderBy( x => x ) ), out n ) || n < 0 ) n = -1;
+						if( nK == -3 ) nK = n; else if( nK != n ) nK = -1;
+					}
+					Seq.Add( nK );
+				}
+				int nMine = Seq.IndexOf( -2 );
+				if( nMine < 0 ) continue;
+				for( int p = 0; p < Seq.Count; p++ ) {
+					if( Seq[p] < 0 ) continue;
+					bAny = true;
+					if( p < nMine ) nLo = Math.Max( nLo, Seq[p] + 1 ); else nHi = Math.Min( nHi, Seq[p] );
+				}
+			}
+			if( !bAny || nLo > nHi ) return -1;
+			return nHi;
+		}
+		static List<T> _CollOnlyGroupOrder<T>( XbMesh Mesh, int s, List<T> Groups ) where T : IEnumerable<XbCollTri> {
+			if( !CollOnlyPacketOrder || Groups.Count < 2 ) return Groups;
+			Dictionary<XbCollTri, int> GroupOf = new Dictionary<XbCollTri, int>();
+			for( int g = 0; g < Groups.Count; g++ ) foreach( XbCollTri t in Groups[g] ) GroupOf[t] = g;
+			HashSet<long> Before = new HashSet<long>();
+			foreach( var Leaf in Mesh.CollTris.Where( t => t.Seg == s ).GroupBy( t => ((long)t.Tree << 32) | (uint)t.Node ) ) {
+				int nPrev = -1;
+				foreach( var Packet in Leaf.GroupBy( t => t.Packet ).OrderBy( p => p.Key ) ) {
+					// (a packet of one undrawn group alone; any other packet breaks the chain)
+					int nG = -1;
+					foreach( XbCollTri t in Packet ) {
+						int n;
+						if( !GroupOf.TryGetValue( t, out n ) ) { nG = -2; break; }
+						if( nG == -1 ) nG = n; else if( nG != n ) { nG = -2; break; }
+					}
+					if( nG < 0 ) { nPrev = -1; continue; }
+					if( nPrev >= 0 && nPrev != nG ) Before.Add( ((long)nPrev << 32) | (uint)nG );
+					nPrev = nG;
+				}
+			}
+			if( Before.Count == 0 ) return Groups;
+			List<int> Left = Enumerable.Range( 0, Groups.Count ).ToList(), Order = new List<int>();
+			while( Left.Count > 0 ) {
+				int nPick = Left.FirstOrDefault( g => !Left.Any( o => o != g && Before.Contains( ((long)o << 32) | (uint)g ) ) );
+				if( !Left.Contains( nPick ) || Left.Any( o => o != nPick && Before.Contains( ((long)o << 32) | (uint)nPick ) ) ) return Groups;		// (a cycle: the order given)
+				Left.Remove( nPick );
+				Order.Add( nPick );
+			}
+			if( Order.SequenceEqual( Enumerable.Range( 0, Groups.Count ) ) ) return Groups;
+			CollOnlyPacketOrdered++;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) {
+				Console.WriteLine( "  collonlyorder: {0} seg {1}: groups now {2}", Mesh.Name, s, string.Join( " ", Order ) );
+			}
+#endif
+			return Order.Select( g => Groups[g] ).ToList();
 		}
 
 		// The order of a segment's materials.  pasm gives a compiled material its number when the art first has it (KongToMLMesh.cpp:

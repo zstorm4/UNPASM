@@ -761,8 +761,9 @@ namespace Unpasm {
 			}
 			// (And by its corner positions in order: pasm's collision always winds the other way round from the render
 			// triangle it came from (MLMesh_Coll.cpp swaps corners 1 and 2), so a render triangle wound the same way as a
-			// collision triangle on its corners didn't make it: that's collision-only art (gowk_dgate0, gohg_fuel02), and
-			// the render triangle isn't in collision.)
+			// collision triangle on its corners didn't make it as drawn: either collision-only art, or a strip triangle
+			// NvTriStrip drew flipped from the art's winding, whose collision it did make (gowk_dgate0, gohg_fuel02: one
+			// container in retail; the flip search below puts those right when it finds an order).)
 			Dictionary<string, long> CollOriented = new Dictionary<string, long>();
 			foreach( XbCollTri Tri in Mesh.CollTris ) {
 				string sKey = _OrientKey( Mesh, Tri.VB, new[] { Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] } );

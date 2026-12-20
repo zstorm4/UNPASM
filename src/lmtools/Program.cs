@@ -2394,12 +2394,14 @@ namespace Unpasm {
 					Dictionary<string, int> Faces = new Dictionary<string, int>();
 					foreach( XbMaterial Mtl in m.Materials ) foreach( XbCluster c in Mtl.Clusters ) foreach( int[] f in m.Triangles( c ) ) { string k = Key( c.VB, f[0], f[1], f[2] ); int n; Faces.TryGetValue( k, out n ); Faces[k] = n + 1; }
 					Console.WriteLine( "{0}: {1} collision triangles, {2} on no drawn face", Path.GetFileName( asArgs[1] ), m.CollTris.Count, m.CollTris.Count( t => !Faces.ContainsKey( Key( t.VB, t.Idx[0], t.Idx[2], t.Idx[1] ) ) ) );
+					if( asArgs.Contains( "-v" ) ) foreach( XbCollTri t in m.CollTris.Where( t => !Faces.ContainsKey( Key( t.VB, t.Idx[0], t.Idx[2], t.Idx[1] ) ) ) ) Console.WriteLine( "    collision on no drawn face: VB {0} {1} seg {2} mask {3:x} type {4} {5}", t.VB, string.Join( ",", t.Idx ), t.Seg, t.Mask, t.Type, string.Join( " ", t.Idx.Select( x => m.GetVertex( t.VB, x ).Pos.X + "/" + m.GetVertex( t.VB, x ).Pos.Y + "/" + m.GetVertex( t.VB, x ).Pos.Z ) ) );
 					for( int nMtl = 0; nMtl < m.Materials.Count; nMtl++ ) {
 						foreach( XbCluster c in m.Materials[nMtl].Clusters ) {
 							List<int[]> T = m.Triangles( c );
 							if( T.Count == 0 ) continue;
 							int nShared = T.Count( f => Faces[Key( c.VB, f[0], f[1], f[2] )] > 1 ), nColl = T.Count( f => Coll.ContainsKey( Key( c.VB, f[0], f[1], f[2] ) ) ), nMulti = T.Count( f => { int n; return Coll.TryGetValue( Key( c.VB, f[0], f[1], f[2] ), out n ) && n > 1; } );
 							Console.WriteLine( "  mtl {0} seg {1} LOD {2} part {3} VB {4} list at {5}: {6} tris ({7} list, {8} strips), vertices {9}..{10}; {11} faces another list has too; {12} with collision, {13} with several", nMtl, c.Seg, c.LOD, c.Part, c.VB, c.ListStart, T.Count, c.ListTriCount, c.Strips.Count, T.Min( f => f.Min() ), T.Max( f => f.Max() ), nShared, nColl, nMulti );
+							if( asArgs.Contains( "-v" ) ) foreach( int[] f in T.Where( f => !Coll.ContainsKey( Key( c.VB, f[0], f[1], f[2] ) ) ) ) Console.WriteLine( "    face with no collision: {0} {1}", string.Join( ",", f ), string.Join( " ", f.Select( i => m.GetVertex( c.VB, i ).Pos.X + "/" + m.GetVertex( c.VB, i ).Pos.Y + "/" + m.GetVertex( c.VB, i ).Pos.Z ) ) );
 						}
 					}
 					return 0;

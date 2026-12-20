@@ -32,6 +32,7 @@ namespace Unpasm {
 		public static int Reach = 3;					// (float steps each way, each axis)
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
 		public static int Tries = 60000;				// (moves of the search for the average)
+		public static bool PairMoves = true;			// (where single moves leave the sum, a second search moving two vertices at once every other try: --nopairmoves)
 		public static int Fitted, Left, MeshFitted, MeshLeft;
 
 		class _Seg {
@@ -375,20 +376,23 @@ namespace Unpasm {
 				if( Hit.Count >= 24 ) break;
 			}
 			float[][] Start = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
-			int nHit = 0;
-			foreach( KeyValuePair<int, float[]> h in Hit ) {
-				g.P = Start.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
-				// (a vertex now beyond the radius: to its nearest candidate within)
-				foreach( int i in g.Used ) if( !C[i].Any( q => q[0] == g.P[i][0] && q[1] == g.P[i][1] && q[2] == g.P[i][2] ) ) g.P[i] = (float[])C[i][0].Clone();
-				g.P[h.Key] = (float[])h.Value.Clone();
-				if( _Sum( g, C, h.Key, afW, fRcp, 9000 + g.S * 31 + nHit ) && Right() ) return true;
-				nHit++;
+			// (single moves first; then, where those leave it, the same with pairs of moves: PairMoves)
+			for( int nPass = 0; nPass < (PairMoves ? 2 : 1); nPass++ ) {
+				int nHit = 0;
+				foreach( KeyValuePair<int, float[]> h in Hit ) {
+					g.P = Start.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+					// (a vertex now beyond the radius: to its nearest candidate within)
+					foreach( int i in g.Used ) if( !C[i].Any( q => q[0] == g.P[i][0] && q[1] == g.P[i][1] && q[2] == g.P[i][2] ) ) g.P[i] = (float[])C[i][0].Clone();
+					g.P[h.Key] = (float[])h.Value.Clone();
+					if( _Sum( g, C, h.Key, afW, fRcp, 9000 + g.S * 31 + nHit, nPass == 1 ) && Right() ) return true;
+					nHit++;
+				}
 			}
 			return false;
 		}
 
 		// The others moved among their candidates until the three sums give the centre...
-		static bool _Sum( _Seg g, List<float[]>[] C, int nKeep, float[] afW, float fRcp, int nSeed ) {
+		static bool _Sum( _Seg g, List<float[]>[] C, int nKeep, float[] afW, float fRcp, int nSeed, bool bPairs ) {
 			float[] afC = { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
 			Func<float[], long> Err = c => Math.Abs( _Steps( c[0], afW[0] ) ) + Math.Abs( _Steps( c[1], afW[1] ) ) + Math.Abs( _Steps( c[2], afW[2] ) );
 			long nE = Err( afC );
@@ -404,18 +408,64 @@ namespace Unpasm {
 				int i = anFree[Rng.Next( anFree.Length )];
 				float[] Old = g.P[i], New = C[i][Rng.Next( C[i].Count )];
 				if( New[0] == Old[0] && New[1] == Old[1] && New[2] == Old[2] ) continue;
+				// (every other try a second vertex moved with it: where a centre is near zero, one vertex's step is many of the
+				// centre's, and only two moves that nearly cancel come near it...)
+				int i2 = -1; float[] Old2 = null;
+				if( bPairs && anFree.Length > 1 && (nTry & 1) != 0 ) {
+					i2 = anFree[Rng.Next( anFree.Length )];
+					if( i2 == i ) i2 = -1;
+					else {
+						Old2 = g.P[i2];
+						float[] New2 = C[i2][Rng.Next( C[i2].Count )];
+						if( New2[0] == Old2[0] && New2[1] == Old2[1] && New2[2] == Old2[2] ) i2 = -1;
+						else g.P[i2] = New2;
+					}
+				}
 				float[] afN = (float[])afC.Clone();
 				g.P[i] = New;
-				for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] ) afN[j] = _Centre( g, j, fRcp );
+				for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] || (i2 >= 0 && g.P[i2][j] != Old2[j]) ) afN[j] = _Centre( g, j, fRcp );
 				long nN = Err( afN );
-				if( nN == nE && afN[0] == afC[0] && afN[1] == afC[1] && afN[2] == afC[2] ) { g.P[i] = Old; continue; }
-				if( nN > nE && !(nN <= nE + 2 + nE / 4 && Rng.Next( 16 ) == 0) ) { g.P[i] = Old; continue; }
+				if( nN == nE && afN[0] == afC[0] && afN[1] == afC[1] && afN[2] == afC[2] ) { g.P[i] = Old; if( i2 >= 0 ) g.P[i2] = Old2; continue; }
+				if( nN > nE && !(nN <= nE + 2 + nE / 4 && Rng.Next( 16 ) == 0) ) { g.P[i] = Old; if( i2 >= 0 ) g.P[i2] = Old2; continue; }
 				nE = nN; afC = afN;
 				if( nE < nBestE ) { nBestE = nE; foreach( int k in g.Used ) Best[k] = g.P[k]; }
 			}
 			foreach( int k in g.Used ) g.P[k] = Best[k];
 			nE = nBestE;
 			afC = new[] { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
+			// (the pair pass: what is left, axis by axis with moves that change that coordinate only, so an axis put right stays
+			// right; one or two such moves a try...)
+			if( bPairs && nE != 0 ) {
+				for( int j = 0; j < 3; j++ ) {
+					long nJ = Math.Abs( _Steps( afC[j], afW[j] ) );
+					if( nJ == 0 ) continue;
+					for( int nTry = 0; nTry < Tries && nJ != 0; nTry++ ) {
+						int nMoves = 1 + (nTry & 1);
+						int[] ai = new int[nMoves]; float[][] aOld = new float[nMoves][];
+						int nDone = 0;
+						for( int m = 0; m < nMoves; m++ ) {
+							int i = anFree[Rng.Next( anFree.Length )];
+							if( nDone > 0 && ai[0] == i ) continue;
+							float[] Old = g.P[i];
+							List<float[]> Axis = C[i].Where( q => q[j] != Old[j] && q[(j + 1) % 3] == Old[(j + 1) % 3] && q[(j + 2) % 3] == Old[(j + 2) % 3] ).ToList();
+							if( Axis.Count == 0 ) continue;
+							ai[nDone] = i; aOld[nDone] = Old; nDone++;
+							g.P[i] = Axis[Rng.Next( Axis.Count )];
+						}
+						if( nDone == 0 ) continue;
+						float fN = _Centre( g, j, fRcp );
+						long nN = Math.Abs( _Steps( fN, afW[j] ) );
+						if( nN > nJ && !(nN <= nJ + 2 + nJ / 4 && Rng.Next( 16 ) == 0) ) { for( int m = nDone - 1; m >= 0; m-- ) g.P[ai[m]] = aOld[m]; continue; }
+						nJ = nN; afC[j] = fN;
+						if( nJ == 0 ) break;
+					}
+					if( nJ != 0 ) break;
+				}
+				nE = Err( afC );
+				if( nE != 0 ) foreach( int k in g.Used ) g.P[k] = Best[k];
+				afC = new[] { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
+				nE = Err( afC );
+			}
 #if LMTOOLS
 			if( _bDiag ) Console.WriteLine( "    spherefit sum: seg {0}: {1} free vertices of {2}, {3} candidates in all; steps left {4} {5} {6}", g.S, anFree.Length, g.Used.Length, anFree.Sum( i => C[i].Count ), _Steps( afC[0], afW[0] ), _Steps( afC[1], afW[1] ), _Steps( afC[2], afW[2] ) );
 #endif

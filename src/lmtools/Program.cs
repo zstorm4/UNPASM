@@ -4869,6 +4869,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
+				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }
 				if( asArgs[i] == "--nonearsum" ) { StripInvert.NearTries = 0; continue; }

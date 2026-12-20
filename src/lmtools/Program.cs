@@ -2417,6 +2417,103 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "apestrip": {
+					// What the NvTriStrip port makes of a source .ape's materials as written (vertices that are equal in everything
+					// as one), beside the lists and strips of the mesh pasm compiled from it: apestrip <.ape file> <raw compiled .ape>
+					ApeFile f = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					XbMesh m = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					string nl2 = Environment.NewLine;
+					for( int nSeg = 0; nSeg < f.Segments.Count; nSeg++ ) {
+						ApeSegment Seg = f.Segments[nSeg];
+						Dictionary<string, int> Ident = new Dictionary<string, int>();
+						Func<ApeVert, int> Id = v => {
+							string k = string.Join( " ", new[] { v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.R, v.G, v.B, v.A, v.U[0], v.V[0], v.U[1], v.V[1], v.U[2], v.V[2], v.NumWeights, v.BoneIndex[0], v.BoneIndex[1], v.Weight[0], v.Weight[1] }.Select( x => BitConverter.ToUInt32( BitConverter.GetBytes( x ), 0 ).ToString( "x" ) ) );
+							int n;
+							if( !Ident.TryGetValue( k, out n ) ) Ident[k] = n = Ident.Count;
+							return n;
+						};
+						for( int k = 0; k < Seg.Materials.Count; k++ ) {
+							ApeMaterial Mtl = Seg.Materials[k];
+							int nTris = (int)Mtl.NumIndices / 3;
+							bool bTwo = Mtl.Layers.Count > 0 && Mtl.Layers[0].TwoSided != 0;
+							string sOut = "as a list";
+							if( nTris >= 12 && !bTwo ) {
+								Dictionary<int, int> First = new Dictionary<int, int>();
+								int[] anIn = new int[nTris * 3];
+								for( int i = 0; i < nTris * 3; i++ ) { int v = Id( Seg.Verts[(int)Seg.Indices[(int)Mtl.FirstIndex + i]] ), n; if( !First.TryGetValue( v, out n ) ) First[v] = n = i; anIn[i] = n; }
+								List<List<int[]>> S;
+								List<int[]> L;
+								NvStrip.Generate( anIn, 24, 12, out S, out L );
+								sOut = string.Format( "{0} list, strips {1}", L.Count, string.Join( ",", S.Select( x => x.Count ) ) );
+								if( asArgs.Length > 3 ) {
+									Func<int, string> P = i => { Vec3 q = Seg.Verts[(int)Seg.Indices[(int)Mtl.FirstIndex + i]].Pos; return string.Format( "({0:F2} {1:F2} {2:F2})", q.X, q.Y, q.Z ); };
+									sOut += nl2 + "    in: " + string.Join( " ", Enumerable.Range( 0, nTris ).Select( t => t + ":" + anIn[t * 3] + "," + anIn[t * 3 + 1] + "," + anIn[t * 3 + 2] ) );
+									sOut += nl2 + "    list: " + string.Join( " ", L.Select( x => string.Join( ",", x ) ) );
+									foreach( List<int[]> St in S ) sOut += nl2 + "    strip: " + string.Join( " ", St.Select( x => string.Join( ",", x ) ) );
+									sOut += nl2 + "    first corners: " + string.Join( " ", Enumerable.Range( 0, nTris ).Select( t => t * 3 + P( t * 3 ) ) );
+								}
+							}
+							Console.WriteLine( "  source seg {0} material {1}: {2} tris{3}, flags {4:x}: {5}", nSeg, k, nTris, bTwo ? " two-sided" : "", Mtl.Flags, sOut );
+						}
+					}
+					for( int nMtl = 0; nMtl < m.Materials.Count; nMtl++ ) foreach( XbCluster c in m.Materials[nMtl].Clusters )
+{
+						Console.WriteLine( "  compiled seg {0} material {1} LOD {2}: {3} list, strips {4}", c.Seg, nMtl, c.LOD, c.ListTriCount, string.Join( ",", c.Strips.Select( x => x.TriCount ) ) );
+						if( asArgs.Length > 3 ) {
+							ushort[] anIB = m.IBs[c.IB];
+							Console.WriteLine( "    list: {0}", string.Join( " ", Enumerable.Range( 0, c.ListTriCount ).Select( t => anIB[c.ListStart + t * 3] + "," + anIB[c.ListStart + t * 3 + 1] + "," + anIB[c.ListStart + t * 3 + 2] ) ) );
+							foreach( XbStrip St in c.Strips ) Console.WriteLine( "    strip: {0}", string.Join( ",", Enumerable.Range( 0, St.TriCount + 2 ).Select( t => anIB[St.Start + t] ) ) );
+							HashSet<int> Used = new HashSet<int>( m.Triangles( c ).SelectMany( x => x ) );
+							Console.WriteLine( "    vertices: {0}", string.Join( " ", Used.OrderBy( i => i ).Select( i => { Vec3 q = m.GetVertex( c.VB, i ).Pos; return string.Format( "{0}({1:F2} {2:F2} {3:F2})", i, q.X, q.Y, q.Z ); } ) ) );
+						}
+					}
+					return 0;
+				}
+				case "collcorner": {
+					// Each compiled mesh's unstripped list faces against the collision triangles on the same corners: the same first
+					// corner (the art's triangle went into both as it was), turned, or wound the other way.  collcorner <raw folder> [mesh...]
+					foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( x => x, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 2 && !asArgs.Skip( 2 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						Dictionary<string, List<XbCollTri>> Coll = new Dictionary<string, List<XbCollTri>>();
+						foreach( XbCollTri t in m.CollTris ) { string k = t.Seg + ":" + t.VB + ":" + string.Join( ",", t.Idx.OrderBy( i => i ) ); if( !Coll.ContainsKey( k ) ) Coll[k] = new List<XbCollTri>(); Coll[k].Add( t ); }
+						int nSame = 0, nTurned = 0, nFlip = 0, nNone = 0;
+						List<string> Per = new List<string>();
+						for( int nMtl = 0; nMtl < m.Materials.Count; nMtl++ ) foreach( XbCluster c in m.Materials[nMtl].Clusters ) {
+							ushort[] anIB = m.IBs[c.IB];
+							int s0 = 0, s1 = 0, s2 = 0;
+							for( int t = 0; t < c.ListTriCount; t++ ) {
+								int n = c.ListStart + t * 3;
+								int[] f = { anIB[n], anIB[n + 1], anIB[n + 2] };
+								List<XbCollTri> L;
+								if( !Coll.TryGetValue( c.Seg + ":" + c.VB + ":" + string.Join( ",", f.OrderBy( i => i ) ), out L ) ) { nNone++; continue; }
+								if( L.Any( x => x.Idx[0] == f[0] && x.Idx[2] == f[1] && x.Idx[1] == f[2] ) ) { nSame++; s0++; }
+								else if( L.Any( x => (x.Idx[0] == f[1] && x.Idx[2] == f[2]) || (x.Idx[0] == f[2] && x.Idx[2] == f[0]) ) ) { nTurned++; s1++; }
+								else { nFlip++; s2++; }
+							}
+							if( s1 + s2 > 0 ) Per.Add( string.Format( "mtl {0} seg {1}: {2}/{3}/{4} of {5}+{6}s", nMtl, c.Seg, s0, s1, s2, c.ListTriCount, c.Strips.Count ) );
+						}
+						Console.WriteLine( "{0}\t{1}\t{2}\t{3}\t{4}\t{5}", sName, nSame, nTurned, nFlip, nNone, string.Join( "; ", Per ) );
+					}
+					return 0;
+				}
+				case "striptry": {
+					// Faces in an order through the NvTriStrip port, as pasm feeds it (each vertex the place of its first corner):
+					// striptry a,b,c a,b,c ...  Prints the list and the strips it makes...
+					List<int[]> P = asArgs.Skip( 1 ).Select( x => x.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+					Dictionary<int, int> First = new Dictionary<int, int>();
+					int[] anIn = new int[P.Count * 3];
+					for( int t = 0; t < P.Count; t++ ) for( int k = 0; k < 3; k++ ) { int n; if( !First.TryGetValue( P[t][k], out n ) ) { n = t * 3 + k; First[P[t][k]] = n; } anIn[t * 3 + k] = n; }
+					Dictionary<int, int> ToVB = First.ToDictionary( kv => kv.Value, kv => kv.Key );
+					List<List<int[]>> S;
+					List<int[]> L;
+					NvStrip.Generate( anIn, 24, 12, out S, out L );
+					Console.WriteLine( "list: {0}", string.Join( " ", L.Select( f => string.Join( ",", f.Select( i => ToVB[i] ) ) ) ) );
+					foreach( List<int[]> St in S ) Console.WriteLine( "strip: {0}", string.Join( " ", St.Select( f => string.Join( ",", f.Select( i => ToVB[i] ) ) ) ) );
+					return 0;
+				}
 				case "stripcheck": {
 					// The NvTriStrip port checked against pasm: each cluster of 12+ triangles in the first master file, its
 					// triangles in the order unpasm writes them (the compiled order), through the port, against the second
@@ -4431,6 +4528,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)
 				if( asArgs[i] == "--invertbudget" && i + 1 < asArgs.Length ) { StripOrder.InvertBudget = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: stripper runs a list, 1500 as built)
 				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
+				if( asArgs[i] == "--nosegmtlorder" ) { Decompile.SegMtlOrder = false; continue; }		// (a later segment's materials in the compiled order, as before)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }

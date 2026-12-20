@@ -981,6 +981,7 @@ namespace Unpasm {
 			Dictionary<long, float> ColorNudge = _ColorNudges( Mesh );
 
 			// Segments: each compiled segment's clusters, by material and LOD...
+			HashSet<long> PrevSegVerts = new HashSet<long>();		// (the VB vertices earlier segments use: SegMtlOrder)
 			for( int s = 0; s < Mesh.Segs.Count; s++ ) {
 				XbSeg Seg = Mesh.Segs[s];
 				bool bRigid = Seg.BoneMtxCount <= 1;
@@ -991,6 +992,7 @@ namespace Unpasm {
 				Dictionary<long, int> VertMap = new Dictionary<long, int>();
 				HashSet<string> TrisSeen = new HashSet<string>();		// (the segment's drawn triangles' vertex sets)
 				List<_Redo> Redos = new List<_Redo>();		// (its display lists whose order was searched: _SegmentSum)
+				Dictionary<ApeMaterial, int> UnitMtl = new Dictionary<ApeMaterial, int>();		// (each drawn material written: its compiled material)
 				Func<int, int, int> ApeVertex = ( nVB, nIdx ) => {
 					long nKey = ((long)nVB << 32) | (uint)nIdx;
 					int nVert;
@@ -1283,6 +1285,7 @@ namespace Unpasm {
 							}
 							m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
 							Ape.Materials.Add( m );
+							UnitMtl[m] = nMtl;
 							if( Pend != null && m.NumIndices == Tris.Count * 3 && Enumerable.Range( 0, Tris.Count ).All( t => Ape.Indices[(int)m.FirstIndex + t * 3] == Tris[t][0] && Ape.Indices[(int)m.FirstIndex + t * 3 + 1] == Tris[t][1] && Ape.Indices[(int)m.FirstIndex + t * 3 + 2] == Tris[t][2] ) ) {
 								Pend.Mtl = m;
 								Redos.Add( Pend );
@@ -1291,6 +1294,9 @@ namespace Unpasm {
 						}
 					}
 				}
+
+				// The drawn materials in the order the art's segment had them (SegMtlOrder)...
+				if( SegMtlOrder && s > 0 && !KeepLightMaps && !Mesh.GameCube && Ape.Materials.Count > 1 ) _SegMaterialOrder( Mesh, s, Ape, VertMap, UnitMtl, PrevSegVerts );
 
 				// Collision-only triangles (no render triangle on the same corners): materials that aren't drawn
 				// (APE_MAT_FLAGS_NO_DRAW), wound back the way the art had them (collision winds the other way)...
@@ -1516,8 +1522,115 @@ namespace Unpasm {
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
 				}
+				foreach( long nKey in VertMap.Keys ) PrevSegVerts.Add( nKey );
 			}
 			return nCollLOD;
+		}
+
+		// The order of a segment's materials.  pasm gives a compiled material its number when the art first has it (KongToMLMesh.cpp:
+		// the segments in order, each one's materials in order, AllocateMLMaterial), so a later segment's materials need not stand
+		// in the compiled order: one an earlier segment had already can stand anywhere among them.  What shows where it stood:
+		// a VB's vertices are numbered segment after segment, material after material (MLMesh_PC.cpp DivideVertsByVB), so the
+		// material that brings in a VB's lowest vertex not yet in came first of those in that VB (godt_pumpy's segment 2: material
+		// 2's vertices are 89..100, material 0's 101..142); and the collision triangles are made in the same order and kept in it
+		// (MLMesh_Coll.cpp), so in a leaf a packet's triangles are in the materials' order, and the packets in the order of their
+		// first triangles (goditable00's segment 1: the packet of VB 0 before that of VB 1, materials 2 and 1).  Materials new in
+		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
+		public static bool SegMtlOrder = true;
+		public static int SegMtlOrdered, SegMtlOrderFailed;
+		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
+			List<ApeMaterial> U = Ape.Materials;
+			int nCount = U.Count;
+			if( U.Any( m => !UnitMtl.ContainsKey( m ) ) ) return;
+			Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
+			foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
+			// (each material's VB vertices; its triangles by VB and corners)
+			List<long>[] Verts = new List<long>[nCount];
+			Dictionary<string, int> TriUnit = new Dictionary<string, int>();
+			for( int u = 0; u < nCount; u++ ) {
+				Verts[u] = new List<long>();
+				HashSet<long> Seen = new HashSet<long>();
+				int nFirst = (int)U[u].FirstIndex, nNum = (int)U[u].NumIndices;
+				for( int k = 0; k + 2 < nNum; k += 3 ) {
+					long[] an = new long[3];
+					bool bAll = true;
+					for( int c = 0; c < 3; c++ ) {
+						if( !ApeToVB.TryGetValue( (int)Ape.Indices[nFirst + k + c], out an[c] ) ) { bAll = false; continue; }
+						if( !PrevSegVerts.Contains( an[c] ) && Seen.Add( an[c] ) ) Verts[u].Add( an[c] );
+					}
+					if( !bAll ) continue;
+					string sKey = string.Join( ",", an.OrderBy( n => n ) );
+					int nHas;
+					if( TriUnit.TryGetValue( sKey, out nHas ) ) { if( nHas != u ) TriUnit[sKey] = -1; } else TriUnit[sKey] = u;
+				}
+			}
+			// (the collision data: a before b)
+			HashSet<long> Before = new HashSet<long>();
+			Func<XbCollTri, int> UnitOf = t => {
+				int n;
+				return TriUnit.TryGetValue( string.Join( ",", t.Idx.Select( i => ((long)t.VB << 32) | (uint)i ).OrderBy( n2 => n2 ) ), out n ) ? n : -1;
+			};
+			foreach( var Leaf in Mesh.CollTris.Where( t => t.Seg == s ).GroupBy( t => ((long)t.Tree << 32) | (uint)t.Node ) ) {
+				int nHeadPrev = -1;
+				foreach( var Packet in Leaf.GroupBy( t => t.Packet ).OrderBy( g => g.Key ) ) {
+					List<XbCollTri> T = Packet.OrderBy( t => t.Order ).ToList();
+					int nHead = UnitOf( T[0] );
+					if( nHeadPrev >= 0 && nHead >= 0 && nHeadPrev != nHead ) Before.Add( ((long)nHeadPrev << 32) | (uint)nHead );
+					nHeadPrev = nHead;
+					int nPrev = nHead;
+					for( int k = 1; k < T.Count; k++ ) {
+						int n = UnitOf( T[k] );
+						if( nPrev >= 0 && n >= 0 && n != nPrev ) Before.Add( ((long)nPrev << 32) | (uint)n );
+						nPrev = n;
+					}
+				}
+			}
+			bool[] abNew = new bool[nCount];
+			for( int u = 0; u < nCount; u++ ) abNew[u] = Mesh.Materials[UnitMtl[U[u]]].Clusters.Min( c => c.Seg ) >= s;
+			// (one at a time: of each VB the material with its lowest vertex not yet in; a material that brings none in after the one
+			// it stood after; none before a new material of a lower number, a material the collision data has before it, or an
+			// earlier part of its own compiled material; of several the one that stood first)
+			List<int> Left = Enumerable.Range( 0, nCount ).ToList(), Order = new List<int>();
+			HashSet<long> In = new HashSet<long>();
+			while( Left.Count > 0 ) {
+				Dictionary<int, long> Low = new Dictionary<int, long>();
+				foreach( int u in Left ) foreach( long v in Verts[u] ) {
+					if( In.Contains( v ) ) continue;
+					int nVB = (int)(v >> 32);
+					long nLow;
+					if( !Low.TryGetValue( nVB, out nLow ) || v < nLow ) Low[nVB] = v;
+				}
+				int nPick = -1;
+				foreach( int u in Left ) {
+					List<long> Own = Verts[u].Where( v => !In.Contains( v ) ).ToList();
+					if( Own.Count == 0 ) { if( u != Left[0] ) continue; }
+					else if( Own.Min() != Low[(int)(Own[0] >> 32)] ) continue;
+					bool bHeld = false;
+					foreach( int o in Left ) {
+						if( o == u ) continue;
+						if( Before.Contains( ((long)o << 32) | (uint)u ) ) { bHeld = true; break; }
+						if( o < u && UnitMtl[U[o]] == UnitMtl[U[u]] ) { bHeld = true; break; }
+						if( abNew[u] && abNew[o] && UnitMtl[U[o]] < UnitMtl[U[u]] ) { bHeld = true; break; }
+					}
+					if( bHeld ) continue;
+					nPick = u;
+					break;
+				}
+				if( nPick < 0 ) { SegMtlOrderFailed++; return; }
+				foreach( long v in Verts[nPick] ) In.Add( v );
+				Left.Remove( nPick );
+				Order.Add( nPick );
+			}
+			if( Order.SequenceEqual( Enumerable.Range( 0, nCount ) ) ) return;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) {
+				Console.WriteLine( "  segmtlorder: {0} seg {1}: materials {2} now {3}", Mesh.Name, s, string.Join( " ", U.Select( m => UnitMtl[m] ) ), string.Join( " ", Order.Select( u => UnitMtl[U[u]] ) ) );
+			}
+#endif
+			List<ApeMaterial> New = Order.Select( u => U[u] ).ToList();
+			Ape.Materials.Clear();
+			Ape.Materials.AddRange( New );
+			SegMtlOrdered++;
 		}
 
 		// A display list whose triangle order was searched: its cluster, its triangles as they went into the search, and the

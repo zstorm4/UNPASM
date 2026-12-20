@@ -1589,6 +1589,15 @@ namespace Unpasm {
 						// place, before the first material whose first own vertex of the VB comes after them.  grdlloadr00 seg 0:
 						// the run 1040..1042 is between drawn material 1's 695..1039 and the undrawn 1043..; written last, it came
 						// out at 1048..1050 and moved the collision materials' vertices by 3...)
+						// (A run inside an undrawn material's own vertices, between those it brings in, was that material's own: triangles
+						// of it too small to collide, which pasm left out of the collision but numbered as it met them.  grdmrusty00's
+						// 749..754, between the collision-only material's 719..748 and 755..778; written as a material of its own they
+						// came out after it, at 773..778.  Only where every triangle of the run is under pasm's size test, so the
+						// material's collision gains nothing...)
+						if( OrphanSplice && _OrphanSplice( Mesh, Ape, VertMap, Run.Key, Run.Value, m, T ) ) {
+							OrphansSpliced++;
+							continue;
+						}
 						int nAt = OrphanPlace ? _OrphanPlace( Ape, VertMap, Run.Key, Run.Value.Min() ) : -1;
 						if( nAt >= 0 ) {
 							Ape.Materials.Insert( nAt, m );
@@ -1716,6 +1725,8 @@ namespace Unpasm {
 		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
 		public static bool SegMtlOrder = true;
 		public static bool CopyPlace = true;		// (copies the stripper dropped placed by their collision packets: --nocopyplace)
+		public static bool OrphanSplice = true;		// (a run of too-small triangles inside an undrawn material's vertices put in it: --noorphansplice)
+		public static int OrphansSpliced;
 		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
@@ -3183,6 +3194,54 @@ namespace Unpasm {
 				if( nFirst != int.MaxValue && nFirst > nLow ) return k;
 			}
 			return -1;
+		}
+
+		// Puts a run's triangles (written last, as m) into the undrawn material whose own vertices of that VB go on both sides of
+		// the run, before its first triangle bringing in a vertex above the run; false (nothing changed) where there is none...
+		static bool _OrphanSplice( XbMesh Mesh, ApeSegment Ape, Dictionary<long, int> VertMap, int nVB, List<int> Run, ApeMaterial m, List<int[]> T ) {
+			if( T.Count == 0 ) return false;
+			int nLow = Run.Min(), nHigh = Run.Max();
+			Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
+			foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
+			// (every triangle of the run under the size test, in the VB's space and the APE's)...
+			foreach( int[] t in T ) {
+				long k0, k1, k2;
+				if( !ApeToVB.TryGetValue( t[0], out k0 ) || !ApeToVB.TryGetValue( t[1], out k1 ) || !ApeToVB.TryGetValue( t[2], out k2 ) ) return false;
+				int[] v = { (int)(k0 & 0xffffffff), (int)(k1 & 0xffffffff), (int)(k2 & 0xffffffff) };
+				if( !(_VBCrossMag2( Mesh, nVB, v ) < 0.00001f) || !(_CrossMag2( Ape.Verts, new[] { (uint)t[0], (uint)t[1], (uint)t[2] } ) < 0.00001f) ) return false;
+			}
+			for( int k = 0; k < Ape.Materials.Count; k++ ) {
+				ApeMaterial am = Ape.Materials[k];
+				if( am == m || (am.Flags & 0x01) == 0 || am.LODIndex != m.LODIndex ) continue;
+				bool bBelow = false, bAbove = false;
+				int nAt = -1;
+				HashSet<long> Seen = new HashSet<long>();
+				for( int j = 0; j + 2 < (int)am.NumIndices; j += 3 ) {
+					bool bNewAbove = false;
+					for( int c = 0; c < 3; c++ ) {
+						long nKey;
+						if( !ApeToVB.TryGetValue( (int)Ape.Indices[(int)am.FirstIndex + j + c], out nKey ) || (int)(nKey >> 32) != nVB ) continue;
+						int i = (int)(nKey & 0xffffffff);
+						if( i >= nLow && i <= nHigh ) { bBelow = bAbove = false; nAt = -2; break; }
+						if( !Seen.Add( nKey ) ) continue;
+						if( i < nLow ) bBelow = true; else bNewAbove = true;
+					}
+					if( nAt == -2 ) break;
+					if( bNewAbove && !bAbove ) { bAbove = true; nAt = j; }
+				}
+				if( !bBelow || !bAbove || nAt < 0 ) continue;
+				// Move the run's indices (the last ones) into am at nAt...
+				int nCount = (int)m.NumIndices, nPos = (int)am.FirstIndex + nAt;
+				List<uint> Moved = Ape.Indices.GetRange( (int)m.FirstIndex, nCount );
+				Ape.Indices.RemoveRange( (int)m.FirstIndex, nCount );
+				Ape.Indices.InsertRange( nPos, Moved );
+				foreach( ApeMaterial o in Ape.Materials ) {
+					if( o != am && o.FirstIndex >= nPos ) o.FirstIndex += (uint)nCount;
+				}
+				am.NumIndices += (uint)nCount;
+				return true;
+			}
+			return false;
 		}
 
 		static Dictionary<int, List<KeyValuePair<int, List<int>>>> _OrphanRuns( XbMesh Mesh ) {

@@ -249,6 +249,34 @@ namespace Unpasm {
 			GotList = L.Select( f => _Exact( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
 			GotStrip = S.SelectMany( s => s ).Select( f => _Rot( ToVB[f[0]], ToVB[f[1]], ToVB[f[2]] ) ).ToList();
 		}
+		// (do P's strips come out as the compiled strips' indices, the doubled first index and the swaps' degenerates too: faces
+		// drawn alike in the same order can still be written otherwise, grzzboss_00 material 1 segment 13, where the other
+		// searches' order put the swap after the first face's partner instead of before it: 2 indices short; true with no
+		// compiled strips given or IndexCheck off)...
+		public static bool IndexCheck = true;
+		static bool _IndicesRight( List<int[]> P ) {
+			if( !IndexCheck || TargetStrips == null || P == null ) return true;
+			Dictionary<int, int> First = new Dictionary<int, int>();
+			int[] anIn = new int[P.Count * 3];
+			for( int t = 0; t < P.Count; t++ ) {
+				for( int k = 0; k < 3; k++ ) {
+					int n;
+					if( !First.TryGetValue( P[t][k], out n ) ) { n = t * 3 + k; First[P[t][k]] = n; }
+					anIn[t * 3 + k] = n;
+				}
+			}
+			int[] ToVB = new int[P.Count * 3];
+			foreach( var kv in First ) ToVB[kv.Value] = kv.Key;
+			List<List<int>> Idx;
+			List<int[]> L;
+			NvStrip.GenerateIndices( anIn, 24, 12, out Idx, out L );
+			if( Idx.Count != TargetStrips.Count ) return false;
+			for( int i = 0; i < Idx.Count; i++ ) {
+				if( Idx[i].Count != TargetStrips[i].Length ) return false;
+				for( int j = 0; j < Idx[i].Count; j++ ) if( ToVB[Idx[i][j]] != TargetStrips[i][j] ) return false;
+			}
+			return true;
+		}
 		static string _Exact( int a, int b, int c ) { return a + "," + b + "," + c; }
 		// (a drawn triangle: corners in order from the least, so the same for each rotation but not the reverse)
 		static string _Rot( int a, int b, int c ) {
@@ -445,6 +473,9 @@ namespace Unpasm {
 				List<int[]> ROld = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, Chain, Good );
 				UseInvert = true;
 				bool bPerfect = ROld != null && _LastScore( ROld ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( ROld ) == _nLastFUPerfect);
+				// (...and the strips' indices as compiled: the faces can be drawn alike with the swaps elsewhere, _IndicesRight)
+				bool bOldIdx = ROld == null || _IndicesRight( ROld );
+				bPerfect = bPerfect && bOldIdx;
 				// (does theirs keep the collision data's order: each packet's triangles in the packet's order, each from its first corner)
 				bool bOldColl = true, bAnyInfo = false;
 				if( ROld != null && s_MakeChain != null && InvertRule != 0 && CollRule ) {
@@ -479,14 +510,15 @@ namespace Unpasm {
 				// (...or theirs does not keep the collision data's order and this one, found with it, does: o12 against o10, 16 meshes
 				// with the collision triangles and the vertices in another order than retail's)
 				if( bTake && (ROld != null || SumMissOld != null) ) bTake = InvertRule == 2 || (InvertRule >= 1 && s_bInvertGood && Good != null) || (InvertRule == 3 && !bPerfect && SumMissOld == null && (s_bInvertGood || Good == null))
-					|| (InvertRule >= 1 && !bOldColl && s_bInvertColl && (s_bInvertGood || Good == null || ROld == null || !Good( ROld )));		// (...also where neither gives the sum: gocc_gate00)
+					|| (InvertRule >= 1 && !bOldColl && s_bInvertColl && (s_bInvertGood || Good == null || ROld == null || !Good( ROld )))
+					|| (InvertRule >= 1 && !bOldIdx && (s_bInvertGood || Good == null || !Good( ROld )));		// (...or theirs writes other strip indices: grzzboss_00)		// (...also where neither gives the sum: gocc_gate00)
 				// (...or the list has no collision data: the other searches' order there is one of many their random walk could end
 				// on, with any corner first; StripInvert's first is the compiled order's runs.  gwdmgrenade's material 5: theirs
 				// right by every measure here and pasm strips it otherwise; in o10, with StripInvert first everywhere, none of
 				// the meshes lost had such a list)
 				if( !bTake && s_bInvertReached && RI != null && bNoInfo && (s_bInvertGood || Good == null || !Good( ROld )) ) bTake = true;
 #if LMTOOLS
-				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) InvertNote += string.Format( " [the other searches: {0}{1}; StripInvert's order {2}]", ROld == null ? "none" : !bOldColl ? "not in the collision order" : bPerfect ? "right" : "strips or first uses not all right", SumMissOld != null ? ", one without the sum" : "", bTake ? "taken" : "not taken" );
+				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) InvertNote += string.Format( " [the other searches: {0}{1}; StripInvert's order {2}]", ROld == null ? "none" : !bOldColl ? "not in the collision order" : bPerfect ? "right" : !bOldIdx ? "strip indices not right" : "strips or first uses not all right", SumMissOld != null ? ", one without the sum" : "", bTake ? "taken" : "not taken" );
 #endif
 				if( !bTake ) { _SumMiss = SumMissOld; return ROld; }
 				if( ROld == null ) { Unsolved--; Solved++; FUSolved++; }
@@ -586,7 +618,7 @@ namespace Unpasm {
 			// (CollAlready: asked again for StripInvert's order with the collision data, an order that is right as it stands or
 			// from the VB is not the answer: gocrceildr1's list of 28, its own input, was not in the collision data's order)
 			bool bPast = CollAlready && s_bInvertOnly && Chain != null && bFU;
-			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) && !bPast ) {
+			if( nCur == nPerfect && (!bFU || FirstUse( Cur ) == nFUPerfect) && !bPast && _IndicesRight( Cur ) ) {
 				if( Good == null || Good( Cur ) ) {
 					Already++;
 					Solved++;
@@ -1158,7 +1190,6 @@ namespace Unpasm {
 			}
 		}
 
-#if LMTOOLS
 		// The same, each strip as the indices CreateStrips() writes (the doubled first index and the swaps kept)...
 		public static void GenerateIndices( int[] anIndices, int nCacheSize, int nMinStrip, out List<List<int>> IndexStrips, out List<int[]> ListFaces ) {
 			NvStrip s = new NvStrip();
@@ -1166,7 +1197,6 @@ namespace Unpasm {
 			ListFaces = s.OutFaces.Where( f => !f.Degenerate ).Select( f => new[] { f.V0, f.V1, f.V2 } ).ToList();
 			IndexStrips = s.OutStrips.Select( st => CreateStrip( st ) ).ToList();
 		}
-#endif
 
 		// One strip's indices (NvStripifier::CreateStrips(), bStitchStrips false)...
 		static List<int> CreateStrip( StripInfo strip ) {

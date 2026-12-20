@@ -1729,7 +1729,17 @@ namespace Unpasm {
 					nPick = u;
 					break;
 				}
-				if( nPick < 0 ) { SegMtlOrderFailed++; return; }
+				if( nPick < 0 ) {
+					SegMtlOrderFailed++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) {
+						Console.WriteLine( "  segmtlorder: {0} seg {1}: no order after {2}; left (unit: compiled material, new, first own vertex): {3}; collision before: {4}", Mesh.Name, s, string.Join( " ", Order ),
+							string.Join( " ", Left.Select( u => u + ":" + UnitMtl[U[u]] + (abNew[u] ? "n" : "") + ":" + string.Join( "/", Verts[u].Where( v => !In.Contains( v ) ).GroupBy( v => v >> 32 ).Select( g => g.Key + "." + (g.Min() & 0xffffffff) ) ) ) ),
+							string.Join( " ", Before.Select( x => (x >> 32) + "<" + (x & 0xffffffff) ) ) );
+					}
+#endif
+					return;
+				}
 				foreach( long v in Verts[nPick] ) In.Add( v );
 				Left.Remove( nPick );
 				Order.Add( nPick );

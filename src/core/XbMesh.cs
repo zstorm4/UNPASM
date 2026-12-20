@@ -406,7 +406,16 @@ namespace Unpasm {
 				if( VB.LMOffset != 0 ) {
 					_Check( VB.LMOffset, VB.VtxCount * VB.LMTCCount * 8, "lightmap UVs" );
 				}
+				// (the bump-mapped VB's tangent and binormal a vertex, FDX8BasisVectors_t: fdx8load.cpp)...
+				if( VB.BasisOffset != 0 ) {
+					_Check( VB.BasisOffset, VB.VtxCount * 24, "basis vectors" );
+				}
 				VBs.Add( VB );
+			}
+			// (FDX8Mesh_t's anIndicesCount and apDXIB arrays, one entry an index buffer)...
+			if( nIBCount > 0 ) {
+				_Check( nIndicesCount, nIBCount * 2, "index counts" );
+				_Check( nIBs, nIBCount * 4, "index buffer pointers" );
 			}
 			for( int i = 0; i < nIBCount; i++ ) {
 				int nCount = Bin.U16( a, (int)nIndicesCount + i * 2 );
@@ -444,6 +453,13 @@ namespace Unpasm {
 				Tree.FracBits = a[n + 4];
 				Tree.NodeCount = Bin.U16( a, n + 6 );
 				uint nNodes = Bin.U32( a, n + 8 );
+				// (FkDOP_Tree_t's root kDOP vertices, CFVec3 each, and its intervals, a min and max on each axis of the tree's kDOP
+				// type a node: fmesh_coll.h, FkDOP.h)...
+				int nRootVerts = a[n + 15];
+				uint nRootVertsAt = Bin.U32( a, n + 16 ), nIntervals = Bin.U32( a, n + 64 );
+				int nTreeType = a[n + 5];
+				if( nRootVerts > 0 && nRootVertsAt != 0 ) _Check( nRootVertsAt, nRootVerts * 12, "collision root vertices" );
+				if( nIntervals != 0 && nTreeType < 4 ) _Check( nIntervals, new[] { 3, 7, 9, 13 }[nTreeType] * Tree.NodeCount * 8, "collision intervals" );
 				for( int k = 0; k < Tree.NodeCount; k++ ) {
 					int m = (int)nNodes + k * 16;
 					_Check( (uint)m, 16, "collision node" );

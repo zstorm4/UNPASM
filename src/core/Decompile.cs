@@ -2677,7 +2677,7 @@ namespace Unpasm {
 		// Whether pasm can have numbered the VB's vertices up to nTop before this cluster's: the other lists of its VB that end
 		// at or below nTop must use every vertex up to it, since pasm numbers by first use.  A list that only reuses vertices a
 		// bigger list brought in (gocc_rckt01: material 1's 26 of material 0's 0..63, up to 51) ends lower without coming first...
-		static bool _NumberedBelow( XbMesh Mesh, XbCluster Cluster, int nTop ) {
+		public static bool _NumberedBelow( XbMesh Mesh, XbCluster Cluster, int nTop ) {
 			HashSet<int> Used = new HashSet<int>();
 			foreach( XbMaterial m in Mesh.Materials ) {
 				foreach( XbCluster c in m.Clusters ) {

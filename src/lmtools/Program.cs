@@ -927,6 +927,35 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "locoverscan": {
+					// The display lists whose own vertices start elsewhere with InvertLoCover (a lower-ending list not taken as
+					// numbered first unless the lists ending that low use every vertex up to it): locoverscan <mst>...
+					using( Mst Master = new Mst( asArgs[1] ) ) {
+						foreach( MstEntry e in Master.Entries.Where( x => x.Ext == "ape" ).OrderBy( x => x.Name, StringComparer.OrdinalIgnoreCase ) ) {
+							XbMesh Mesh;
+							try { Mesh = XbMesh.Read( Master, e ); } catch( Exception ) { continue; }
+							foreach( XbMaterial m in Mesh.Materials ) {
+								foreach( XbCluster c in m.Clusters ) {
+									List<int[]> T = Mesh.Triangles( c );
+									if( T.Count == 0 ) continue;
+									int nTop = T.Max( f => f.Max() ), nOld = -1, nNew = -1;
+									foreach( XbMaterial m2 in Mesh.Materials ) {
+										foreach( XbCluster c2 in m2.Clusters ) {
+											if( c2 == c || c2.VB != c.VB ) continue;
+											List<int[]> T2 = Mesh.Triangles( c2 );
+											if( T2.Count == 0 ) continue;
+											int nTop2 = T2.Max( f => f.Max() );
+											if( nTop2 < nTop && nTop2 + 1 > nOld ) nOld = nTop2 + 1;
+											if( nTop2 < nTop && nTop2 + 1 > nNew && Decompile._NumberedBelow( Mesh, c, nTop2 ) ) nNew = nTop2 + 1;
+										}
+									}
+									if( nOld != nNew ) Console.WriteLine( "{0}\tlist at {1}\tVB {2}\tfrom {3} -> {4}", Mesh.Name, c.ListStart, c.VB, nOld, nNew );
+								}
+							}
+						}
+					}
+					return 0;
+				}
 				case "tris": {
 					// The drawn and collision triangles that use any of the given VB vertices: tris <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {

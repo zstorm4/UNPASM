@@ -435,9 +435,9 @@ namespace Unpasm {
 		// at each place among the strip's faces, and kept, with the ties read again, where it makes no face odd and the strip's
 		// faces then keep the ties...
 		public static bool HiddenLearn = true;
-		public static int HiddenLearnMax = 16, HiddenLearned;
+		public static int HiddenLearnMax = 16, HiddenLearnFull = 24, HiddenLearned;
 		List<int[]>[] m_aHid;
-		int m_nLearned;
+		int m_nLearned, m_nFullTries;
 		HashSet<long> m_LearnTried = new HashSet<long>();
 		bool _PieceKeeps( List<int> p, int[] Ord, bool[] InTemp ) {
 			List<int> Added = new List<int>();
@@ -472,15 +472,28 @@ namespace Unpasm {
 					foreach( int q in ListPred[Ord[p[i]]] ) if( !InTemp[q] && !InPiece.Contains( q ) ) return false;
 				}
 			}
-			int nBase = _ListCheck( m_aHid, 0, NList, NList, null, null, 0, null );
+			if( m_nFullTries >= HiddenLearnFull ) return false;
+			// (each place first by the ties near it, from the cache as it stands there; the whole list only where that holds)
+			int[][] Snap = new int[NList][];
+			_ListCheck( m_aHid, NList, NList, NList, null, null, 0, Snap );
+			int nBase = -1;
 			int[][] Was = ListPred;
 			foreach( int[] e in Fakes ) {
 				for( int k = nLo; k <= nHi && k < NList; k++ ) {
 					long key = ((long)k << 40) ^ ((long)e[0] << 20) ^ (long)e[1];
 					if( !m_LearnTried.Add( key ) ) continue;
+					int nTo = Math.Min( NList - 1, nHi + HiddenWin ), nGTo = nHi + HiddenWin * 2;
+					int nLocal0 = _ListCheck( m_aHid, k, nTo, nGTo, null, Snap[k], k, null );
 					if( m_aHid == null ) m_aHid = new List<int[]>[NList];
 					if( m_aHid[k] == null ) m_aHid[k] = new List<int[]>();
 					m_aHid[k].Add( e );
+					if( _ListCheck( m_aHid, k, nTo, nGTo, null, Snap[k], k, null ) > nLocal0 || m_nFullTries >= HiddenLearnFull ) { m_aHid[k].RemoveAt( m_aHid[k].Count - 1 ); continue; }
+					m_nFullTries++;
+					if( nBase < 0 ) {
+						m_aHid[k].RemoveAt( m_aHid[k].Count - 1 );
+						nBase = _ListCheck( m_aHid, 0, NList, NList, null, null, 0, null );
+						m_aHid[k].Add( e );
+					}
 					List<int>[] Q = new List<int>[NList];
 					for( int i = 0; i < NList; i++ ) Q[i] = new List<int>();
 					int nOddK = _ListCheck( m_aHid, 0, NList, NList, Q, null, 0, null );

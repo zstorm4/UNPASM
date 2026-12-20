@@ -31,6 +31,7 @@ namespace Unpasm {
 		public static bool On = true;
 		public static int Reach = 3;					// (float steps each way, each axis)
 		public static int WideMax = 1024;		// (a segment left: each axis alone up to this many steps while the bone-space position holds; --nowidecands)
+		public static int WideVerts = 256;		// (...for segments of up to this many vertices: the search's time)
 		static bool s_bWide;
 		public static int BoxInward = 4096;		// (header box: model-space steps in from a side tried for a vertex beyond it; 0: off)
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
@@ -179,7 +180,7 @@ namespace Unpasm {
 #if LMTOOLS
 				if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: {2} corners, {3} vertices: {4}", Mesh.Name, g.S, g.Seq.Length, g.Used.Length, bDone ? "put right (" + sHow + ")" : "left" );
 #endif
-				if( !bDone && WideMax > Reach ) {
+				if( !bDone && WideMax > Reach && g.Used.Length <= WideVerts ) {
 					// (again with the wide candidates)
 					g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length];
 					s_bWide = true;

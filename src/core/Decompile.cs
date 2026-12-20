@@ -1299,7 +1299,7 @@ namespace Unpasm {
 				}
 
 				// The drawn materials in the order the art's segment had them (SegMtlOrder)...
-				if( SegMtlOrder && s > 0 && !KeepLightMaps && !Mesh.GameCube && Ape.Materials.Count > 1 ) _SegMaterialOrder( Mesh, s, Ape, VertMap, UnitMtl, PrevSegVerts );
+				if( SegMtlOrder && (s > 0 || SegMtlOrderLOD) && !KeepLightMaps && !Mesh.GameCube && Ape.Materials.Count > 1 ) _SegMaterialOrder( Mesh, s, Ape, VertMap, UnitMtl, PrevSegVerts );
 
 				// Collision-only triangles (no render triangle on the same corners): materials that aren't drawn
 				// (APE_MAT_FLAGS_NO_DRAW), wound back the way the art had them (collision winds the other way)...
@@ -1650,6 +1650,7 @@ namespace Unpasm {
 		// first triangles (goditable00's segment 1: the packet of VB 0 before that of VB 1, materials 2 and 1).  Materials new in
 		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
 		public static bool SegMtlOrder = true;
+		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
 		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
 			List<ApeMaterial> U = Ape.Materials;
@@ -1698,8 +1699,12 @@ namespace Unpasm {
 					}
 				}
 			}
+			// (the collision data orders only the units of one LOD: a face another LOD has too stands for neither; grdggltchmp)
+			if( SegMtlOrderLOD ) Before.RemoveWhere( x => U[(int)(x >> 32)].LODIndex != U[(int)(x & 0xffffffff)].LODIndex );
 			bool[] abNew = new bool[nCount];
-			for( int u = 0; u < nCount; u++ ) abNew[u] = Mesh.Materials[UnitMtl[U[u]]].Clusters.Min( c => c.Seg ) >= s;
+			// (SegMtlOrderLOD: pasm's unit is the material at a LOD, and only a material's first unit got its number, so a later LOD's
+			// part is free as in a later segment, segment 0 too: grmggrunt00 (0,L0) (1,L0) (0,L1) (2,L2) (2,L3); agent 1's census)
+			for( int u = 0; u < nCount; u++ ) abNew[u] = Mesh.Materials[UnitMtl[U[u]]].Clusters.Min( c => c.Seg ) >= s && (!SegMtlOrderLOD || !Enumerable.Range( 0, u ).Any( o => UnitMtl[U[o]] == UnitMtl[U[u]] ));
 			// (one at a time: of each VB the material with its lowest vertex not yet in; a material that brings none in after the one
 			// it stood after; none before a new material of a lower number, a material the collision data has before it, or an
 			// earlier part of its own compiled material; of several the one that stood first)

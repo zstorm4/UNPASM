@@ -615,6 +615,28 @@ namespace Unpasm {
 					List<int[]> RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
 					StripInvert.DupOwn = false;
 					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
+#if LMTOOLS
+					if( RI == null && nPassD == 0 && Environment.GetEnvironmentVariable( "UNPASM_FREEFACE" ) != null ) {
+						// (which single face, or which packet, taken out of the collision data lets an order be found)
+						List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+						List<string> Hits = new List<string>();
+						for( int t = 0; t < FA.Count; t++ ) {
+							if( aInfoAll[t] == null ) continue;
+							int[][] aI = (int[][])aInfoAll.Clone();
+							aI[t] = null;
+							bool bG; string sN;
+							if( StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aI, InvertBudget, nSeed, null, out bG, out sN ) != null ) Hits.Add( t + ":" + string.Join( ",", FA[t] ) + "[" + ((aInfoAll[t][0] >> 8) & 0xffff).ToString( "x" ) + "." + aInfoAll[t][1] + "]" );
+						}
+						Console.WriteLine( "  freeface: single faces whose collision triangle left out gives an order: {0}", string.Join( " ", Hits ) );
+						Hits.Clear();
+						foreach( int nP in aInfoAll.Where( x => x != null ).Select( x => x[0] ).Distinct() ) {
+							int[][] aI = aInfoAll.Select( x => x != null && x[0] == nP ? null : x ).ToArray();
+							bool bG; string sN;
+							if( StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aI, InvertBudget, nSeed, null, out bG, out sN ) != null ) Hits.Add( ((nP >> 8) & 0xffff).ToString( "x" ) );
+						}
+						Console.WriteLine( "  freeface: packets left out that give an order: {0}", string.Join( " ", Hits ) );
+					}
+#endif
 					if( RI == null ) continue;
 					if( nPassD >= 2 ) {
 						// (this file's stripper has the repeats on the same vertices: not asked)
@@ -640,6 +662,7 @@ namespace Unpasm {
 							L.Add( aInfoAll[id][1] );
 						}
 						InvertNote += string.Format( " [{0} faces not from their collision corner; packets: {1}]", nRotOff, string.Join( " | ", Seq.Values.Select( L => string.Join( ",", L ) ) ) );
+						if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "2" ) Console.WriteLine( "  invert: order without the collision data: {0}", string.Join( " ", Enumerable.Range( 0, RI.Count ).Select( i => string.Join( ",", RI[i] ) + (aInfoAll[StripInvert.LastOrd[i]] == null ? "[-]" : "[" + ((aInfoAll[StripInvert.LastOrd[i]][0] >> 8) & 0xffff).ToString( "x" ) + "." + aInfoAll[StripInvert.LastOrd[i]][1] + ":" + aInfoAll[StripInvert.LastOrd[i]][2] + "]") ) ) );
 					}
 #endif
 					if( Score( RI ) != nPerfect || FirstUse( RI ) != nFUPerfect ) { InvertNote += " (NvStrip disagrees)"; continue; }
@@ -1229,9 +1252,9 @@ namespace Unpasm {
 				startPoint = FindStartPoint( faces, edges );
 				FirstTimeResetPoint = false;
 			} else {
-				startPoint = (int)(((float)numFaces - 1) * MeshJump);
+				startPoint = (int)((double)(numFaces - 1) * (double)MeshJump);
 			}
-			if( startPoint == -1 ) startPoint = (int)(((float)numFaces - 1) * MeshJump);
+			if( startPoint == -1 ) startPoint = (int)((double)(numFaces - 1) * (double)MeshJump);
 			int i = startPoint;
 			do {
 				if( faces[i].StripId < 0 ) {

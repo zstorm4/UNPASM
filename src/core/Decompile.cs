@@ -2582,6 +2582,13 @@ namespace Unpasm {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
 			if( abFlip == null ) abFlip = new bool[Tris.Count];
+#if LMTOOLS
+			// (UNPASM_ONLYCLUSTER=<list start>[,...]: only those display lists are searched: to try one list alone)
+			{
+				string sOnlyC = Environment.GetEnvironmentVariable( "UNPASM_ONLYCLUSTER" );
+				if( sOnlyC != null && !sOnlyC.Split( ',' ).Contains( Cluster.ListStart.ToString() ) ) return false;
+			}
+#endif
 			List<int[]> ListFaces = VBTris.Take( Cluster.ListTriCount ).ToList(), StripFaces = VBTris.Skip( Cluster.ListTriCount ).ToList();
 			// (each face as it goes in: the art's winding)
 			List<int[]> Base = Enumerable.Range( 0, VBTris.Count ).Select( t => abFlip[t] ? new[] { VBTris[t][0], VBTris[t][2], VBTris[t][1] } : VBTris[t] ).ToList();
@@ -2726,7 +2733,11 @@ namespace Unpasm {
 				if( OwnSpec != null ) StripInvert.Specs.Add( OwnSpec );
 				if( _ExtraSum != null && _ExtraSpec != null ) StripInvert.Specs.Add( _ExtraSpec );
 			}
-			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			int nSeedAdd = 0;
+#if LMTOOLS
+			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
+#endif
+			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
 			StripOrder.TargetStrips = null;
 			StripOrder.LoOverride = -1;
 #if LMTOOLS

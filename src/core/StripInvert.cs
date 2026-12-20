@@ -482,9 +482,15 @@ namespace Unpasm {
 		// those that give the compiled strips and list go to SolO / SolR (64 at most).  bWhole: none left untried...
 		void _Exhaust( List<int[]> SolO, List<int[]> SolR, out bool bWhole, out long nLeavesOut ) {
 			List<List<int>> Chains = new List<List<int>>();
-			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			int nFree = -1;
+#if LMTOOLS
+			if( !int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_EXHFREE" ), out nFree ) ) nFree = -1;
+#endif
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null || id == nFree ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
 			int[] At = new int[Chains.Count], O = new int[N];
 			bool[] abSeen = new bool[MaxV + 2];
+			int[][] InfoKeep = Info;
+			if( nFree >= 0 ) { Info = (int[][])Info.Clone(); Info[nFree] = null; }
 			long nLeaves = 0, nNodes = 0;
 			bool bCut = false;
 			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
@@ -495,7 +501,11 @@ namespace Unpasm {
 					nLeaves++;
 					int[] R2 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
 					if( !_Valid( O, R2 ) ) return;
-					if( _Eval( O, R2, false ).Solved ) { SolO.Add( (int[])O.Clone() ); SolR.Add( R2 ); if( SolO.Count >= 64 ) bCut = true; }
+					if( _Eval( O, R2, false ).Solved ) {
+						SolO.Add( (int[])O.Clone() ); SolR.Add( R2 );
+						if( nFree >= 0 ) Console.WriteLine( "    exhfree: {0}", string.Join( " ", O ) );
+						if( SolO.Count >= (nFree >= 0 ? 100000 : 64) ) bCut = true;
+					}
 					if( nLeaves >= ExhMaxLeaves || W.ElapsedMilliseconds > ExhMaxMs ) bCut = true;
 					return;
 				}
@@ -517,6 +527,7 @@ namespace Unpasm {
 				}
 			};
 			Rec( 0, Lo );
+			Info = InfoKeep;
 			bWhole = !bCut;
 			nLeavesOut = nLeaves;
 		}
@@ -674,6 +685,9 @@ namespace Unpasm {
 			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is
 			// asked, is the art's with little doubt...
 			if( aInfo != null && N <= ExhMaxFaces && !(Cur != null && Cur.Solved && sFirst.EndsWith( "+" )) ) {
+#if LMTOOLS
+				{ int nX; if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_EXHLEAVES" ), out nX ) ) { ExhMaxLeaves = nX; ExhMaxMs = int.MaxValue; } }
+#endif
 				bool bWhole;
 				long nLeaves;
 				List<int[]> SolO = new List<int[]>(), SolR = new List<int[]>();

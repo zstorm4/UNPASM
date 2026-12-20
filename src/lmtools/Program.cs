@@ -2079,6 +2079,129 @@ namespace Unpasm {
 					Console.WriteLine( "{0} lists, {1} runs, {2} differ", nLists, nRuns, nBad );
 					return 0;
 				}
+				case "listcmp": {
+					// Two compiled copies of a mesh, display list by display list (paired by segment, LOD and the faces they hold, vertices by
+					// position): the same faces in the same order as lists and strips, or not.  listcmp <raw .ape> <raw .ape> [-v]
+					XbMesh ma = XbMesh.Read( File.ReadAllBytes( asArgs[1] ), uint.MaxValue ), mb = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					int nSame = 0, nDiff = 0, nNone = 0;
+					Func<XbMesh, XbCluster, List<string>> FaceKeys = ( m, c ) => m.Triangles( c ).Select( f => string.Join( "|", f.Select( v => { Vec3 p = m.GetVertex( c.VB, v ).Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) ) ).ToList();
+					Func<string, string> Rot = k => { string[] a = k.Split( '|' ); int n = 0; for( int q = 1; q < 3; q++ ) if( string.CompareOrdinal( a[q], a[n] ) < 0 ) n = q; return a[n] + "|" + a[(n + 1) % 3] + "|" + a[(n + 2) % 3]; };
+					List<Tuple<XbCluster, List<string>, string, int>> B = new List<Tuple<XbCluster, List<string>, string, int>>();
+					for( int nMtl = 0; nMtl < mb.Materials.Count; nMtl++ ) foreach( XbCluster c in mb.Materials[nMtl].Clusters ) { List<string> K = FaceKeys( mb, c ); if( K.Count > 0 ) B.Add( Tuple.Create( c, K, c.Seg + "/" + c.LOD + "/" + string.Join( " ", K.Select( Rot ).OrderBy( x => x, StringComparer.Ordinal ) ), nMtl ) ); }
+					HashSet<XbCluster> Used = new HashSet<XbCluster>();
+					for( int nMtl = 0; nMtl < ma.Materials.Count; nMtl++ ) {
+						foreach( XbCluster ca in ma.Materials[nMtl].Clusters ) {
+							List<string> Ka = FaceKeys( ma, ca );
+							if( Ka.Count == 0 ) continue;
+							string sSig = ca.Seg + "/" + ca.LOD + "/" + string.Join( " ", Ka.Select( Rot ).OrderBy( x => x, StringComparer.Ordinal ) );
+							var Hit = B.FirstOrDefault( t => !Used.Contains( t.Item1 ) && t.Item3 == sSig );
+							if( Hit == null ) { nNone++; Console.WriteLine( "  mtl {0} seg {1} LOD {2} list at {3}: {4} tris ({5} list, {6} strips): NO LIST OF THE SAME FACES", nMtl, ca.Seg, ca.LOD, ca.ListStart, Ka.Count, ca.ListTriCount, ca.StripCount ); continue; }
+							Used.Add( Hit.Item1 );
+							XbCluster cb = Hit.Item1;
+							bool bSame = ca.ListTriCount == cb.ListTriCount && ca.StripCount == cb.StripCount && Ka.Take( ca.ListTriCount ).SequenceEqual( Hit.Item2.Take( cb.ListTriCount ) ) && Ka.Skip( ca.ListTriCount ).Select( Rot ).SequenceEqual( Hit.Item2.Skip( cb.ListTriCount ).Select( Rot ) );
+							bool bIdx = bSame && ma.Triangles( ca ).SelectMany( f => f ).SequenceEqual( mb.Triangles( cb ).SelectMany( f => f ) );
+							if( bSame ) nSame++; else nDiff++;
+							if( !bSame || !bIdx || asArgs.Contains( "-v" ) ) Console.WriteLine( "  mtl {0}/{12} seg {1} LOD {2} list at {3} / {4}: {5} tris ({6} list, {7} strips) / {8} ({9} list, {10} strips): {11}", nMtl, ca.Seg, ca.LOD, ca.ListStart, cb.ListStart, Ka.Count, ca.ListTriCount, ca.StripCount, Hit.Item2.Count, cb.ListTriCount, cb.StripCount, bSame ? (bIdx ? "same" : "same faces, other vertex numbers") : "DIFFER", Hit.Item4 );
+						}
+					}
+					Console.WriteLine( "{0}: {1} lists the same, {2} differ, {3} with no list of the same faces ({4} lists of the second not paired)", Path.GetFileName( asArgs[1] ), nSame, nDiff, nNone, B.Count - Used.Count );
+					return 0;
+				}
+				case "collcmp": {
+					// Two compiled copies of a mesh: each collision tree's triangles in stored order, corners by position.  collcmp <raw .ape> <raw .ape>
+					XbMesh ma = XbMesh.Read( File.ReadAllBytes( asArgs[1] ), uint.MaxValue ), mb = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					Func<XbMesh, XbCollTri, string> K = ( m, t ) => t.Node + "." + t.Packet + ":" + string.Join( "|", t.Idx.Select( v => { Vec3 p = m.GetVertex( t.VB, v ).Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) );
+					foreach( int nTree in ma.CollTris.Select( t => t.Tree ).Distinct() ) {
+						List<XbCollTri> A = ma.CollTris.Where( t => t.Tree == nTree ).ToList(), B = mb.CollTris.Where( t => t.Tree == nTree ).ToList();
+						int nDiff = 0, nFirst = -1;
+						for( int i = 0; i < Math.Min( A.Count, B.Count ); i++ ) if( K( ma, A[i] ) != K( mb, B[i] ) ) { nDiff++; if( nFirst < 0 ) nFirst = i; }
+						if( nDiff > 0 || A.Count != B.Count ) Console.WriteLine( "  tree {0} seg {1}: {2} / {3} triangles, {4} differ (first at {5}, order {6})", nTree, A.Count > 0 ? A[0].Seg : -1, A.Count, B.Count, nDiff, nFirst, nFirst >= 0 ? A[nFirst].Order : -1 );
+					}
+					Console.WriteLine( "{0}: {1} / {2} collision triangles", Path.GetFileName( asArgs[1] ), ma.CollTris.Count, mb.CollTris.Count );
+					return 0;
+				}
+				case "listdump": {
+					// A compiled display list's faces as stored (list, then strips as drawn), each with its collision triangle (node.packet.order:first corner)
+					// and its corners' positions.  listdump <raw .ape> <list start> [<segment>] [-pos]
+					XbMesh m = XbMesh.Read( File.ReadAllBytes( asArgs[1] ), uint.MaxValue );
+					int nStart = int.Parse( asArgs[2] ), nSegWant = asArgs.Length > 3 && !asArgs[3].StartsWith( "-" ) ? int.Parse( asArgs[3] ) : -1;
+					foreach( XbMaterial Mtl in m.Materials ) foreach( XbCluster c in Mtl.Clusters ) {
+						if( c.ListStart != nStart || (nSegWant >= 0 && c.Seg != nSegWant) ) continue;
+						List<int[]> T = m.Triangles( c );
+						if( T.Count == 0 ) continue;
+						Dictionary<string, List<XbCollTri>> By = new Dictionary<string, List<XbCollTri>>();
+						Func<int, int, int, string> Key = ( x, y, z ) => (y < x && y < z) ? y + "," + z + "," + x : (z < x && z < y) ? z + "," + x + "," + y : x + "," + y + "," + z;
+						foreach( XbCollTri t in m.CollTris.Where( t => t.VB == c.VB && t.Seg == c.Seg ) ) { string k = Key( t.Idx[0], t.Idx[2], t.Idx[1] ); if( !By.ContainsKey( k ) ) By[k] = new List<XbCollTri>(); By[k].Add( t ); }
+						Console.WriteLine( "list seg {0} LOD {1} VB {2} at {3}: {4} tris, {5} list, {6} strips ({7})", c.Seg, c.LOD, c.VB, c.ListStart, T.Count, c.ListTriCount, c.StripCount, string.Join( " ", c.Strips.Select( st => st.TriCount ) ) );
+						Dictionary<string, int> Next = new Dictionary<string, int>();
+						for( int i = 0; i < T.Count; i++ ) {
+							int[] f = T[i];
+							string k = Key( f[0], f[1], f[2] ), sC = "-";
+							List<XbCollTri> L;
+							if( By.TryGetValue( k, out L ) ) { int n; Next.TryGetValue( k, out n ); if( n < L.Count ) { sC = L[n].Node + "." + L[n].Packet + "." + L[n].Order + ":" + L[n].Idx[0]; Next[k] = n + 1; } }
+							Console.WriteLine( "{0} {1} {2},{3},{4} {5}{6}", i, i < c.ListTriCount ? "L" : "S", f[0], f[1], f[2], sC, asArgs.Contains( "-pos" ) ? " " + string.Join( " ", f.Select( v => { Vec3 p = m.GetVertex( c.VB, v ).Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) ) : "" );
+						}
+					}
+					return 0;
+				}
+				case "twincensus": {
+					// Every display list of 12+ triangles of every mesh in a folder of raw compiled meshes: a signature of its faces by local vertex
+					// number (and one with its collision triangles' leaves, places and corners), and whether a second folder's copy of the mesh
+					// has the same list.  twincensus <raw folder> <raw folder> > tsv
+					foreach( string sFile in Directory.GetFiles( asArgs[1], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						XbMesh ma, mb = null;
+						try { ma = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						try { mb = XbMesh.Read( File.ReadAllBytes( Path.Combine( asArgs[2], Path.GetFileName( sFile ) ) ), uint.MaxValue ); } catch( Exception ) { }
+						Func<XbMesh, XbCluster, List<string>> FaceKeys = ( m, c ) => m.Triangles( c ).Select( f => string.Join( "|", f.Select( v => { Vec3 p = m.GetVertex( c.VB, v ).Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) ) ).ToList();
+						Func<string, string> Rot = k => { string[] a = k.Split( '|' ); int n = 0; for( int q = 1; q < 3; q++ ) if( string.CompareOrdinal( a[q], a[n] ) < 0 ) n = q; return a[n] + "|" + a[(n + 1) % 3] + "|" + a[(n + 2) % 3]; };
+						Dictionary<string, List<Tuple<XbCluster, List<string>>>> B = new Dictionary<string, List<Tuple<XbCluster, List<string>>>>();
+						if( mb != null ) foreach( XbMaterial Mtl in mb.Materials ) foreach( XbCluster c in Mtl.Clusters ) {
+							List<string> K = FaceKeys( mb, c );
+							if( K.Count < 12 ) continue;
+							string sSig = c.Seg + "/" + c.LOD + "/" + string.Join( " ", K.Select( Rot ).OrderBy( x => x, StringComparer.Ordinal ) );
+							if( !B.ContainsKey( sSig ) ) B[sSig] = new List<Tuple<XbCluster, List<string>>>();
+							B[sSig].Add( Tuple.Create( c, K ) );
+						}
+						Func<int, int, int, string> Key = ( x, y, z ) => (y < x && y < z) ? y + "," + z + "," + x : (z < x && z < y) ? z + "," + x + "," + y : x + "," + y + "," + z;
+						for( int nMtl = 0; nMtl < ma.Materials.Count; nMtl++ ) foreach( XbCluster c in ma.Materials[nMtl].Clusters ) {
+							List<int[]> T = ma.Triangles( c );
+							if( T.Count < 12 ) continue;
+							List<string> Ka = FaceKeys( ma, c );
+							string sSig = c.Seg + "/" + c.LOD + "/" + string.Join( " ", Ka.Select( Rot ).OrderBy( x => x, StringComparer.Ordinal ) );
+							string sStatus = "none";
+							List<Tuple<XbCluster, List<string>>> H;
+							if( B.TryGetValue( sSig, out H ) && H.Count > 0 ) {
+								XbCluster cb = H[0].Item1;
+								bool bSame = c.ListTriCount == cb.ListTriCount && c.StripCount == cb.StripCount && Ka.Take( c.ListTriCount ).SequenceEqual( H[0].Item2.Take( cb.ListTriCount ) ) && Ka.Skip( c.ListTriCount ).Select( Rot ).SequenceEqual( H[0].Item2.Skip( cb.ListTriCount ).Select( Rot ) );
+								sStatus = bSame ? "same" : "differ";
+								H.RemoveAt( 0 );
+							}
+							// (local vertex numbers: the list's vertices in index order)
+							Dictionary<int, int> Loc = new Dictionary<int, int>();
+							foreach( int v in T.SelectMany( f => f ).Distinct().OrderBy( v => v ) ) Loc[v] = Loc.Count;
+							string sFaces = c.ListTriCount + ";" + string.Join( " ", T.Select( f => Loc[f[0]] + "," + Loc[f[1]] + "," + Loc[f[2]] ) );
+							Dictionary<string, List<XbCollTri>> By = new Dictionary<string, List<XbCollTri>>();
+							foreach( XbCollTri t in ma.CollTris.Where( t => t.VB == c.VB && t.Seg == c.Seg ) ) { string k = Key( t.Idx[0], t.Idx[2], t.Idx[1] ); if( !By.ContainsKey( k ) ) By[k] = new List<XbCollTri>(); By[k].Add( t ); }
+							Dictionary<string, int> Next = new Dictionary<string, int>();
+							List<int[]> Inf = new List<int[]>();
+							int nColl = 0;
+							foreach( int[] f in T ) {
+								string k = Key( f[0], f[1], f[2] );
+								List<XbCollTri> L;
+								int n = 0;
+								if( By.TryGetValue( k, out L ) ) { Next.TryGetValue( k, out n ); if( n < L.Count ) { Inf.Add( new[] { L[n].Node * 256 + L[n].Packet, L[n].Order, Loc[L[n].Idx[0]] } ); Next[k] = n + 1; nColl++; continue; } }
+								Inf.Add( null );
+							}
+							Dictionary<int, int> PacketNo = new Dictionary<int, int>();
+							foreach( int[] x in Inf ) if( x != null && !PacketNo.ContainsKey( x[0] ) ) PacketNo[x[0]] = PacketNo.Count;
+							string sColl = string.Join( " ", Inf.Select( x => x == null ? "-" : PacketNo[x[0]] + "." + Inf.Count( y => y != null && y[0] == x[0] && y[1] < x[1] ) + ":" + x[2] ) );
+							Func<string, string> Hash = t => { using( var md = System.Security.Cryptography.MD5.Create() ) return BitConverter.ToString( md.ComputeHash( System.Text.Encoding.ASCII.GetBytes( t ) ) ).Replace( "-", "" ).Substring( 0, 16 ); };
+							Console.WriteLine( "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}", sName, c.Seg, c.LOD, c.ListStart, T.Count, c.ListTriCount, c.StripCount, nColl, sStatus, Hash( sFaces ), Hash( sFaces + "#" + sColl ) );
+						}
+					}
+					return 0;
+				}
 				case "clusterdump": {
 					// A compiled mesh's display lists: material, segment, LOD, VB, triangles, the VB vertices used, how many of its faces
 					// another list of the VB has too, and how many collision triangles lie on its faces.  clusterdump <raw .ape> [-v]

@@ -2580,6 +2580,27 @@ namespace Unpasm {
 		// vertices that are bit for bit equal across segments (copies on different bones), so a float's difference
 		// splits them (gorm_gen's 588 shared vertices).  The plain transform first, then a few float steps around it...
 		// (bRounded: a GameCube master's position, rounded as it was compiled, which need not have come from any: no search)...
+		public static bool ExactSolve = true;		// (the model position solved from the bone one in doubles, searched around: --noexactsolve)
+		public static int ExactSolved;
+
+		// p with m's 3x3 times p plus m's position = b, in doubles, rounded to floats; false where the matrix is singular...
+		static bool _SolveModelPos( Mtx43 m, Vec3 b, out Vec3 p ) {
+			double[,] A = { { m.Right.X, m.Up.X, m.Front.X }, { m.Right.Y, m.Up.Y, m.Front.Y }, { m.Right.Z, m.Up.Z, m.Front.Z } };
+			double[] y = { (double)b.X - m.Pos.X, (double)b.Y - m.Pos.Y, (double)b.Z - m.Pos.Z };
+			Func<double[,], double> Det = a => a[0, 0] * (a[1, 1] * a[2, 2] - a[1, 2] * a[2, 1]) - a[0, 1] * (a[1, 0] * a[2, 2] - a[1, 2] * a[2, 0]) + a[0, 2] * (a[1, 0] * a[2, 1] - a[1, 1] * a[2, 0]);
+			double fDet = Det( A );
+			p = new Vec3( 0, 0, 0 );
+			if( Math.Abs( fDet ) < 1e-30 ) return false;
+			double[] r = new double[3];
+			for( int c = 0; c < 3; c++ ) {
+				double[,] a = (double[,])A.Clone();
+				for( int i = 0; i < 3; i++ ) a[i, c] = y[i];
+				r[c] = Det( a ) / fDet;
+			}
+			p = new Vec3( (float)r[0], (float)r[1], (float)r[2] );
+			return true;
+		}
+
 		static Vec3 _ExactModelPos( Mtx43 BoneToModel, Mtx43 ModelToBone, Vec3 pBone, bool bRounded = false ) {
 			Vec3 p = _Xform( BoneToModel, pBone );
 			Func<Vec3, bool> Hit = q => { Vec3 b = _PasmToBone( ModelToBone, q ); return b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z; };
@@ -2650,6 +2671,29 @@ namespace Unpasm {
 					return qFound;
 				}
 			}
+			// The model-to-bone system solved in doubles (Cramer's rule on the float matrix), then a few float steps
+			// around it: where a model coordinate is far finer than its bone-space reach (gomc_pipd00: y -2.6e-6 beside
+			// x -5e-6 and z -2.05, its 1.1e-7 share of bone z the only fine knob there), the plain transform and the
+			// corrections can stop hundreds of its steps away...
+			if( ExactSolve ) {
+				Vec3 q0;
+				if( _SolveModelPos( ModelToBone, pBone, out q0 ) ) {
+					for( int nRange = 0; nRange <= 6; nRange++ ) {
+						for( int dx = -nRange; dx <= nRange; dx++ ) {
+							for( int dy = -nRange; dy <= nRange; dy++ ) {
+								for( int dz = -nRange; dz <= nRange; dz++ ) {
+									if( Math.Max( Math.Abs( dx ), Math.Max( Math.Abs( dy ), Math.Abs( dz ) ) ) != nRange ) continue;
+									Vec3 q = new Vec3( _StepFloat( q0.X, dx ), _StepFloat( q0.Y, dy ), _StepFloat( q0.Z, dz ) );
+									if( Hit( q ) ) {
+										ExactSolved++;
+										return q;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 			ExactMisses++;
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_EXACTDIAG" ) != null ) {
@@ -2657,6 +2701,7 @@ namespace Unpasm {
 				Func<float, float, long> Ulps = ( x, y ) => { long ix = BitConverter.ToInt32( BitConverter.GetBytes( x ), 0 ), iy = BitConverter.ToInt32( BitConverter.GetBytes( y ), 0 ); if( ix < 0 ) ix = int.MinValue - ix; if( iy < 0 ) iy = int.MinValue - iy; return ix - iy; };
 				Console.WriteLine( "  exact miss: bone {0:R},{1:R},{2:R} model {3:R},{4:R},{5:R} lands {6},{7},{8} steps off; bone pos {9:R},{10:R},{11:R}",
 					pBone.X, pBone.Y, pBone.Z, p.X, p.Y, p.Z, Ulps( b.X, pBone.X ), Ulps( b.Y, pBone.Y ), Ulps( b.Z, pBone.Z ), BoneToModel.Pos.X, BoneToModel.Pos.Y, BoneToModel.Pos.Z );
+				Console.WriteLine( "  exact miss m2b: {0:R} {1:R} {2:R} {3:R} {4:R} {5:R} {6:R} {7:R} {8:R} {9:R} {10:R} {11:R}", ModelToBone.Right.X, ModelToBone.Right.Y, ModelToBone.Right.Z, ModelToBone.Up.X, ModelToBone.Up.Y, ModelToBone.Up.Z, ModelToBone.Front.X, ModelToBone.Front.Y, ModelToBone.Front.Z, ModelToBone.Pos.X, ModelToBone.Pos.Y, ModelToBone.Pos.Z );
 			}
 #endif
 			return p;

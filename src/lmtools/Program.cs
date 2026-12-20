@@ -4963,6 +4963,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
+				if( asArgs[i] == "--nowidecands" ) { SphereFit.WideMax = 0; continue; }		// (a segment SphereFit leaves not tried again with wide candidates)...
 				if( asArgs[i] == "--noboxinward" ) { SphereFit.BoxInward = 0; continue; }		// (header box: a vertex beyond a side moved a few steps only, as o20)...
 				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }

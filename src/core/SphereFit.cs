@@ -30,6 +30,8 @@ namespace Unpasm {
 	static class SphereFit {
 		public static bool On = true;
 		public static int Reach = 3;					// (float steps each way, each axis)
+		public static int WideMax = 1024;		// (a segment left: each axis alone up to this many steps while the bone-space position holds; --nowidecands)
+		static bool s_bWide;
 		public static int BoxInward = 4096;		// (header box: model-space steps in from a side tried for a vertex beyond it; 0: off)
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
 		public static int Tries = 60000;				// (moves of the search for the average)
@@ -101,6 +103,21 @@ namespace Unpasm {
 				}
 				L.Add( q ); Dist.Add( Math.Abs( dx ) + Math.Abs( dy ) + Math.Abs( dz ) );
 			}
+			// (wide, after the near ones failed: along each axis alone, further than Reach while the bone-space position holds;
+			// a coordinate small against the others' share of the bone's rotation spans many steps: gowrventcap)
+			if( s_bWide ) {
+				for( int j = 0; j < 3; j++ ) for( int nSign = -1; nSign <= 1; nSign += 2 ) {
+					for( int d = Reach + 1; d <= WideMax; d++ ) {
+						float[] q = (float[])p.Clone();
+						q[j] = _Step( p[j], nSign * d );
+						if( q[j] < _afBoxMin[j] || q[j] > _afBoxMax[j] || p[j] == _afBoxMin[j] || p[j] == _afBoxMax[j] ) break;
+						Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
+						if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) break;
+						if( _bMeshBound && _Rad( PasmSphere.Dist2( _cMesh, new Vec3( q[0], q[1], q[2] ) ) ) > _fMeshR ) break;
+						L.Add( q ); Dist.Add( d );
+					}
+				}
+			}
 			int[] anOrder = Enumerable.Range( 0, L.Count ).OrderBy( k => Dist[k] ).ToArray();
 			return g.Cand[i] = anOrder.Select( k => L[k] ).ToList();
 		}
@@ -162,6 +179,23 @@ namespace Unpasm {
 #if LMTOOLS
 				if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: {2} corners, {3} vertices: {4}", Mesh.Name, g.S, g.Seq.Length, g.Used.Length, bDone ? "put right (" + sHow + ")" : "left" );
 #endif
+				if( !bDone && WideMax > Reach ) {
+					// (again with the wide candidates)
+					g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length];
+					s_bWide = true;
+					sHow = null;
+					if( _Average( g, W ) ) sHow = "average, wide";
+					else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W ) ) sHow = "box, wide"; }
+					s_bWide = false;
+					g.Cand = new List<float[]>[g.P.Length];
+					if( sHow != null ) {
+						PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+						bDone = c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius;
+					}
+#if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: wide candidates: {2}", Mesh.Name, g.S, bDone ? "put right (" + sHow + ")" : "left" );
+#endif
+				}
 				if( !bDone ) { g.P = Was; Left++; continue; }
 				Fitted++;
 				foreach( int i in g.Used ) g.Ape.Verts[i].Pos = new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] );

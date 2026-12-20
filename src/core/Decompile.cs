@@ -3767,6 +3767,7 @@ namespace Unpasm {
 					}
 					bool bFound;
 					v.Norm = PasmNormal.ModelNormal( _aNormRows, x.Norm, v.Norm, out bFound );
+					if( bFound && PasmNormal.PreferUnit ) v.Norm = PasmNormal.NearUnit( _aNormRows, x.Norm, v.Norm );
 				}
 			} else {
 				v.Pos = x.Pos;

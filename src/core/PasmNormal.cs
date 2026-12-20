@@ -261,6 +261,31 @@ namespace Unpasm {
 		}
 
 		// The model-space normal pasm compiles to nBone; bFound says whether one was found (else the nearest tried)...
+		// A model-space normal that compiles to the same as q and is unit long, when q is not and there is one (q itself
+		// otherwise).  The Max exporter unitized every normal, and pasm's tangent space (KongToVisFile.cpp BuildNBTs) keeps
+		// the length where it rebuilds a basis from the normal (binormal = tangent x normal, not unitized): godmgeode02's
+		// binormals came out 0.999756 long where retail's are 1, from sources 0.999756 long that compile the same...
+		public static bool PreferUnit = true;
+		public static int UnitFound, UnitMissed;
+		public static Vec3 NearUnit( float[][] aRows, Vec3 nBone, Vec3 q ) {
+			double fLen = Math.Sqrt( (double)q.X * q.X + (double)q.Y * q.Y + (double)q.Z * q.Z );
+			if( fLen == 0 || Math.Abs( fLen - 1.0 ) <= 1e-5 ) return q;
+			Vec3 c = new Vec3( (float)(q.X / fLen), (float)(q.Y / fLen), (float)(q.Z / fLen) );
+			Vec3 Best = q;
+			double fBest = Math.Abs( fLen - 1.0 );
+			for( int dx = -3; dx <= 3; dx++ ) {
+				for( int dy = -3; dy <= 3; dy++ ) {
+					for( int dz = -3; dz <= 3; dz++ ) {
+						Vec3 t = new Vec3( _Step( c.X, dx ), _Step( c.Y, dy ), _Step( c.Z, dz ) );
+						double fOff = Math.Abs( Math.Sqrt( (double)t.X * t.X + (double)t.Y * t.Y + (double)t.Z * t.Z ) - 1.0 );
+						if( fOff < fBest && _Same( Compile( aRows, t ), nBone ) ) { Best = t; fBest = fOff; }
+					}
+				}
+			}
+			if( fBest <= 1e-5 ) UnitFound++; else UnitMissed++;
+			return Best;
+		}
+
 		public static Vec3 ModelNormal( float[][] aRows, Vec3 nBone, Vec3 nPlain, out bool bFound ) {
 			bFound = true;
 			if( _Same( Compile( aRows, nPlain ), nBone ) ) {

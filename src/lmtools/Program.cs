@@ -956,6 +956,32 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "apeverts": {
+					// APE vertices near a point (all with -all), round-trip floats and |n|: apeverts <ape> <seg> [x y z r | -all]...
+					ApeFile f = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					ApeSegment Seg = f.Segments[int.Parse( asArgs[2] )];
+					for( int i = 0; i < Seg.Verts.Count; i++ ) {
+						ApeVert v = Seg.Verts[i];
+						if( asArgs.Length > 6 ) {
+							double dx = v.Pos.X - double.Parse( asArgs[3] ), dy = v.Pos.Y - double.Parse( asArgs[4] ), dz = v.Pos.Z - double.Parse( asArgs[5] );
+							if( dx * dx + dy * dy + dz * dz > Math.Pow( double.Parse( asArgs[6] ), 2 ) ) continue;
+						}
+						Console.WriteLine( "{0} p {1:R} {2:R} {3:R} n {4:R} {5:R} {6:R} |n| {7:R} uv {8:R} {9:R}", i, v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, Math.Sqrt( (double)v.Norm.X * v.Norm.X + (double)v.Norm.Y * v.Norm.Y + (double)v.Norm.Z * v.Norm.Z ), v.U[0], v.V[0] );
+					}
+					return 0;
+				}
+				case "vbverts": {
+					// VB vertices with position, normal and first UVs, round-trip floats: vbverts <mst> <mesh> <vb> <index>...
+					using( Mst Master = new Mst( asArgs[1] ) ) {
+						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
+						int nVB = int.Parse( asArgs[3] );
+						foreach( int i in asArgs.Skip( 4 ).Select( int.Parse ) ) {
+							XbMesh.Vertex v = Mesh.GetVertex( nVB, i );
+							Console.WriteLine( "{0} {1:R} {2:R} {3:R} {4:R} {5:R} {6:R} {7:R} {8:R}", i, v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.U[0], v.V[0] );
+						}
+					}
+					return 0;
+				}
 				case "tris": {
 					// The drawn and collision triangles that use any of the given VB vertices: tris <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
@@ -4950,6 +4976,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nomultisum" ) { Decompile.MultiSum = false; continue; }
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
+				if( asArgs[i] == "--nounitnormals" ) { PasmNormal.PreferUnit = false; continue; }		// (the first model normal found that compiles the same, whatever its length)
 				if( asArgs[i] == "--noinvertlocover" ) { Decompile.InvertLoCover = false; continue; }		// (any list ending lower taken as numbered first)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)

@@ -675,6 +675,7 @@ namespace Unpasm {
 			_SegBoxCur.Clear();
 			_NoDrawPackets.Clear();
 			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
+			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
 			_SegCtxs.Clear();
 			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
 			SphereFit.Fit( Mesh, _FitSegs );
@@ -1993,6 +1994,362 @@ namespace Unpasm {
 				if( bDone ) MultiSumSolved++; else MultiSumLeft++;
 			}
 		}
+		// The legal orders of a display list near one found: the strips, the first uses (StripOrder.Perfect, so only while that
+		// list's own search runs) and the collision data's order and first corners all kept.  A walk from the order found, by
+		// random near swaps, short moves and turns, each kept only while legal; seeded, so the same every run.  Of the orders it
+		// passes, the first of each distinct Key (a sum) is handed back, up to nKeep...
+		public static int WalkSteps = 6000, WalkKeep = 256;
+		static List<List<int[]>> _LegalWalk( XbMesh Mesh, XbCluster c, List<int[]> O0, int nSeed, Func<List<int[]>, ulong> Key, Func<List<int[]>, bool> Keep, int nKeep, out string sNote, Func<List<int[]>, int[]> Steps = null ) {
+			Random Rng = new Random( nSeed );
+			List<int[]> Cur = O0.Select( f => (int[])f.Clone() ).ToList();
+			int N = Cur.Count;
+			HashSet<ulong> Keys = new HashSet<ulong> { Key( Cur ) }, KeptKeys = new HashSet<ulong> { Key( Cur ) }, Orders = new HashSet<ulong> { _OrderHash( Cur ) };
+			List<List<int[]>> Out = new List<List<int[]>>();
+			int nTried = 0, nLegal = 0, nSwap = 0, nMove = 0, nTurn = 0, nKept = 0;
+			int[] anOrdersAt = new int[4], anKeysAt = new int[4], anLo = { int.MaxValue, int.MaxValue, int.MaxValue }, anHi = { int.MinValue, int.MinValue, int.MinValue }, anHit = new int[4];
+			for( int nStep = 0; nStep < WalkSteps && N > 1; nStep++ ) {
+				if( (nStep + 1) % (WalkSteps / 4) == 0 && (nStep + 1) / (WalkSteps / 4) <= 4 ) { anOrdersAt[(nStep + 1) / (WalkSteps / 4) - 1] = Orders.Count; anKeysAt[(nStep + 1) / (WalkSteps / 4) - 1] = Keys.Count; }
+				List<int[]> O = new List<int[]>( Cur );
+				int nKind = Rng.Next( 3 ), a = Rng.Next( N );
+				if( nKind == 0 ) {
+					int b = a + 1 + Rng.Next( 8 );
+					if( b >= N ) continue;
+					int[] t = O[a]; O[a] = O[b]; O[b] = t;
+				} else if( nKind == 1 ) {
+					int b = a + Rng.Next( 33 ) - 16;
+					if( b < 0 || b >= N || b == a ) continue;
+					int[] t = O[a]; O.RemoveAt( a ); O.Insert( b, t );
+				} else {
+					int r = 1 + Rng.Next( 2 );
+					int[] t = O[a];
+					O[a] = new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] };
+				}
+				nTried++;
+				if( !_SegCollOrderOk( Mesh, c, O ) || !StripOrder.Perfect( O ) ) continue;
+				nLegal++;
+				if( nKind == 0 ) nSwap++; else if( nKind == 1 ) nMove++; else nTurn++;
+				Cur = O;
+				Orders.Add( _OrderHash( O ) );
+				if( Steps != null ) {
+					// (diagnostic: how far this order's own sum lands from the one wanted, per axis in steps)
+					int[] an = Steps( O );
+					for( int j = 0; j < 3; j++ ) { anLo[j] = Math.Min( anLo[j], an[j] ); anHi[j] = Math.Max( anHi[j], an[j] ); if( an[j] == 0 ) anHit[j]++; }
+					if( an[0] == 0 && an[1] == 0 && an[2] == 0 ) anHit[3]++;
+				}
+				ulong nKey = Key( O );
+				Keys.Add( nKey );
+				if( Out.Count < nKeep && (Keep == null || Keep( O )) && KeptKeys.Add( nKey ) ) { Out.Add( O.Select( f => (int[])f.Clone() ).ToList() ); nKept++; }
+			}
+			StripOrder.Perfect( O0 );
+			sNote = string.Format( "{0} faces ({1} list, {2} strips), {3} tried, {4} legal ({5} swaps {6} moves {7} turns), distinct orders {8} (by quarters {9}), distinct sums {10} (by quarters {11}), kept {12}",
+				N, c.ListTriCount, c.Strips.Count, nTried, nLegal, nSwap, nMove, nTurn, Orders.Count, string.Join( "/", anOrdersAt ), Keys.Count, string.Join( "/", anKeysAt ), nKept )
+				+ (Steps != null && nLegal > 0 ? string.Format( "; own sum's steps from the one wanted x {0}..{1} y {2}..{3} z {4}..{5}, legal orders right x {6} y {7} z {8} all {9}", anLo[0], anHi[0], anLo[1], anHi[1], anLo[2], anHi[2], anHit[0], anHit[1], anHit[2], anHit[3] ) : "");
+			return Out;
+		}
+		// A legal order of a list whose sums land where wanted (Dist 0): a walk from O0 by the same near changes as _LegalWalk,
+		// each legal change taken when it brings the sums no further off (Dist: their steps, summed), else one in TargetUphill;
+		// seeded, at most TargetSteps changes tried...
+		public static bool TargetWalk = true;
+		public static int TargetSteps = 20000, TargetUphill = 20;
+		static List<int[]> _TargetWalk( XbMesh Mesh, XbCluster c, List<int[]> O0, int nSeed, Func<List<int[]>, long> Dist, out string sNote ) {
+			Random Rng = new Random( nSeed );
+			List<int[]> Cur = O0.Select( f => (int[])f.Clone() ).ToList();
+			int N = Cur.Count;
+			long nCur = Dist( Cur ), nBest = nCur;
+			int nLegal = 0;
+			List<int[]> Hit = nCur == 0 ? Cur : null;
+			for( int nStep = 0; nStep < TargetSteps && N > 1 && Hit == null; nStep++ ) {
+				List<int[]> O = new List<int[]>( Cur );
+				int nKind = Rng.Next( 3 ), a = Rng.Next( N );
+				if( nKind == 0 ) {
+					int b = a + 1 + Rng.Next( 8 );
+					if( b >= N ) continue;
+					int[] t = O[a]; O[a] = O[b]; O[b] = t;
+				} else if( nKind == 1 ) {
+					int b = a + Rng.Next( 33 ) - 16;
+					if( b < 0 || b >= N || b == a ) continue;
+					int[] t = O[a]; O.RemoveAt( a ); O.Insert( b, t );
+				} else {
+					int r = 1 + Rng.Next( 2 );
+					int[] t = O[a];
+					O[a] = new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] };
+				}
+				long nD = Dist( O );
+				bool bUp = nD > nCur;
+				if( bUp && Rng.Next( TargetUphill ) != 0 ) continue;
+				if( !_SegCollOrderOk( Mesh, c, O ) || !StripOrder.Perfect( O ) ) continue;
+				nLegal++;
+				Cur = O;
+				nCur = nD;
+				if( nD < nBest ) nBest = nD;
+				if( nD == 0 ) Hit = O;
+			}
+			StripOrder.Perfect( O0 );
+			sNote = string.Format( "target walk: {0} legal changes, nearest {1}{2}", nLegal, nBest, Hit != null ? ", found" : "" );
+			return Hit;
+		}
+		static long _StepDist( int[] an ) { long n = 0; foreach( int v in an ) n += Math.Min( 1L << 30, Math.Abs( (long)v ) ); return n; }
+		static Func<List<int[]>, int[]> _SpecSteps( StripInvert.SumSpec Sp ) {
+			if( Sp == null ) return null;
+			return O => {
+				float fX = Sp.SX, fY = Sp.SY, fZ = Sp.SZ;
+				foreach( int[] f in O ) foreach( int i in f ) { Vec3? p = Sp.PosOf( i ); if( p == null ) return new[] { 1 << 30, 1 << 30, 1 << 30 }; fX = (float)(fX + p.Value.X); fY = (float)(fY + p.Value.Y); fZ = (float)(fZ + p.Value.Z); }
+				foreach( Vec3 p in Sp.After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+				return new[] { _FSteps( (float)(fX * Sp.Mul ), Sp.Want.X, 0 ), _FSteps( (float)(fY * Sp.Mul ), Sp.Want.Y, 1 ), _FSteps( (float)(fZ * Sp.Mul ), Sp.Want.Z, 2 ) };
+			};
+		}
+		// (signed float steps from want to got: their bits as ordered integers)
+		// (near zero, against the positions' size, a step is that of s_afStepFloor[j]: a coordinate about the origin counts its
+		// steps at the size its sum's rounding has, not the tiny ones of its own value...)
+		static float[] s_afStepFloor = { 0f, 0f, 0f };
+		static void _SetStepFloor( IEnumerable<Vec3> P ) {
+			float[] a = { 0f, 0f, 0f };
+			foreach( Vec3 p in P ) { a[0] = Math.Max( a[0], Math.Abs( p.X ) ); a[1] = Math.Max( a[1], Math.Abs( p.Y ) ); a[2] = Math.Max( a[2], Math.Abs( p.Z ) ); }
+			for( int j = 0; j < 3; j++ ) s_afStepFloor[j] = a[j] / 16f;
+		}
+		static int _FSteps( float fGot, float fWant, int j ) {
+			float fF = s_afStepFloor[j];
+			if( fF > 0 && Math.Abs( fWant ) < fF ) {
+				if( fGot == fWant ) return 0;
+				double fUlp = _Ulp( fF ), fD = Math.Round( ((double)fGot - fWant) / fUlp );
+				if( fD == 0 ) fD = fGot > fWant ? 1 : -1;
+				return (int)Math.Max( int.MinValue + 1, Math.Min( int.MaxValue, fD ) );
+			}
+			return _FSteps( fGot, fWant );
+		}
+		static int _FSteps( float fGot, float fWant ) {
+			int a = BitConverter.ToInt32( BitConverter.GetBytes( fGot ), 0 ), b = BitConverter.ToInt32( BitConverter.GetBytes( fWant ), 0 );
+			if( a < 0 ) a = int.MinValue - a;
+			if( b < 0 ) b = int.MinValue - b;
+			return (int)Math.Max( int.MinValue + 1, Math.Min( int.MaxValue, (long)a - b ) );
+		}
+		static ulong _OrderHash( List<int[]> O ) {
+			ulong h = 1469598103934665603UL;
+			foreach( int[] f in O ) foreach( int v in f ) { h ^= (ulong)(uint)v; h *= 1099511628211UL; }
+			return h;
+		}
+		static ulong _SumKey( float fX, float fY, float fZ ) {
+			return ((ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fX ), 0 ) * 0x9E3779B97F4A7C15UL) ^ ((ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fY ), 0 ) << 21) ^ (ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fZ ), 0 ) * 1099511628211UL;
+		}
+		// (a segment's sphere centre against its corners' sum as the .ape holds them now: as _SegmentSum's Right)
+		static bool _SegSumNow( XbMesh Mesh, int s, ApeSegment Ape ) {
+			List<Vec3> Seq = new List<Vec3>();
+			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+			if( Seq.Count == 0 ) return false;
+			float fR = IntelSse.Rcp( (float)Seq.Count ), fX = 0, fY = 0, fZ = 0;
+			foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
+			return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+		}
+		// A material of several display lists whose sum no one list's other order gives (gom_dspns02 material 1, gormbridge 1,
+		// grdlloadr00 0, ...): pasm adds every corner of its DL containers one after the other (MLMaterial::CalculateBoundingSphere,
+		// each add a float), so each list's order moves the rounding of all that follow.  Each searched list's legal orders near
+		// the one found are gathered (_LegalWalk, one of each distinct end sum; those that keep the list's segment's sum where the
+		// segment has it), and the lists are gone through together, list after list, keeping each distinct running sum once (at
+		// most MtlJointStates).  Written only if the material then comes out right and no segment's sum is lost...
+		public static bool MtlJoint = true;
+#if LMTOOLS
+		static bool _JointDiag = Environment.GetEnvironmentVariable( "UNPASM_JOINTDIAG" ) != null;
+#else
+		static bool _JointDiag = false;
+#endif
+		public static int MtlJointStates = 20000, MtlJointSolved, MtlJointLeft;
+		static bool s_bCollectOnly;
+		static void _MaterialJointPass( XbMesh Mesh ) {
+			foreach( XbMaterial m in Mesh.Materials ) {
+				if( m.Clusters.Count < 2 || _MtlSumRight( Mesh, m, null, null ) != 0 ) continue;
+				Dictionary<XbCluster, List<List<int[]>>> Opts = new Dictionary<XbCluster, List<List<int[]>>>();
+				Dictionary<XbCluster, _Redo> RedoOf = new Dictionary<XbCluster, _Redo>();
+				Dictionary<XbCluster, _SegCtx> CtxOf = new Dictionary<XbCluster, _SegCtx>();
+				bool bKnown = true;
+				foreach( XbCluster c in m.Clusters ) {
+					List<int[]> L = _KnownOrder( Mesh, c );
+					if( L == null ) { bKnown = false; break; }
+					Opts[c] = new List<List<int[]>> { L };
+				}
+				if( !bKnown ) continue;
+				// (the running sum before each list, as the lists stand: each list's walk keys its orders by its own end sum from there)
+				Dictionary<XbCluster, float[]> Start = new Dictionary<XbCluster, float[]>();
+				Dictionary<XbCluster, Vec3[]> AfterOf = new Dictionary<XbCluster, Vec3[]>();
+				for( int k = 0; k < m.Clusters.Count; k++ ) {
+					List<Vec3> A = new List<Vec3>();
+					for( int k2 = k + 1; k2 < m.Clusters.Count; k2++ ) foreach( int[] f in Opts[m.Clusters[k2]][0] ) foreach( int i in f ) A.Add( Mesh.GetVertex( m.Clusters[k2].VB, i ).Pos );
+					AfterOf[m.Clusters[k]] = A.ToArray();
+				}
+				int nAll = 0;
+				foreach( XbCluster c in m.Clusters ) nAll += Opts[c][0].Count * 3;
+				_SetStepFloor( m.Clusters.SelectMany( c => Opts[c][0].SelectMany( f => f ).Select( i => Mesh.GetVertex( c.VB, i ).Pos ) ) );
+				float fInvAll = (float)(1f / (float)nAll);
+				{
+					float fX = 0, fY = 0, fZ = 0;
+					foreach( XbCluster c in m.Clusters ) {
+						Start[c] = new[] { fX, fY, fZ };
+						foreach( int[] f in Opts[c][0] ) foreach( int i in f ) { Vec3 p = Mesh.GetVertex( c.VB, i ).Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					}
+				}
+				List<string> Notes = new List<string>();
+				Dictionary<XbCluster, List<int[]>> TargetOf = new Dictionary<XbCluster, List<int[]>>();
+				foreach( _SegCtx x in _SegCtxs ) {
+					foreach( _Redo r in x.Redos ) {
+						if( !m.Clusters.Contains( r.Cluster ) || RedoOf.ContainsKey( r.Cluster ) ) continue;
+						if( r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0 ) continue;
+						XbCluster c = r.Cluster;
+						int nNum = (int)r.Mtl.NumIndices;
+						bool bNow;
+						Func<List<int[]>, bool> Check = _SegCheck( Mesh, x.Seg, x.Ape, r, out bNow );
+						Func<List<int[]>, int[]> SegSteps = Check != null ? _SpecSteps( _SegCheckSpec ) : null;
+						List<List<int[]>> Cands = Opts[c];
+						float[] afS = Start[c];
+						Func<List<int[]>, ulong> Key = O => {
+							float fX = afS[0], fY = afS[1], fZ = afS[2];
+							foreach( int[] f in O ) foreach( int i in f ) { Vec3 p = Mesh.GetVertex( c.VB, i ).Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							return _SumKey( fX, fY, fZ );
+						};
+						List<int[]> WasOrder;
+						_FinalOrder.TryGetValue( c, out WasOrder );
+						bool bWalked = false;
+						string sNote = "no legal order met";
+						Vec3[] aAfter = AfterOf[c];
+						Vec3 AvgM = m.AveragePos;
+						Func<List<int[]>, int[]> Steps = O => {
+							float fX = afS[0], fY = afS[1], fZ = afS[2];
+							foreach( int[] f in O ) foreach( int i in f ) { Vec3 p = Mesh.GetVertex( c.VB, i ).Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							foreach( Vec3 p in aAfter ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							return new[] { _FSteps( (float)(fX * fInvAll), AvgM.X, 0 ), _FSteps( (float)(fY * fInvAll), AvgM.Y, 1 ), _FSteps( (float)(fZ * fInvAll), AvgM.Z, 2 ) };
+						};
+						_ExtraSum = Order => {
+							if( bWalked ) return StripOrder.Perfect( Order );
+							if( Order.Count * 3 != nNum || !StripOrder.Perfect( Order ) || !_SegCollOrderOk( Mesh, c, Order ) ) return false;
+							bWalked = true;
+							// (from the order the list has now where it is legal, else from this one)
+							List<int[]> From = Cands[0].Count == Order.Count && _SegCollOrderOk( Mesh, c, Cands[0] ) && StripOrder.Perfect( Cands[0] ) ? Cands[0] : Order;
+							if( From != Cands[0] ) Cands.Add( Order.Select( f => (int[])f.Clone() ).ToList() );
+							Cands.AddRange( _LegalWalk( Mesh, c, From, c.ListStart * 7919 + nNum, Key, bNow && Check != null ? Check : null, WalkKeep, out sNote, _JointDiag ? Steps : null ) );
+							// (and one order of this list alone, the others as they are, held to the material's sum and the segment's where it has it)
+							if( TargetWalk ) {
+								string sT;
+								List<int[]> T = _TargetWalk( Mesh, c, From, c.ListStart * 104729 + nNum, O => _StepDist( Steps( O ) ) + (bNow && SegSteps != null ? _StepDist( SegSteps( O ) ) : 0), out sT );
+								if( T != null ) TargetOf[c] = T;
+								sNote += "; " + sT;
+							}
+							return true;
+						};
+						_ExtraSpec = null;
+						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+						s_bMaterialPass = true; s_bCollectOnly = true;
+						_ReorderForStripper( Mesh, c, T2, null, r.InColl );
+						s_bMaterialPass = false; s_bCollectOnly = false;
+						_ExtraSum = null;
+						ApartTris.Clear();
+						if( WasOrder != null ) _FinalOrder[c] = WasOrder; else _FinalOrder.Remove( c );
+						RedoOf[c] = r;
+						CtxOf[c] = x;
+						Notes.Add( "s" + x.Seg + " list at " + c.ListStart + (bNow ? " (segment right)" : "") + ": " + sNote );
+					}
+				}
+				// (the lists together: every distinct running sum after each list, from the orders of that list)
+				int nCount = 0;
+				foreach( XbCluster c in m.Clusters ) nCount += Opts[c][0].Count * 3;
+				float fInv = (float)(1f / (float)nCount);
+				Vec3 Avg = m.AveragePos;
+				List<float[]> States = new List<float[]> { new float[] { 0f, 0f, 0f } };
+				List<List<int[]>> Back = new List<List<int[]>>();
+				int nCapped = 0;
+				for( int k = 0; k < m.Clusters.Count; k++ ) {
+					XbCluster c = m.Clusters[k];
+					Vec3[][] aPos = Opts[c].Select( O => O.SelectMany( f => f ).Select( i => Mesh.GetVertex( c.VB, i ).Pos ).ToArray() ).ToArray();
+					HashSet<ulong> At = new HashSet<ulong>();
+					List<float[]> Next = new List<float[]>();
+					List<int[]> NextBack = new List<int[]>();
+					for( int st = 0; st < States.Count; st++ ) {
+						for( int o = 0; o < aPos.Length; o++ ) {
+							float fX = States[st][0], fY = States[st][1], fZ = States[st][2];
+							foreach( Vec3 p in aPos[o] ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							if( !At.Add( _SumKey( fX, fY, fZ ) ) ) continue;
+							if( Next.Count >= MtlJointStates ) { nCapped++; continue; }
+							Next.Add( new[] { fX, fY, fZ } );
+							NextBack.Add( new[] { st, o } );
+						}
+					}
+					Back.Add( NextBack );
+					States = Next;
+				}
+				int[] anFound = null;
+				for( int st = 0; st < States.Count && anFound == null; st++ ) {
+					if( (float)(States[st][0] * fInv) == Avg.X && (float)(States[st][1] * fInv) == Avg.Y && (float)(States[st][2] * fInv) == Avg.Z ) {
+						anFound = new int[m.Clusters.Count];
+						int cur = st;
+						for( int k = m.Clusters.Count - 1; k >= 0; k-- ) { anFound[k] = Back[k][cur][1]; cur = Back[k][cur][0]; }
+					}
+				}
+				// (none: a list's own order found by the target walk, the first)
+				if( anFound == null ) {
+					foreach( XbCluster c in m.Clusters ) {
+						List<int[]> T;
+						if( !TargetOf.TryGetValue( c, out T ) ) continue;
+						anFound = new int[m.Clusters.Count];
+						anFound[m.Clusters.IndexOf( c )] = Opts[c].Count;
+						Opts[c].Add( T );
+						break;
+					}
+				}
+				bool bDone = false;
+				string sWhy = anFound == null ? "no sum" : "";
+				if( anFound != null ) {
+					// (written out: each list whose order changes, through the stripper's own path with that order forced)
+					Dictionary<_SegCtx, List<uint>> WasIdx = new Dictionary<_SegCtx, List<uint>>();
+					Dictionary<_SegCtx, bool> SegWas = new Dictionary<_SegCtx, bool>();
+					Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>();
+					bool bAll = true;
+					for( int k = 0; k < m.Clusters.Count && bAll; k++ ) {
+						if( anFound[k] == 0 ) continue;
+						XbCluster c = m.Clusters[k];
+						_Redo r;
+						if( !RedoOf.TryGetValue( c, out r ) ) { bAll = false; break; }
+						_SegCtx x = CtxOf[c];
+						if( !WasIdx.ContainsKey( x ) ) { WasIdx[x] = new List<uint>( x.Ape.Indices ); SegWas[x] = _SegSumNow( Mesh, x.Seg, x.Ape ); }
+						List<int[]> WasO;
+						_FinalOrder.TryGetValue( c, out WasO );
+						WasFinal[c] = WasO;
+						int nNum = (int)r.Mtl.NumIndices;
+						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+						_ForceOrder = Opts[c][anFound[k]];
+						bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
+						_ForceOrder = null;
+						ApartTris.Clear();
+						if( !bOK || T2.Count * 3 != nNum ) { bAll = false; sWhy = "not written"; break; }
+						_WriteRedo( x.Ape.Indices, r, T2 );
+						_FinalOrder[c] = Opts[c][anFound[k]];
+					}
+					if( bAll && _MtlSumRight( Mesh, m, null, null ) != 1 ) { bAll = false; sWhy = "written, sum not right"; }
+					if( bAll ) foreach( var kv in SegWas ) if( kv.Value && !_SegSumNow( Mesh, kv.Key.Seg, kv.Key.Ape ) ) { bAll = false; sWhy = "a segment's sum lost (seg " + kv.Key.Seg + ")"; }
+					if( bAll ) bDone = true;
+					else {
+						foreach( var kv in WasIdx ) for( int i = 0; i < kv.Value.Count; i++ ) kv.Key.Ape.Indices[i] = kv.Value[i];
+						foreach( var kv in WasFinal ) { if( kv.Value != null ) _FinalOrder[kv.Key] = kv.Value; else _FinalOrder.Remove( kv.Key ); }
+					}
+				}
+				if( bDone ) MtlJointSolved++; else MtlJointLeft++;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_JOINTDIAG" ) != null ) {
+					Console.WriteLine( "  mtljoint: {0} material {1}: {2} lists, orders each {3}, {4} sums at the end{5}: {6}", Mesh.Name, Mesh.Materials.IndexOf( m ), m.Clusters.Count,
+						string.Join( " ", m.Clusters.Select( c => Opts[c].Count ) ), States.Count, nCapped > 0 ? " (" + nCapped + " over the cap)" : "", bDone ? "put right (" + string.Join( " ", anFound ) + ")" : "left, " + sWhy );
+					foreach( string s in Notes ) Console.WriteLine( "  mtljoint:   {0}", s );
+					// (how far the sums at the end are from the stored average, per axis in its own steps: the nearest)
+					if( !bDone && States.Count > 0 ) {
+						long[] anBest = { long.MaxValue, long.MaxValue, long.MaxValue };
+						float[] afW = { Avg.X, Avg.Y, Avg.Z };
+						foreach( float[] a in States ) for( int j = 0; j < 3; j++ ) {
+							long d = Math.Abs( (long)BitConverter.ToInt32( BitConverter.GetBytes( (float)(a[j] * fInv) ), 0 ) - BitConverter.ToInt32( BitConverter.GetBytes( afW[j] ), 0 ) );
+							if( d < anBest[j] ) anBest[j] = d;
+						}
+						Console.WriteLine( "  mtljoint:   nearest per axis (steps): {0} {1} {2}", anBest[0], anBest[1], anBest[2] );
+					}
+				}
+#endif
+			}
+		}
+
 		// (a display list's corners in the art's order where that is known: as found for the stripper, or the compiled list's
 		// own where pasm did not strip it; null where it is not)
 		static Dictionary<XbCluster, List<int[]>> _FinalOrder = new Dictionary<XbCluster, List<int[]>>();
@@ -2299,7 +2656,6 @@ namespace Unpasm {
 			return null;
 		}
 
-#if LMTOOLS
 		// (an order of a list against the collision data: each face's collision triangle in turn, its first corner, and the order
 		// within each packet; as mesh-a3-mtlnear's _CollOrderOk...)
 		static bool _SegCollOrderOk( XbMesh Mesh, XbCluster Cl, List<int[]> N ) {
@@ -2322,7 +2678,6 @@ namespace Unpasm {
 			}
 			return true;
 		}
-#endif
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
@@ -2631,11 +2986,205 @@ namespace Unpasm {
 					for( int k = 0; k < WasAll.Count; k++ ) Ape.Indices[k] = WasAll[k];
 				}
 			}
+			// (still left: the lists' legal orders walked, all together: _SegWalkJoint)
+			if( SegWalk && _SegWalkJoint( Mesh, s, Ape, Redos, fR, Want, Right ) ) { SegSumSolved++; SegWalkSolved++; return; }
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  segdiag: {0} seg {1}: left; other orders of its lists: {2}", Mesh.Name, s, string.Join( " ", CandOrders.Select( o => o.Count ) ) );
 #endif
 			SegSumLeft++;
 		}
+		// A segment's sum that neither one list's order nor the orders the searches met together give (gowr4hall01, wewk_arch):
+		// each searched list's legal orders near the one it has (_LegalWalk: one of each distinct running sum of the segment, of
+		// those that keep the list's own material's sum where the material has it), and the segment's materials gone through
+		// together in their order, keeping each distinct running sum once (at most MtlJointStates).  Written only if the
+		// segment then comes out right and no material's sum is lost...
+		public static bool SegWalk = false;		// (off: r27 put 3 segments right and lost their materials; --segwalk)
+		public static int SegWalkSolved;
+		static bool _SegWalkJoint( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos, float fR, Vec3 Want, Func<bool> Right ) {
+			int nM = Ape.Materials.Count;
+			List<Vec3[]>[] Opt = new List<Vec3[]>[nM];
+			List<List<int[]>>[] OptOrder = new List<List<int[]>>[nM];
+			_Redo[] aRedo = new _Redo[nM];
+			float[][] afStart = new float[nM][];
+			{
+				float fX = 0, fY = 0, fZ = 0;
+				for( int k = 0; k < nM; k++ ) {
+					List<Vec3> Seq = new List<Vec3>();
+					_MtlCorners( Ape, Ape.Materials[k], Seq );
+					Opt[k] = new List<Vec3[]> { Seq.ToArray() };
+					OptOrder[k] = new List<List<int[]>> { null };
+					afStart[k] = new[] { fX, fY, fZ };
+					foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+				}
+			}
+			_SetStepFloor( Opt.SelectMany( o => o[0] ) );
+			List<string> Notes = new List<string>();
+			List<int[]> TargetOf2 = null;
+			int nTargetAt = -1;
+			foreach( _Redo r in Redos ) {
+				int nAt = Ape.Materials.IndexOf( r.Mtl );
+				if( nAt < 0 || aRedo[nAt] != null || (TwoSidedSegSum && r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0) ) continue;
+				XbCluster c = r.Cluster;
+				int nNum = (int)r.Mtl.NumIndices;
+				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
+				List<int[]> VBT = Mesh.Triangles( c );
+				if( Mesh.Bones.Count > 0 ) {
+					if( VBT.Count != r.Orig.Count ) continue;
+					for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
+				} else {
+					foreach( int[] f in VBT ) foreach( int i in f ) if( !Pos.ContainsKey( i ) ) Pos[i] = Mesh.GetVertex( c.VB, i ).Pos;
+				}
+				float[] afS = afStart[nAt];
+				List<Vec3> SegAfter = new List<Vec3>();
+				for( int k = nAt + 1; k < nM; k++ ) SegAfter.AddRange( Opt[k][0] );
+				Func<List<int[]>, int[]> Steps = O => {
+					float fX = afS[0], fY = afS[1], fZ = afS[2];
+					foreach( int[] f in O ) foreach( int i in f ) { Vec3 p; if( !Pos.TryGetValue( i, out p ) ) return new[] { 0x7fffffff, 0x7fffffff, 0x7fffffff }; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					foreach( Vec3 p in SegAfter ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					return new[] { _FSteps( (float)(fX * fR), Want.X, 0 ), _FSteps( (float)(fY * fR), Want.Y, 1 ), _FSteps( (float)(fZ * fR), Want.Z, 2 ) };
+				};
+				Func<List<int[]>, ulong> Key = O => {
+					float fX = afS[0], fY = afS[1], fZ = afS[2];
+					foreach( int[] f in O ) foreach( int i in f ) { Vec3 p; if( !Pos.TryGetValue( i, out p ) ) return 0; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+					return _SumKey( fX, fY, fZ );
+				};
+				XbMaterial MtlOf = Mesh.Materials.FirstOrDefault( m => m.Clusters.Contains( c ) );
+				Func<List<int[]>, bool> Keep = null;
+				// (a list whose material's sum our arithmetic does not give now is not touched: pasm may have it right from this
+				// order by a rule not modelled here, and r27 lost gowr4hall01's, gomp04hil1b's and goss_tier's so)
+				int nMtlNow = MtlOf == null ? -1 : _MtlSumRight( Mesh, MtlOf, null, null );
+				if( nMtlNow != 1 && nMtlNow != 2 ) { Notes.Add( "mtl " + nAt + " list at " + c.ListStart + ": not walked, its material's sum not given now (" + nMtlNow + ")" ); continue; }
+				if( nMtlNow == 1 ) Keep = O => _MtlSumRight( Mesh, MtlOf, c, O ) == 1;
+#if LMTOOLS
+				if( _JointDiag ) { MtlSumDiag = true; int nW = MtlOf == null ? -9 : _MtlSumRight( Mesh, MtlOf, null, null ); MtlSumDiag = false; Console.WriteLine( "  segwalk:   mtl {0}: material {1} of {2} lists, its sum now {3}, known order {4}", nAt, MtlOf == null ? -1 : Mesh.Materials.IndexOf( MtlOf ), MtlOf == null ? 0 : MtlOf.Clusters.Count, nW, _KnownOrder( Mesh, c ) == null ? "none" : "yes" ); }
+#endif
+				List<List<int[]>> Found = new List<List<int[]>>();
+				List<int[]> TFound = null;
+				List<int[]> WasOrder;
+				_FinalOrder.TryGetValue( c, out WasOrder );
+				bool bWalked = false;
+				string sNote = "no legal order met";
+				_ExtraSum = Order => {
+					if( bWalked ) return StripOrder.Perfect( Order );
+					if( Order.Count * 3 != nNum || !StripOrder.Perfect( Order ) || !_SegCollOrderOk( Mesh, c, Order ) ) return false;
+					bWalked = true;
+					List<int[]> Now = _KnownOrder( Mesh, c );
+					List<int[]> From = Now != null && Now.Count == Order.Count && _SegCollOrderOk( Mesh, c, Now ) && StripOrder.Perfect( Now ) ? Now : Order;
+					if( From != Now && (Keep == null || Keep( Order )) ) Found.Add( Order.Select( f => (int[])f.Clone() ).ToList() );
+					Found.AddRange( _LegalWalk( Mesh, c, From, c.ListStart * 7919 + nNum, Key, Keep, WalkKeep, out sNote, _JointDiag ? Steps : null ) );
+					if( TargetWalk ) {
+						string sT;
+						TFound = _TargetWalk( Mesh, c, From, c.ListStart * 104729 + nNum, O => _StepDist( Steps( O ) ) + (Keep != null && !Keep( O ) ? 1L << 20 : 0), out sT );
+						sNote += "; " + sT;
+					}
+					return true;
+				};
+				_ExtraSpec = null;
+				List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+				s_bCollectOnly = true;
+				_ReorderForStripper( Mesh, c, T2, null, r.InColl );
+				s_bCollectOnly = false;
+				_ExtraSum = null;
+				ApartTris.Clear();
+				if( WasOrder != null ) _FinalOrder[c] = WasOrder; else _FinalOrder.Remove( c );
+				if( TFound != null && TargetOf2 == null ) { TargetOf2 = TFound; nTargetAt = nAt; }
+				Notes.Add( "mtl " + nAt + " list at " + c.ListStart + (Keep != null ? " (material right)" : "") + ": " + sNote );
+				aRedo[nAt] = r;
+				foreach( List<int[]> O in Found ) {
+					Vec3[] a = new Vec3[O.Count * 3];
+					int n = 0;
+					bool bOK = true;
+					foreach( int[] f in O ) foreach( int i in f ) { Vec3 p; if( !Pos.TryGetValue( i, out p ) ) bOK = false; a[n++] = p; }
+					if( !bOK ) continue;
+					Opt[nAt].Add( a );
+					OptOrder[nAt].Add( O );
+				}
+			}
+			// (the materials together, in the segment's order: every distinct running sum)
+			List<float[]> States = new List<float[]> { new float[] { 0f, 0f, 0f } };
+			List<List<int[]>> Back = new List<List<int[]>>();
+			int nCapped = 0;
+			for( int k = 0; k < nM; k++ ) {
+				HashSet<ulong> At = new HashSet<ulong>();
+				List<float[]> Next = new List<float[]>();
+				List<int[]> NextBack = new List<int[]>();
+				for( int st = 0; st < States.Count; st++ ) {
+					for( int o = 0; o < Opt[k].Count; o++ ) {
+						float fX = States[st][0], fY = States[st][1], fZ = States[st][2];
+						foreach( Vec3 p in Opt[k][o] ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+						if( !At.Add( _SumKey( fX, fY, fZ ) ) ) continue;
+						if( Next.Count >= MtlJointStates ) { nCapped++; continue; }
+						Next.Add( new[] { fX, fY, fZ } );
+						NextBack.Add( new[] { st, o } );
+					}
+				}
+				Back.Add( NextBack );
+				States = Next;
+			}
+			int[] anFound = null;
+			for( int st = 0; st < States.Count && anFound == null; st++ ) {
+				if( (float)(States[st][0] * fR) == Want.X && (float)(States[st][1] * fR) == Want.Y && (float)(States[st][2] * fR) == Want.Z ) {
+					anFound = new int[nM];
+					int cur = st;
+					for( int k = nM - 1; k >= 0; k-- ) { anFound[k] = Back[k][cur][1]; cur = Back[k][cur][0]; }
+				}
+			}
+			if( anFound == null && TargetOf2 != null ) {
+				anFound = new int[nM];
+				anFound[nTargetAt] = OptOrder[nTargetAt].Count;
+				OptOrder[nTargetAt].Add( TargetOf2 );
+			}
+			bool bDone = false;
+			string sWhy = anFound == null ? "no sum" : "";
+			if( anFound != null ) {
+				List<uint> WasAll = new List<uint>( Ape.Indices );
+				Dictionary<XbMaterial, bool> MtlWas = new Dictionary<XbMaterial, bool>();
+				Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>();
+				bool bAll = true;
+				for( int k = 0; k < nM && bAll; k++ ) {
+					if( anFound[k] == 0 ) continue;
+					_Redo r = aRedo[k];
+					XbCluster c = r.Cluster;
+					XbMaterial MtlOf = Mesh.Materials.FirstOrDefault( m => m.Clusters.Contains( c ) );
+					if( MtlOf != null && !MtlWas.ContainsKey( MtlOf ) ) MtlWas[MtlOf] = _MtlSumRight( Mesh, MtlOf, null, null ) == 1;
+					List<int[]> WasO;
+					_FinalOrder.TryGetValue( c, out WasO );
+					WasFinal[c] = WasO;
+					List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+					_ForceOrder = OptOrder[k][anFound[k]];
+					bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
+					_ForceOrder = null;
+					ApartTris.Clear();
+					if( !bOK || T2.Count * 3 != (int)r.Mtl.NumIndices ) { bAll = false; sWhy = "not written"; break; }
+					_WriteRedo( Ape.Indices, r, T2 );
+				}
+				if( bAll && !Right() ) { bAll = false; sWhy = "written, sum not right"; }
+				if( bAll ) foreach( var kv in MtlWas ) if( kv.Value && _MtlSumRight( Mesh, kv.Key, null, null ) != 1 ) { bAll = false; sWhy = "a material's sum lost (" + Mesh.Materials.IndexOf( kv.Key ) + ")"; }
+				if( bAll ) bDone = true;
+				else {
+					for( int k = 0; k < WasAll.Count; k++ ) Ape.Indices[k] = WasAll[k];
+					foreach( var kv in WasFinal ) { if( kv.Value != null ) _FinalOrder[kv.Key] = kv.Value; else _FinalOrder.Remove( kv.Key ); }
+				}
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_JOINTDIAG" ) != null ) {
+				Console.WriteLine( "  segwalk: {0} seg {1}: {2} materials, orders each {3}, {4} sums at the end{5}: {6}", Mesh.Name, s, nM, string.Join( " ", Opt.Select( o => o.Count ) ), States.Count,
+					nCapped > 0 ? " (" + nCapped + " over the cap)" : "", bDone ? "put right (" + string.Join( " ", anFound ) + ")" : "left, " + sWhy );
+				foreach( string sN in Notes ) Console.WriteLine( "  segwalk:   {0}", sN );
+				if( !bDone && States.Count > 0 ) {
+					long[] anBest = { long.MaxValue, long.MaxValue, long.MaxValue };
+					float[] afW = { Want.X, Want.Y, Want.Z };
+					foreach( float[] a in States ) for( int j = 0; j < 3; j++ ) {
+						long d = Math.Abs( (long)BitConverter.ToInt32( BitConverter.GetBytes( (float)(a[j] * fR) ), 0 ) - BitConverter.ToInt32( BitConverter.GetBytes( afW[j] ), 0 ) );
+						if( d < anBest[j] ) anBest[j] = d;
+					}
+					Console.WriteLine( "  segwalk:   nearest per axis (steps): {0} {1} {2}", anBest[0], anBest[1], anBest[2] );
+				}
+			}
+#endif
+			return bDone;
+		}
+
 		public static bool JointSegSum = true, NoDrawSegSum = true, SampleSum = true, SegSumGuard = true, SegSumExactBox = true, NoDrawAlone = true;
 		static Dictionary<ApeMaterial, long[]> _NoDrawPackets = new Dictionary<ApeMaterial, long[]>();
 		public static int JointCands = 64, JointCombos = 300000, SegSumJoint;
@@ -3034,9 +3583,9 @@ namespace Unpasm {
 				}
 			}
 			if( _ExtraSum != null ) {
-				// (and the segment's: _SegmentSum)
+				// (and the segment's: _SegmentSum; _MaterialJointPass's collector alone)
 				Func<List<int[]>, bool> Own = Sum, Extra = _ExtraSum;
-				Sum = Order => (Own == null || Own( Order )) && Extra( Order );
+				Sum = s_bCollectOnly ? Extra : (Order => (Own == null || Own( Order )) && Extra( Order ));
 			}
 			// (for StripInvert: the compiled strips' indices; and the first vertex this list brought into its VB: pasm numbered a VB's
 			// vertices list after list, so it is past every vertex of the lists that end lower)

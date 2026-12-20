@@ -5124,6 +5124,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--nounitnormals" ) { PasmNormal.PreferUnit = false; continue; }		// (the first model normal found that compiles the same, whatever its length)
 				if( asArgs[i] == "--noexactsolve" ) { Decompile.ExactSolve = false; continue; }
+				if( asArgs[i] == "--noskelcorner" ) { StripOrder.SkelCorner = false; continue; }
 				if( asArgs[i] == "--noorphanpartners" ) { Decompile.OrphanPartners = false; continue; }
 				if( asArgs[i] == "--noorphanascend" ) { Decompile.OrphanAscend = false; continue; }
 				if( asArgs[i] == "--noorphansplice" ) { Decompile.OrphanSplice = false; continue; }

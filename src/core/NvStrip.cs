@@ -34,6 +34,7 @@ namespace Unpasm {
 		static bool s_bInvertDup;
 		public static int LoOverride = -1;
 		public static bool UseInvert = true;
+		public static bool SkelCorner = true;		// (the first-use skeleton takes a face that can go from its collision corner over an earlier one that can't; --noskelcorner)...
 		public static int InvertBudget = 1500;
 		public static string InvertNote = "";
 
@@ -185,24 +186,34 @@ namespace Unpasm {
 			foreach( int v in Own ) {
 				if( Seen.Contains( v ) ) continue;
 				int[] Pick = null;
-				int nPick = -1;
+				int nPick = -1, nPickScore = -1;
 				for( int t = 0; t < Left.Count; t++ ) {
 					int[] f = Faces[Left[t]];
 					if( Array.IndexOf( f, v ) < 0 ) continue;
-					// (of several that can, the first as compiled; with collision data, one that none of the others goes before in its packet)
-					if( Pick != null && (aInfo == null || aInfo[Left[t]] == null || aInfo[Left[nPick]] == null || aInfo[Left[t]][0] != aInfo[Left[nPick]][0] || aInfo[Left[t]][1] > aInfo[Left[nPick]][1]) ) continue;
-					int[] Was = Pick;
-					Pick = null;
+					// (of several that can, the first as compiled; with collision data, one that none of the others goes before in its packet.
+					// SkelCorner: before that, one that no face left with a vertex still to come goes before in its packet, then one that can go from its collision
+					// triangle's first corner)...
+					int[] Inf = aInfo != null ? aInfo[Left[t]] : null;
+					int[] g = null;
+					bool bCorner = false;
 					for( int r = 0; r < 3; r++ ) {
-						int[] g = { f[r], f[(r + 1) % 3], f[(r + 2) % 3] };
-						List<int> New = g.Where( i => i >= nLo && !Seen.Contains( i ) ).Distinct().ToList();
+						int[] h = { f[r], f[(r + 1) % 3], f[(r + 2) % 3] };
+						List<int> New = h.Where( i => i >= nLo && !Seen.Contains( i ) ).Distinct().ToList();
 						bool bOK = New.Count > 0 && New[0] == v;
 						for( int k = 1; k < New.Count; k++ ) if( New[k] != New[k - 1] + 1 ) bOK = false;
 						if( !bOK ) continue;
-						if( Pick == null ) { Pick = g; nPick = t; }
-						if( aInfo != null && aInfo[Left[t]] != null && g[0] == aInfo[Left[t]][2] ) Pick = g;
+						if( g == null ) g = h;
+						if( Inf != null && h[0] == Inf[2] ) { g = h; bCorner = true; }
 					}
-					if( Pick == null ) Pick = Was;
+					if( g == null ) continue;
+					int nScore = 0;
+					if( SkelCorner && Inf != null ) {
+						bool bBlocked = false;
+						foreach( int u in Left ) if( u != Left[t] && aInfo[u] != null && aInfo[u][0] == Inf[0] && aInfo[u][1] < Inf[1] && Faces[u].Any( i => i >= nLo && !Seen.Contains( i ) ) ) { bBlocked = true; break; }
+						nScore = (bBlocked ? 0 : 2) + (bCorner ? 1 : 0);
+					}
+					bool bEarlier = Pick != null && Inf != null && aInfo[Left[nPick]] != null && Inf[0] == aInfo[Left[nPick]][0] && Inf[1] < aInfo[Left[nPick]][1];
+					if( Pick == null || nScore > nPickScore || (nScore == nPickScore && bEarlier) ) { Pick = g; nPick = t; nPickScore = nScore; }
 				}
 				if( Pick == null ) return null;
 				Ids.Add( Left[nPick] );

@@ -286,26 +286,138 @@ namespace Unpasm {
 			return bNew;
 		}
 		int[][] ListPred;
-		int ListOdd;
+		int ListOdd, ListHidden;
+		// A swap's "fake" degenerate face (nv0, nv1, nv0) in a small strip goes through RemoveSmallStrips like any other: it is
+		// taken, its vertices go into the cache, and GenerateStrips leaves it out of the list.  So a compiled list can take a face
+		// of fewer hits than a later one.  With HiddenSwap, such lists get the fewest hidden (a, b, a) faces, on edges of nearby
+		// list faces, that make the order right, and the faces' ties are read with them in the cache...
+		public static bool HiddenSwap = true;
+		public static int HiddenMax = 6, HiddenWin = 16;
+		// (from the cache before face nStart (Start, or empty), with aHid[i]: hidden (a, b) taken before face i: of faces nFrom to
+		// nTo, the later faces, up to nGTo, of more hits than the one taken (or than a hidden one); P: the ties.  Snap: the cache
+		// before each face, kept)...
+		int _ListCheck( List<int[]>[] aHid, int nFrom, int nTo, int nGTo, List<int>[] P, int[] Start, int nStart, int[][] Snap ) {
+			int nC = StripSim.CacheSize;
+			int[] Cache = Start != null ? (int[])Start.Clone() : Enumerable.Repeat( -1, nC ).ToArray();
+			nGTo = Math.Min( nGTo, NList - 1 );
+			int nOdd = 0;
+			for( int i = nStart; i < NList && i <= nTo; i++ ) {
+				if( Snap != null ) Snap[i] = (int[])Cache.Clone();
+				if( aHid != null && aHid[i] != null ) {
+					foreach( int[] e in aHid[i] ) {
+						if( i >= nFrom ) {
+							int hh = (Array.IndexOf( Cache, e[0] ) >= 0 ? 2 : 0) + (Array.IndexOf( Cache, e[1] ) >= 0 ? 1 : 0);
+							for( int g = i; g <= nGTo; g++ ) if( _Hits( Cache, FS[g] ) > hh ) { nOdd++; break; }
+						}
+						_CacheAdd( Cache, e[0] ); _CacheAdd( Cache, e[1] );
+					}
+				}
+				if( i >= nFrom ) {
+					int h = _Hits( Cache, FS[i] );
+					for( int g = i + 1; g <= nGTo; g++ ) {
+						int hg = _Hits( Cache, FS[g] );
+						if( hg == h ) { if( P != null ) P[g].Add( i ); }
+						else if( hg > h ) nOdd++;
+					}
+				}
+				foreach( int v in FS[i] ) _CacheAdd( Cache, v );
+			}
+			return nOdd;
+		}
+		static int _Hits( int[] Cache, int[] f ) {
+			int n = 0;
+			foreach( int v in f ) if( Array.IndexOf( Cache, v ) >= 0 ) n++;
+			return n;
+		}
+		static void _CacheAdd( int[] Cache, int v ) {
+			if( Array.IndexOf( Cache, v ) >= 0 ) return;
+			for( int k = Cache.Length - 2; k >= 0; k-- ) Cache[k + 1] = Cache[k];
+			Cache[0] = v;
+		}
 		void _ListOrder() {
 			ListPred = new int[NList][];
 			List<int>[] P = new List<int>[NList];
 			for( int i = 0; i < NList; i++ ) P[i] = new List<int>();
-			int[] Cache = Enumerable.Repeat( -1, StripSim.CacheSize ).ToArray();
-			Func<int, int> Hits = id => { int n = 0; foreach( int v in FS[id] ) if( Array.IndexOf( Cache, v ) >= 0 ) n++; return n; };
-			for( int i = 0; i < NList; i++ ) {
-				int h = Hits( i );
-				for( int g = i + 1; g < NList; g++ ) {
-					int hg = Hits( g );
-					if( hg == h ) P[g].Add( i );
-					else if( hg > h ) ListOdd++;
+			List<int[]>[] aHid = null;
+			int[][] Snap = new int[NList][];
+			ListOdd = _ListCheck( null, 0, NList, NList, null, null, 0, null );
+			if( HiddenSwap && ListOdd > 0 ) {
+				aHid = new List<int[]>[NList];
+				int nFrom = 0;
+				List<List<int[]>> Alts = new List<List<int[]>>();		// (by hidden face taken: every (k, a, b) as good as it)
+				for( int nTry = 0; nTry < HiddenMax; nTry++ ) {
+					// (the first face taken while a later one had more hits; the cache before each face, as things stand)
+					_ListCheck( aHid, NList, NList, NList, null, null, 0, Snap );
+					int nBad = -1;
+					for( int i = nFrom; i < NList && nBad < 0; i++ ) if( _ListCheck( aHid, i, i, NList, null, Snap[i], i, null ) > 0 ) nBad = i;
+					if( nBad < 0 ) break;
+					int nBestOdd = int.MaxValue, nBestK = -1;
+					int[] BestE = null;
+					List<int[]> Alt = new List<int[]>();
+					int nLoK = Math.Max( nFrom, nBad - HiddenWin );
+					int nTo = Math.Min( NList - 1, nBad + HiddenWin * 2 ), nGTo = nTo + HiddenWin * 2;
+					for( int k = nBad; k >= nLoK; k-- ) {
+						HashSet<long> Tried = new HashSet<long>();
+						if( aHid[k] == null ) aHid[k] = new List<int[]>();
+						for( int j = Math.Max( 0, k - HiddenWin ); j < NList && j <= k + HiddenWin; j++ ) {
+							for( int c = 0; c < 3; c++ ) {
+								for( int d = 0; d < 2; d++ ) {
+									int a = FS[j][c], b = FS[j][(c + 1) % 3];
+									if( d == 1 ) { int t = a; a = b; b = t; }
+									if( !Tried.Add( ((long)a << 32) | (uint)b ) ) continue;
+									aHid[k].Add( new[] { a, b } );
+									int nOdd = _ListCheck( aHid, k, nTo, nGTo, null, Snap[k], k, null );
+									aHid[k].RemoveAt( aHid[k].Count - 1 );
+									if( nOdd < nBestOdd ) { nBestOdd = nOdd; nBestK = k; BestE = new[] { a, b }; Alt.Clear(); }
+									if( nOdd == nBestOdd ) Alt.Add( new[] { k, a, b } );
+								}
+							}
+						}
+					}
+					if( BestE == null ) break;
+					// (taken only if it puts the first wrong face right)
+					aHid[nBestK].Add( BestE );
+					_ListCheck( aHid, NList, NList, NList, null, null, 0, Snap );
+					if( _ListCheck( aHid, nBad, nBad, NList, null, Snap[nBad], nBad, null ) > 0 ) { aHid[nBestK].RemoveAt( aHid[nBestK].Count - 1 ); break; }
+					ListHidden++;
+					Alts.Add( Alt );
+					nFrom = nBestK;
 				}
-				foreach( int v in FS[i] ) {
-					if( Array.IndexOf( Cache, v ) >= 0 ) continue;
-					for( int k = StripSim.CacheSize - 2; k >= 0; k-- ) Cache[k + 1] = Cache[k];
-					Cache[0] = v;
+				if( _ListCheck( aHid, 0, NList, NList, null, null, 0, null ) >= ListOdd ) { aHid = null; ListHidden = 0; }
+				else {
+					// (where a hidden face went, and which edge, is not known for sure: only the ties every placement as good as the
+					// one taken agrees on are kept)
+					_ListCheck( aHid, 0, NList, NList, P, null, 0, null );
+					HashSet<long> Keep = new HashSet<long>();
+					for( int g = 0; g < NList; g++ ) foreach( int q in P[g] ) Keep.Add( ((long)g << 32) | (uint)q );
+					int nAt = 0;
+					for( int k = 0; k < NList; k++ ) {
+						if( aHid[k] == null ) continue;
+						for( int x = 0; x < aHid[k].Count; x++, nAt++ ) {
+							int[] Was = aHid[k][x];
+							aHid[k].RemoveAt( x );
+							foreach( int[] alt in Alts[nAt] ) {
+								if( aHid[alt[0]] == null ) aHid[alt[0]] = new List<int[]>();
+								int nIns = alt[0] == k ? x : aHid[alt[0]].Count;
+								aHid[alt[0]].Insert( nIns, new[] { alt[1], alt[2] } );
+								List<int>[] Q = new List<int>[NList];
+								for( int i = 0; i < NList; i++ ) Q[i] = new List<int>();
+								if( _ListCheck( aHid, 0, NList, NList, Q, null, 0, null ) == 0 ) {
+									HashSet<long> Has = new HashSet<long>();
+									for( int g = 0; g < NList; g++ ) foreach( int q in Q[g] ) Has.Add( ((long)g << 32) | (uint)q );
+									Keep.IntersectWith( Has );
+								}
+								aHid[alt[0]].RemoveAt( nIns );
+							}
+							aHid[k].Insert( x, Was );
+						}
+					}
+					for( int g = 0; g < NList; g++ ) P[g].RemoveAll( q => !Keep.Contains( ((long)g << 32) | (uint)q ) );
+					for( int i = 0; i < NList; i++ ) ListPred[i] = P[i].ToArray();
+					return;
 				}
 			}
+			_ListCheck( aHid, 0, NList, NList, P, null, 0, null );
 			for( int i = 0; i < NList; i++ ) ListPred[i] = P[i].ToArray();
 		}
 
@@ -903,7 +1015,7 @@ namespace Unpasm {
 			}
 			nBudget = nBudgetAll;
 			Note = string.Format( "{0} after {1} runs (first orders{3}): {2}", Cur.Solved ? "solved" : "left", nEvals, Cur.Solved ? "" : Cur.Bad > Cur.Rounds ? "every round right, " + Cur.Sub + " of the output's " + (TStrips.Count + NList) + " places" : "round " + Cur.Bad + " of " + Cur.Rounds + " wrong", First )
-				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken)" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "");
+				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken" + (ListHidden > 0 ? ", " + ListHidden + " hidden swap faces read" : "") + ")" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "");
 			if( !Cur.Solved ) return null;
 			LastOrd = Ord; LastRot = Rot;
 			List<int[]> Out = _Out( Ord, Rot );

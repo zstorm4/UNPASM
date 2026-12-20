@@ -30,6 +30,7 @@ namespace Unpasm {
 	static class SphereFit {
 		public static bool On = true;
 		public static int Reach = 3;					// (float steps each way, each axis)
+		public static int BoxInward = 4096;		// (header box: model-space steps in from a side tried for a vertex beyond it; 0: off)
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
 		public static int Tries = 60000;				// (moves of the search for the average)
 		public static bool PairMoves = true;			// (where single moves leave the sum, a second search moving two vertices at once every other try: --nopairmoves)
@@ -190,11 +191,19 @@ namespace Unpasm {
 					float[] p = g.P[i];
 					float[] Best = null; int nBest = int.MaxValue;
 					int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
-					for( int d0 = (bInside ? -Reach : 0); d0 <= (bInside ? Reach : 0); d0++ ) for( int d1 = -Reach; d1 <= Reach; d1++ ) for( int d2 = -Reach; d2 <= Reach; d2++ ) {
-						int nD = Math.Abs( d0 ) + Math.Abs( d1 ) + Math.Abs( d2 );
+					// (inside: a few steps round where it is; else, BoxInward, from the side inward: where the coordinate is near
+					// zero against the bone's translation, one bone-space float spans many model-space steps: gocff_crte's min y)
+					List<float> Vals = new List<float>();
+					if( !bInside ) Vals.Add( fWant );
+					else {
+						for( int d0 = -Reach; d0 <= Reach; d0++ ) Vals.Add( _Step( p[j], d0 ) );
+						if( BoxInward > 0 ) for( int e = 0; e <= BoxInward; e++ ) Vals.Add( _Step( fWant, bMin ? e : -e ) );
+					}
+					for( int nV = 0; nV < Vals.Count; nV++ ) for( int d1 = -Reach; d1 <= Reach; d1++ ) for( int d2 = -Reach; d2 <= Reach; d2++ ) {
+						int nD = (bInside ? (nV <= 2 * Reach ? Math.Abs( nV - Reach ) : Reach + 1 + nV) : 0) + Math.Abs( d1 ) + Math.Abs( d2 );
 						if( nD >= nBest ) continue;
 						float[] q = new float[3];
-						q[j] = bInside ? _Step( p[j], d0 ) : fWant; q[j1] = _Step( p[j1], d1 ); q[j2] = _Step( p[j2], d2 );
+						q[j] = Vals[nV]; q[j1] = _Step( p[j1], d1 ); q[j2] = _Step( p[j2], d2 );
 						if( bInside && (bMin ? q[j] < fWant : q[j] > fWant) ) continue;
 						if( q[j1] < _afBoxMin[j1] || q[j1] > _afBoxMax[j1] || q[j2] < _afBoxMin[j2] || q[j2] > _afBoxMax[j2] ) continue;
 						if( (p[j1] == _afBoxMin[j1] || p[j1] == _afBoxMax[j1]) && q[j1] != p[j1] ) continue;

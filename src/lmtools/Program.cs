@@ -3062,6 +3062,39 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "apeext": {
+					// The corners of an .ape's triangles nearest one side of its box: apeext <ape> <axis 0-2> <min|max> [count]:
+					// value (R), float steps from the extreme, segment, material, flags, collision, triangle, zero area or not...
+					ApeFile F = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					int nAx = int.Parse( asArgs[2] );
+					bool bMin = asArgs[3] == "min";
+					int nShow = asArgs.Length > 4 ? int.Parse( asArgs[4] ) : 12;
+					List<Tuple<float, string>> All = new List<Tuple<float, string>>();
+					Func<Vec3, float> Ax = p => nAx == 0 ? p.X : nAx == 1 ? p.Y : p.Z;
+					for( int s = 0; s < F.Segments.Count; s++ ) {
+						ApeSegment Seg = F.Segments[s];
+						for( int i = 0; i < Seg.Materials.Count; i++ ) {
+							ApeMaterial m = Seg.Materials[i];
+							for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+								Vec3 a = Seg.Verts[(int)Seg.Indices[(int)k]].Pos, b = Seg.Verts[(int)Seg.Indices[(int)k + 1]].Pos, c = Seg.Verts[(int)Seg.Indices[(int)k + 2]].Pos;
+								double ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z, vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+								double cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+								double fArea = Math.Sqrt( cx * cx + cy * cy + cz * cz ) * 0.5;
+								for( int j = 0; j < 3; j++ ) {
+									int nV = (int)Seg.Indices[(int)k + j];
+									All.Add( Tuple.Create( Ax( Seg.Verts[nV].Pos ), string.Format( "seg {0} mtl {1} (flags 0x{2:x} coll 0x{3:x}) tri {4} corner {5} vert {6} area {7:R}", s, i, m.Flags, m.Commands.CollMask, (k - m.FirstIndex) / 3, j, nV, fArea ) ) );
+								}
+							}
+						}
+					}
+					All = (bMin ? All.OrderBy( t => t.Item1 ) : All.OrderByDescending( t => t.Item1 )).ToList();
+					float fEnd = All[0].Item1;
+					foreach( var t in All.Take( nShow ) ) {
+						int nSteps = BitConverter.ToInt32( BitConverter.GetBytes( t.Item1 ), 0 ) - BitConverter.ToInt32( BitConverter.GetBytes( fEnd ), 0 );
+						Console.WriteLine( "{0:R}\t{1}\t{2}", t.Item1, nSteps, t.Item2 );
+					}
+					return 0;
+				}
 				case "mtlbox": {
 					// The materials of a decompiled .wld / .ape with triangles in a box (x0 y0 z0 x1 y1 z1): segment, index,
 					// shader, layers used, textures, triangles inside...
@@ -4899,6 +4932,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
+				if( asArgs[i] == "--noboxinward" ) { SphereFit.BoxInward = 0; continue; }		// (header box: a vertex beyond a side moved a few steps only, as o20)...
 				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }

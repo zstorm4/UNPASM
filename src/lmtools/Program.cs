@@ -626,6 +626,18 @@ namespace Unpasm {
 							if( !bC || !bR ) {
 								bAll = false;
 								if( bDiag ) Console.WriteLine( "  {0} seg {1} ({2} corners, {3}): centre steps {4} {5} {6} radius steps {7} (emulated {8:R} compiled {9:R})", sName, nSeg, Corners.Count, bBox ? "box" : "average", Steps( c.X, w.Pos.X ), Steps( c.Y, w.Pos.Y ), Steps( c.Z, w.Pos.Z ), Steps( fR, w.Radius ), fR, w.Radius );
+								if( bDiag && bBox ) {
+									// (the box's sides on each axis off, and other ways to their middle: hi - d, (lo + hi) * 0.5 in floats, exact)
+									Vec3 bc; float fBoxR; Vec3 Mn, Mx;
+									PasmSphere.Box( Corners, out bc, out fBoxR, out Mn, out Mx );
+									float[] lo = { Mn.X, Mn.Y, Mn.Z }, hi = { Mx.X, Mx.Y, Mx.Z }, cw = { w.Pos.X, w.Pos.Y, w.Pos.Z }, ce = { bc.X, bc.Y, bc.Z };
+									for( int j = 0; j < 3; j++ ) {
+										if( ce[j] == cw[j] ) continue;
+										float d = (float)((float)(hi[j] - lo[j]) * 0.5f);
+										float a1 = (float)(hi[j] - d), a2 = (float)((float)(lo[j] + hi[j]) * 0.5f), a3 = (float)(((double)lo[j] + hi[j]) * 0.5);
+										Console.WriteLine( "    axis {0}: lo {1:R} hi {2:R}; centre {3:R} want {4:R}; hi-d {5}, (lo+hi)*0.5f {6}, exact {7}", j, lo[j], hi[j], ce[j], cw[j], Steps( a1, cw[j] ), Steps( a2, cw[j] ), Steps( a3, cw[j] ) );
+									}
+								}
 							}
 							XbSeg XS = m.Segs[nSeg];
 							if( XS.BoneMtxCount != 1 || XS.BoneMtxIndex[0] >= m.Bones.Count ) continue;
@@ -4966,6 +4978,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nowidecands" ) { SphereFit.WideMax = 0; continue; }		// (a segment SphereFit leaves not tried again with wide candidates)...
 				if( asArgs[i] == "--noboxinward" ) { SphereFit.BoxInward = 0; continue; }		// (header box: a vertex beyond a side moved a few steps only, as o20)...
 				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }
+				if( asArgs[i] == "--noboxfar" ) { SphereFit.BoxSideMax = 4; continue; }		// (a segment box's sides 4 steps at most, as o20)...
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }
 				if( asArgs[i] == "--nonearsum" ) { StripInvert.NearTries = 0; continue; }

@@ -37,6 +37,8 @@ namespace Unpasm {
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
 		public static int Tries = 60000;				// (moves of the search for the average)
 		public static bool PairMoves = true;			// (where single moves leave the sum, a second search moving two vertices at once every other try: --nopairmoves)
+		public static int BoxSideMax = 1024;		// (wide round: a segment's box sides tried as far as the candidates allow, up to this many steps; 4 as o20: --noboxfar)
+		public static int BoxSidePairs = 24;		// (...the nearest this many pairs of sides an axis)
 		public static int Fitted, Left, MeshFitted, MeshLeft;
 
 		class _Seg {
@@ -163,15 +165,27 @@ namespace Unpasm {
 			_MeshBox( Mesh, Segs );
 			_MeshRadius( Mesh, Segs );
 			foreach( _Seg g in Segs ) {
-				if( !g.Rigid ) continue;
+				if( !g.Rigid ) {
+#if LMTOOLS
+					if( _bDiag ) {
+						Sphere W0 = Mesh.Segs[g.S].Sphere; Vec3 c0; float fR0; bool bBox0;
+						PasmSphere.Segment( _Corners( g ), out c0, out fR0, out bBox0 );
+						if( c0.X != W0.Pos.X || c0.Y != W0.Pos.Y || c0.Z != W0.Pos.Z || fR0 != W0.Radius ) Console.WriteLine( "  spherefit: {0} seg {1}: not rigid ({2} bones), {3} off: centre steps {4} {5} {6} radius {7}", Mesh.Name, g.S, Mesh.Segs[g.S].BoneMtxCount, bBox0 ? "box" : "average", _Steps( c0.X, W0.Pos.X ), _Steps( c0.Y, W0.Pos.Y ), _Steps( c0.Z, W0.Pos.Z ), _Steps( fR0, W0.Radius ) );
+					}
+#endif
+					continue;
+				}
 				Sphere W = Mesh.Segs[g.S].Sphere;
 				Vec3 c; float fR; bool bBox;
 				PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
 				if( c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius ) continue;
 				float[][] Was = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+#if LMTOOLS
+				if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: {2} off by centre steps {3} {4} {5} radius {6}", Mesh.Name, g.S, bBox ? "box" : "average", _Steps( c.X, W.Pos.X ), _Steps( c.Y, W.Pos.Y ), _Steps( c.Z, W.Pos.Z ), _Steps( fR, W.Radius ) );
+#endif
 				string sHow = null;
 				if( _Average( g, W ) ) sHow = "average";
-				else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W ) ) sHow = "box"; }
+				else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W, false ) ) sHow = "box"; }
 				bool bDone = false;
 				if( sHow != null ) {
 					PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
@@ -186,7 +200,10 @@ namespace Unpasm {
 					s_bWide = true;
 					sHow = null;
 					if( _Average( g, W ) ) sHow = "average, wide";
-					else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W ) ) sHow = "box, wide"; }
+					else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W, false ) ) sHow = "box, wide"; }
+					// (the box's sides anywhere the wide candidates let them go, not only 4 steps: a side small against the other
+					// takes many of its own steps to move the centre one: gocc_dtow02, grmwswarm00, godt_mcart...)
+					if( sHow == null && BoxSideMax > 4 ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); if( _Box( g, W, true ) ) sHow = "box, wide sides"; }
 					s_bWide = false;
 					g.Cand = new List<float[]>[g.P.Length];
 					if( sHow != null ) {
@@ -374,7 +391,12 @@ namespace Unpasm {
 			float[] afC = { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
 			float fSize = 0;
 			foreach( int i in g.Used ) for( int j = 0; j < 3; j++ ) fSize = Math.Max( fSize, Math.Abs( g.P[i][j] ) );
-			for( int j = 0; j < 3; j++ ) if( Math.Abs( (double)afC[j] - afW[j] ) > 64 * _Ulp( fSize ) ) return false;
+			for( int j = 0; j < 3; j++ ) if( Math.Abs( (double)afC[j] - afW[j] ) > 64 * _Ulp( fSize ) ) {
+#if LMTOOLS
+				if( _bDiag ) Console.WriteLine( "    spherefit average: seg {0}: axis {1} {2} steps off, beyond 64 of the size's", g.S, j, _Steps( afC[j], afW[j] ) );
+#endif
+				return false;
+			}
 			// (the candidates the radius allows)
 			List<float[]>[] C = new List<float[]>[g.P.Length];
 			List<float[]>[] On = new List<float[]>[g.P.Length];
@@ -387,7 +409,12 @@ namespace Unpasm {
 					C[i].Add( q );
 					if( fRad == W.Radius ) On[i].Add( q );
 				}
-				if( C[i].Count == 0 ) return false;
+				if( C[i].Count == 0 ) {
+#if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "    spherefit average: seg {0}: vertex {1} has no candidate within the radius", g.S, i );
+#endif
+					return false;
+				}
 				fProduct *= C[i].Count;
 			}
 			Func<bool> Right = () => {
@@ -519,23 +546,55 @@ namespace Unpasm {
 
 		// The box's sphere: sides a few steps from those found that give the centre and the radius, and that the vertices
 		// can be put on and within...
-		static bool _Box( _Seg g, Sphere W ) {
+		static bool _Box( _Seg g, Sphere W, bool bFar ) {
 			float[] afLo = { float.MaxValue, float.MaxValue, float.MaxValue }, afHi = { float.MinValue, float.MinValue, float.MinValue };
 			foreach( int i in g.Used ) for( int j = 0; j < 3; j++ ) { afLo[j] = Math.Min( afLo[j], g.P[i][j] ); afHi[j] = Math.Max( afHi[j], g.P[i][j] ); }
 			float[] afW = { W.Pos.X, W.Pos.Y, W.Pos.Z };
 			List<float[]>[] Pairs = new List<float[]>[3];
 			for( int j = 0; j < 3; j++ ) {
 				float fC = (float)(afLo[j] + (float)((float)(afHi[j] - afLo[j]) * 0.5f));
-				if( Math.Abs( (double)fC - afW[j] ) > 6 * _Ulp( Math.Max( Math.Abs( afLo[j] ), Math.Abs( afHi[j] ) ) ) ) return false;
+				if( Math.Abs( (double)fC - afW[j] ) > 6 * _Ulp( Math.Max( Math.Abs( afLo[j] ), Math.Abs( afHi[j] ) ) ) ) {
+#if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "    spherefit box: seg {0}: axis {1} centre too far ({2} steps)", g.S, j, _Steps( fC, afW[j] ) );
+#endif
+					return false;
+				}
 				Pairs[j] = new List<float[]>();
-				for( int nSum = 0; nSum <= 8; nSum++ ) for( int dLo = -4; dLo <= 4; dLo++ ) for( int dHi = -4; dHi <= 4; dHi++ ) {
+				if( bFar ) {
+					// (each side over the steps the vertices' candidates allow it, up to BoxSideMax: lo no lower than the lowest
+					// candidate and no higher than the lowest vertex can go, hi alike; the pairs that give the centre, nearest first)
+					float fLoMin = float.MaxValue, fLoMax = float.MaxValue, fHiMin = float.MinValue, fHiMax = float.MinValue;
+					foreach( int i in g.Used ) {
+						List<float[]> Cs = g.Frozen[i] ? new List<float[]> { g.P[i] } : _Cands( g, i );
+						float fMin = g.P[i][j], fMax = g.P[i][j];
+						foreach( float[] q in Cs ) { fMin = Math.Min( fMin, q[j] ); fMax = Math.Max( fMax, q[j] ); }
+						fLoMin = Math.Min( fLoMin, fMin ); fLoMax = Math.Min( fLoMax, fMax );
+						fHiMin = Math.Max( fHiMin, fMin ); fHiMax = Math.Max( fHiMax, fMax );
+					}
+					long nLo0 = Math.Max( _Steps( fLoMin, afLo[j] ), -BoxSideMax ), nLo1 = Math.Min( _Steps( fLoMax, afLo[j] ), BoxSideMax );
+					long nHi0 = Math.Max( _Steps( fHiMin, afHi[j] ), -BoxSideMax ), nHi1 = Math.Min( _Steps( fHiMax, afHi[j] ), BoxSideMax );
+					List<float[]> Far = new List<float[]>();
+					for( long dLo = nLo0; dLo <= nLo1; dLo++ ) for( long dHi = nHi0; dHi <= nHi1; dHi++ ) {
+						float fLo = _Step( afLo[j], (int)dLo ), fHi = _Step( afHi[j], (int)dHi );
+						if( fLo < _afBoxMin[j] || fHi > _afBoxMax[j] || fLo > fHi ) continue;
+						if( (afLo[j] == _afBoxMin[j] && dLo != 0) || (afHi[j] == _afBoxMax[j] && dHi != 0) ) continue;
+						if( (float)(fLo + (float)((float)(fHi - fLo) * 0.5f)) == afW[j] ) Far.Add( new[] { fLo, fHi, (float)(Math.Abs( dLo ) + Math.Abs( dHi )), (float)dLo, (float)dHi } );
+					}
+					Pairs[j] = Far.OrderBy( x => x[2] ).ThenBy( x => x[3] ).ThenBy( x => x[4] ).Take( BoxSidePairs ).Select( x => new[] { x[0], x[1], x[2] } ).ToList();
+				}
+				else for( int nSum = 0; nSum <= 8; nSum++ ) for( int dLo = -4; dLo <= 4; dLo++ ) for( int dHi = -4; dHi <= 4; dHi++ ) {
 					if( Math.Abs( dLo ) + Math.Abs( dHi ) != nSum ) continue;
 					float fLo = _Step( afLo[j], dLo ), fHi = _Step( afHi[j], dHi );
 					if( fLo < _afBoxMin[j] || fHi > _afBoxMax[j] ) continue;
 					if( (afLo[j] == _afBoxMin[j] && dLo != 0) || (afHi[j] == _afBoxMax[j] && dHi != 0) ) continue;
 					if( (float)(fLo + (float)((float)(fHi - fLo) * 0.5f)) == afW[j] ) Pairs[j].Add( new[] { fLo, fHi, nSum } );
 				}
-				if( Pairs[j].Count == 0 ) return false;
+				if( Pairs[j].Count == 0 ) {
+#if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "    spherefit box: seg {0}: axis {1}: no sides within 4 steps give the centre (lo {2:R}{3} hi {4:R}{5}, centre {6} steps)", g.S, j, afLo[j], afLo[j] == _afBoxMin[j] ? " =mesh" : "", afHi[j], afHi[j] == _afBoxMax[j] ? " =mesh" : "", _Steps( fC, afW[j] ) );
+#endif
+					return false;
+				}
 			}
 			List<float[][]> Combos = new List<float[][]>();
 			foreach( float[] x in Pairs[0] ) foreach( float[] y in Pairs[1] ) foreach( float[] z in Pairs[2] ) {
@@ -543,6 +602,45 @@ namespace Unpasm {
 				if( (float)((double)PasmSphere.FastSqrt( (float)((double)dx * dx + (double)dy * dy + (double)dz * dz) ) * PasmSphere.FUDGE) != W.Radius ) continue;
 				Combos.Add( new[] { x, y, z } );
 			}
+#if LMTOOLS
+			if( _bDiag ) {
+				Console.WriteLine( "    spherefit box: seg {0}: side pairs {1} {2} {3}, {4} give the radius", g.S, Pairs[0].Count, Pairs[1].Count, Pairs[2].Count, Combos.Count );
+				// (each axis: how far the sides can go, by the vertices' candidates; the pairs that give the centre, as steps)
+				for( int j = 0; j < 3; j++ ) {
+					float fLoMin = float.MaxValue, fLoMax = float.MaxValue, fHiMin = float.MinValue, fHiMax = float.MinValue;
+					foreach( int i in g.Used ) {
+						List<float[]> Cs = g.Frozen[i] ? new List<float[]> { g.P[i] } : _Cands( g, i );
+						float fMin = Cs.Min( q => q[j] ), fMax = Cs.Max( q => q[j] );
+						fLoMin = Math.Min( fLoMin, fMin ); fLoMax = Math.Min( fLoMax, fMax );
+						fHiMin = Math.Max( fHiMin, fMin ); fHiMax = Math.Max( fHiMax, fMax );
+					}
+					// (the vertices on the two sides: a step along j, the other two axes within Reach, that keeps the bone-space
+					// position, ignoring the mesh's box; and whether the vertex is on a mesh box side)
+					foreach( int nSide in new[] { 0, 1 } ) {
+						float fS = nSide == 0 ? afLo[j] : afHi[j];
+						foreach( int i in g.Used.Where( x => g.P[x][j] == fS ) ) {
+							float[] p0 = g.P[i];
+							string sFree = "";
+							for( int d = -2; d <= 2; d++ ) {
+								if( d == 0 ) continue;
+								bool bAny = false;
+								for( int d1 = -Reach; d1 <= Reach && !bAny; d1++ ) for( int d2 = -Reach; d2 <= Reach && !bAny; d2++ ) {
+									float[] q = (float[])p0.Clone();
+									q[j] = _Step( p0[j], d ); q[(j + 1) % 3] = _Step( p0[(j + 1) % 3], d1 ); q[(j + 2) % 3] = _Step( p0[(j + 2) % 3], d2 );
+									Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
+									if( b.X == g.Bone[i].X && b.Y == g.Bone[i].Y && b.Z == g.Bone[i].Z ) bAny = true;
+								}
+								if( bAny ) sFree += " " + d;
+							}
+							Console.WriteLine( "      seg {0} axis {1} {2} vertex {3} ({4:R} {5:R} {6:R}) bone ({7:R} {8:R} {9:R}): steps that keep the bone position:{10}{11}{12}", g.S, j, nSide == 0 ? "lo" : "hi", i, p0[0], p0[1], p0[2], g.Bone[i].X, g.Bone[i].Y, g.Bone[i].Z, sFree == "" ? " none" : sFree,
+								p0[j] == _afBoxMin[j] ? "; on the mesh's min side" : "", p0[j] == _afBoxMax[j] ? "; on the mesh's max side" : "" );
+						}
+					}
+					Console.WriteLine( "    spherefit box: seg {0} axis {1}: lo {2:R} can be {3}..{4} steps, hi {5:R} {6}..{7}; pairs {8}", g.S, j, afLo[j], _Steps( fLoMin, afLo[j] ), _Steps( fLoMax, afLo[j] ), afHi[j], _Steps( fHiMin, afHi[j] ), _Steps( fHiMax, afHi[j] ),
+						string.Join( " ", Pairs[j].Select( x => _Steps( x[0], afLo[j] ) + "/" + _Steps( x[1], afHi[j] ) ) ) );
+				}
+			}
+#endif
 			float[][] Start = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
 			int nTried = 0;
 			foreach( float[][] B in Combos.OrderBy( b => b[0][2] + b[1][2] + b[2][2] ) ) {
@@ -553,7 +651,12 @@ namespace Unpasm {
 				List<float[]>[] In = new List<float[]>[g.P.Length];
 				foreach( int i in g.Used ) {
 					In[i] = (g.Frozen[i] ? new List<float[]> { g.P[i] } : _Cands( g, i )).Where( q => q[0] >= B[0][0] && q[0] <= B[0][1] && q[1] >= B[1][0] && q[1] <= B[1][1] && q[2] >= B[2][0] && q[2] <= B[2][1] ).ToList();
-					if( In[i].Count == 0 ) { bOK = false; break; }
+					if( In[i].Count == 0 ) {
+#if LMTOOLS
+						if( _bDiag && nTried <= 3 ) Console.WriteLine( "    spherefit box: seg {0} try {1}: vertex {2} ({3:R} {4:R} {5:R}) cannot be inside", g.S, nTried, i, g.P[i][0], g.P[i][1], g.P[i][2] );
+#endif
+						bOK = false; break;
+					}
 					g.P[i] = (float[])In[i][0].Clone();
 				}
 				if( !bOK ) continue;
@@ -579,7 +682,12 @@ namespace Unpasm {
 							}
 							if( bPut ) break;
 						}
-						if( !bPut ) bOK = false;
+						if( !bPut ) {
+#if LMTOOLS
+							if( _bDiag && nTried <= 3 ) Console.WriteLine( "    spherefit box: seg {0} try {1}: no vertex can be on side {2} ({3:R})", g.S, nTried, k, fSide );
+#endif
+							bOK = false;
+						}
 					}
 				}
 				if( !bOK ) continue;

@@ -701,6 +701,21 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "apegraft": {
+					// One source .ape's triangle order (its index arrays) on another's vertices, where the two have the same counts
+					// (a sibling mesh of the same topology): apegraft <.ape with the order> <.ape with the vertices> <out .ape>
+					ApeFile a = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) ), b = ApeFile.Read( File.ReadAllBytes( asArgs[2] ) );
+					if( a.Segments.Count != b.Segments.Count ) { Console.WriteLine( "segment counts differ" ); return 1; }
+					for( int i = 0; i < a.Segments.Count; i++ ) {
+						ApeSegment x = a.Segments[i], y = b.Segments[i];
+						if( x.Indices.Count != y.Indices.Count || x.Verts.Count != y.Verts.Count || x.Materials.Count != y.Materials.Count ) { Console.WriteLine( "segment {0}: counts differ", i ); return 1; }
+						int nMoved = 0;
+						for( int k = 0; k < x.Indices.Count; k++ ) { if( y.Indices[k] != x.Indices[k] ) nMoved++; y.Indices[k] = x.Indices[k]; }
+						Console.WriteLine( "segment {0}: {1} of {2} indices changed", i, nMoved, x.Indices.Count );
+					}
+					File.WriteAllBytes( asArgs[3], b.Write() );
+					return 0;
+				}
 				case "bonesfor": {
 					// The rigid segments whose bone gives a VB vertex an exact model-space position: bonesfor <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {

@@ -234,6 +234,11 @@ namespace Unpasm {
 							if( id >= NList ) { bOK = false; break; }
 							// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
 							foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
+							if( !bOK && HiddenLearn && _LearnHidden( p, Ord, InTemp ) ) {
+								// (the ties read again with a hidden face: the experiment from the start)
+								foreach( int a in _Added ) InTemp[a] = false;
+								return _Cons( L, Ord, InTemp, bApply );
+							}
 							if( bOK ) { InTemp[id] = true; _Added.Add( id ); }
 						}
 					} else {
@@ -414,11 +419,86 @@ namespace Unpasm {
 					}
 					for( int g = 0; g < NList; g++ ) P[g].RemoveAll( q => !Keep.Contains( ((long)g << 32) | (uint)q ) );
 					for( int i = 0; i < NList; i++ ) ListPred[i] = P[i].ToArray();
+					m_aHid = aHid;
 					return;
 				}
 			}
 			_ListCheck( aHid, 0, NList, NList, P, null, 0, null );
 			for( int i = 0; i < NList; i++ ) ListPred[i] = P[i].ToArray();
+			m_aHid = aHid;
+		}
+
+		// A list whose order has no face of fewer hits than a later one can still have had a swap's hidden face taken in it: one
+		// that, its first corner counted twice, outdid the visible faces and put a vertex in the cache early (godt_stacdc: after
+		// 143, the strip [145 144 (282,287,282) 146] gives 144 145 146, where the ties read without it want 144 before 145).  So
+		// when an experiment's small strip holds a swap's face and its faces break the list's ties, that face is tried in the list
+		// at each place among the strip's faces, and kept, with the ties read again, where it makes no face odd and the strip's
+		// faces then keep the ties...
+		public static bool HiddenLearn = true;
+		public static int HiddenLearnMax = 16, HiddenLearned;
+		List<int[]>[] m_aHid;
+		int m_nLearned;
+		HashSet<long> m_LearnTried = new HashSet<long>();
+		bool _PieceKeeps( List<int> p, int[] Ord, bool[] InTemp ) {
+			List<int> Added = new List<int>();
+			bool bOK = true;
+			for( int i = 0; i < p.Count && bOK; i += 4 ) {
+				if( p[i] < 0 ) continue;
+				int id = Ord[p[i]];
+				if( id >= NList ) { bOK = false; break; }
+				foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
+				if( bOK && !InTemp[id] ) { InTemp[id] = true; Added.Add( id ); }
+			}
+			foreach( int id in Added ) InTemp[id] = false;
+			return bOK;
+		}
+		bool _LearnHidden( List<int> p, int[] Ord, bool[] InTemp ) {
+			if( m_nLearned >= HiddenLearnMax ) return false;
+			int nLo = int.MaxValue, nHi = -1;
+			List<int[]> Fakes = new List<int[]>();
+			for( int i = 0; i < p.Count; i += 4 ) {
+				if( p[i] < 0 ) { Fakes.Add( new[] { p[i + 1], p[i + 2] } ); continue; }
+				int id = Ord[p[i]];
+				if( id >= NList ) return false;
+				nLo = Math.Min( nLo, id ); nHi = Math.Max( nHi, id );
+			}
+			if( Fakes.Count == 0 || nHi < 0 ) return false;
+			// (only where every tie broken is with a face of the same strip: a hidden face there can't put the others right)
+			{
+				HashSet<int> InPiece = new HashSet<int>();
+				for( int i = 0; i < p.Count; i += 4 ) if( p[i] >= 0 ) InPiece.Add( Ord[p[i]] );
+				for( int i = 0; i < p.Count; i += 4 ) {
+					if( p[i] < 0 ) continue;
+					foreach( int q in ListPred[Ord[p[i]]] ) if( !InTemp[q] && !InPiece.Contains( q ) ) return false;
+				}
+			}
+			int nBase = _ListCheck( m_aHid, 0, NList, NList, null, null, 0, null );
+			int[][] Was = ListPred;
+			foreach( int[] e in Fakes ) {
+				for( int k = nLo; k <= nHi && k < NList; k++ ) {
+					long key = ((long)k << 40) ^ ((long)e[0] << 20) ^ (long)e[1];
+					if( !m_LearnTried.Add( key ) ) continue;
+					if( m_aHid == null ) m_aHid = new List<int[]>[NList];
+					if( m_aHid[k] == null ) m_aHid[k] = new List<int[]>();
+					m_aHid[k].Add( e );
+					List<int>[] Q = new List<int>[NList];
+					for( int i = 0; i < NList; i++ ) Q[i] = new List<int>();
+					int nOddK = _ListCheck( m_aHid, 0, NList, NList, Q, null, 0, null );
+#if LMTOOLS
+					if( Diag ) Console.WriteLine( "    learn: ({0},{1}) before {2}: odd {3} (was {4}){5}", e[0], e[1], k, nOddK, nBase, nOddK <= nBase ? "" : " no" );
+#endif
+					if( nOddK <= nBase ) {
+						ListPred = Q.Select( L => L.ToArray() ).ToArray();
+						if( _PieceKeeps( p, Ord, InTemp ) ) { m_nLearned++; HiddenLearned++; return true; }
+#if LMTOOLS
+						if( Diag ) Console.WriteLine( "    learn:   the strip's faces still break ties: {0}", string.Join( " ", Enumerable.Range( 0, p.Count / 4 ).Where( i => p[i * 4] >= 0 ).Select( i => Ord[p[i * 4]] + "<" + string.Join( ",", ListPred[Ord[p[i * 4]]].Where( q => !InTemp[q] ) ) ) ) );
+#endif
+						ListPred = Was;
+					}
+					m_aHid[k].RemoveAt( m_aHid[k].Count - 1 );
+				}
+			}
+			return false;
 		}
 
 		// One order run: the first round that commits something the compiled list hasn't (Bad), or, every round right, how
@@ -571,6 +651,39 @@ namespace Unpasm {
 			Console.WriteLine( "    inv: order: {0}", string.Join( " ", Ord.Select( id => id + "r" + Rot[id] ) ) );
 			for( int q = 0; q < R.Samples.Count; q++ ) Console.WriteLine( "    inv:   round {0}: reset faces {1}, committed from {2} exp {3}: {4}{5}", q, string.Join( ",", R.Samples[q] ), R.WinFace[q], R.WinExp[q], string.Join( ",", Enumerable.Range( 0, N ).Where( id => R.StrRound[id] == q ) ), q == R.Bad ? "  WRONG" : "" );
 		}
+
+#if LMTOOLS
+		// (lab: an order's rounds, each committed experiment's strips as compiled ids, a swap's fake face as *a.b; and the
+		// faces left after the first round that is wrong, by place)...
+		void _DumpLast( int[] Ord, int[] Rot ) {
+			Res R = _Eval( Ord, Rot, true );
+			Console.WriteLine( "    invlast: order: {0}", string.Join( " ", Ord.Select( id => id.ToString() ) ) );
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
+			for( int q = 0; q <= R.Bad && q < R.Rounds; q++ ) {
+				bool bMore = Sim.Round();
+				if( Sim.RoundBest < 0 ) break;
+				List<string> L = new List<string>();
+				foreach( SStrip s in Sim.RoundExps[Sim.RoundBest] ) {
+					List<string> F = new List<string>();
+					for( int i = 0; i < s.F.Count; i += 4 ) F.Add( s.F[i] >= 0 ? Ord[s.F[i]].ToString() : "*" + s.F[i + 1] + "." + s.F[i + 2] );
+					L.Add( "[" + string.Join( " ", F ) + "]" );
+				}
+				Console.WriteLine( "    invlast: round {0}{1}: reset {2}: {3}", q, q == R.Bad ? " WRONG" : "", string.Join( ",", R.Samples[q] ), string.Join( " ", L ) );
+				if( q == R.Bad ) {
+					for( int e = 0; e < Sim.RoundExps.Count; e++ ) {
+						List<string> L2 = new List<string>();
+						foreach( SStrip s in Sim.RoundExps[e] ) {
+							List<string> F = new List<string>();
+							for( int i = 0; i < s.F.Count; i += 4 ) F.Add( s.F[i] >= 0 ? Ord[s.F[i]].ToString() : "*" + s.F[i + 1] + "." + s.F[i + 2] );
+							L2.Add( "[" + string.Join( " ", F ) + "]" );
+						}
+						Console.WriteLine( "    invlast:   exp {0} ({1:0.###}): {2}", e, Sim.RoundValues.Count > e ? Sim.RoundValues[e] : -1, string.Join( " ", L2 ) );
+					}
+				}
+				if( !bMore ) break;
+			}
+		}
+#endif
 
 		// A face moved to another place with the faces it can't pass: going earlier, those in between that must stay before
 		// it (earlier in its packet, or bringing in a vertex it has, or bringing in a vertex before one it brings in), and
@@ -1015,7 +1128,10 @@ namespace Unpasm {
 			}
 			nBudget = nBudgetAll;
 			Note = string.Format( "{0} after {1} runs (first orders{3}): {2}", Cur.Solved ? "solved" : "left", nEvals, Cur.Solved ? "" : Cur.Bad > Cur.Rounds ? "every round right, " + Cur.Sub + " of the output's " + (TStrips.Count + NList) + " places" : "round " + Cur.Bad + " of " + Cur.Rounds + " wrong", First )
-				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken" + (ListHidden > 0 ? ", " + ListHidden + " hidden swap faces read" : "") + ")" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "");
+				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken" + (ListHidden > 0 ? ", " + ListHidden + " hidden swap faces read" : "") + ")" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "") + (m_nLearned > 0 ? " (" + m_nLearned + " hidden swap faces learnt)" : "");
+#if LMTOOLS
+			if( !Cur.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVLAST" ) != null ) _DumpLast( Ord, Rot );
+#endif
 			if( !Cur.Solved ) return null;
 			LastOrd = Ord; LastRot = Rot;
 			List<int[]> Out = _Out( Ord, Rot );

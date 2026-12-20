@@ -897,6 +897,9 @@ namespace Unpasm {
 					if( !bAny || nStuck > 60 ) break;
 				}
 			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_CLOCKDIAG" ) != null ) Console.WriteLine( "    clock: mode {0}, {1} faces, {2} runs, {3} ms{4}", nMode, N, nEvals, Watch.ElapsedMilliseconds, !Cur.Solved && nEvals < nBudget && Watch.ElapsedMilliseconds >= nMaxMs ? " CLOCK" : "" );
+#endif
 			}
 			nBudget = nBudgetAll;
 			Note = string.Format( "{0} after {1} runs (first orders{3}): {2}", Cur.Solved ? "solved" : "left", nEvals, Cur.Solved ? "" : Cur.Bad > Cur.Rounds ? "every round right, " + Cur.Sub + " of the output's " + (TStrips.Count + NList) + " places" : "round " + Cur.Bad + " of " + Cur.Rounds + " wrong", First )

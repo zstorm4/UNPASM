@@ -532,7 +532,8 @@ namespace Unpasm {
 				List<int> p = Big[i];
 				for( int j = 0; j < p.Count; j += 4 ) numNeighbors += p[j] >= 0 ? _Neighbors( p[j] ) : _NeighborsOf( p[j + 1], p[j + 2], p[j + 3] );
 				float currCost = (float)numNeighbors / (float)(p.Count >> 2);
-				if( currCost < minCost ) { minCost = currCost; firstIndex = i; }
+				// (pasm compares the quotient at double precision with the float kept: NvStrip.X87)
+				if( (NvStrip.X87 & 1) != 0 ? (double)numNeighbors / (double)(p.Count >> 2) < (double)minCost : currCost < minCost ) { minCost = currCost; firstIndex = i; }
 			}
 			bool[] abDone = new bool[Big.Count];
 			Action<List<int>> Update = p => {
@@ -551,10 +552,11 @@ namespace Unpasm {
 					int hits = 0;
 					for( int j = 0; j < p.Count; j += 4 ) for( int k = 1; k <= 3; k++ ) if( _InCache( p[j + k] ) ) hits++;
 					float numHits = (float)hits / (float)(p.Count >> 2);
-					if( numHits > bestNumHits ) {
+					double dHits = (NvStrip.X87 & 2) != 0 ? (double)hits / (double)(p.Count >> 2) : numHits;
+					if( dHits > bestNumHits ) {
 						bestNumHits = numHits;
 						bestIndex = i;
-					} else if( numHits >= bestNumHits ) {
+					} else if( dHits >= bestNumHits ) {
 						if( bWantsCW == _FirstCW( p ) ) bestIndex = i;
 					}
 				}
@@ -566,29 +568,40 @@ namespace Unpasm {
 			}
 		}
 
+		// Which way a / b is rounded when it's kept as a float: 1 up, -1 down, 0 neither (pasm's ties: NvStrip.X87)...
+		static int _Rounded( int a, int b ) {
+			double d = (double)a / (double)b;
+			float f = (float)d;
+			return (double)f > d ? 1 : (double)f < d ? -1 : 0;
+		}
+
 		// (the strips of 12 and more faces Finish last had, in the order they were committed in)
 		public List<List<int>> BigPieces = new List<List<int>>();
 
 		// What the order of BigPieces must be for the strips to come out in the order anWant (places in BigPieces): pairs
 		// ( x, y ), x to be committed before y.  The first strip out is the first of the fewest neighbours a face; each one
 		// after is of the most vertex-cache hits a face, among equals the last whose first face turns the way wanted, else
-		// the first.  Null when no order of commits gives anWant...
+		// the first.  (pasm's x87 compares, NvStrip.X87: where the cost is rounded up as a float the last of the equals is
+		// the first strip out; where the hits are rounded down the last of the equals is taken, where up the first, the
+		// way their first faces turn not looked at.)  Null when no order of commits gives anWant...
 		public List<int[]> OrderConstraints( int[] anWant ) {
 			List<List<int>> Big = BigPieces;
 			List<int[]> Pairs = new List<int[]>();
 			if( Big.Count == 0 ) return Pairs;
 			float[] afCost = new float[Big.Count];
+			int[] anCostUp = new int[Big.Count];
 			for( int i = 0; i < Big.Count; i++ ) {
 				int numNeighbors = 0;
 				List<int> p = Big[i];
 				for( int j = 0; j < p.Count; j += 4 ) numNeighbors += p[j] >= 0 ? _Neighbors( p[j] ) : _NeighborsOf( p[j + 1], p[j + 2], p[j + 3] );
 				afCost[i] = (float)numNeighbors / (float)(p.Count >> 2);
+				anCostUp[i] = (NvStrip.X87 & 1) != 0 ? _Rounded( numNeighbors, p.Count >> 2 ) : 0;
 			}
 			int nT = anWant[0];
 			for( int k = 0; k < Big.Count; k++ ) {
 				if( k == nT ) continue;
 				if( afCost[k] < afCost[nT] ) return null;
-				if( afCost[k] == afCost[nT] ) Pairs.Add( new[] { nT, k } );
+				if( afCost[k] == afCost[nT] ) Pairs.Add( anCostUp[nT] > 0 ? new[] { k, nT } : new[] { nT, k } );
 			}
 			bool[] abDone = new bool[Big.Count];
 			_CacheClear();
@@ -599,6 +612,7 @@ namespace Unpasm {
 			abDone[nT] = true;
 			bool bWantsCW = ((Big[nT].Count >> 2) % 2) == 0;
 			float[] afHits = new float[Big.Count];
+			int[] anHitsUp = new int[Big.Count];
 			for( int nStep = 1; nStep < anWant.Length; nStep++ ) {
 				nT = anWant[nStep];
 				float fMax = -1;
@@ -608,12 +622,17 @@ namespace Unpasm {
 					int hits = 0;
 					for( int j = 0; j < p.Count; j += 4 ) for( int k = 1; k <= 3; k++ ) if( _InCache( p[j + k] ) ) hits++;
 					afHits[i] = (float)hits / (float)(p.Count >> 2);
+					anHitsUp[i] = (NvStrip.X87 & 2) != 0 ? _Rounded( hits, p.Count >> 2 ) : 0;
 					if( afHits[i] > fMax ) fMax = afHits[i];
 				}
 				if( afHits[nT] < fMax ) return null;
 				bool bCW = bWantsCW == _FirstCW( Big[nT] );
 				for( int k = 0; k < Big.Count; k++ ) {
 					if( abDone[k] || k == nT || afHits[k] != fMax ) continue;
+					if( anHitsUp[nT] != 0 ) {
+						Pairs.Add( anHitsUp[nT] < 0 ? new[] { k, nT } : new[] { nT, k } );
+						continue;
+					}
 					bool bCWk = bWantsCW == _FirstCW( Big[k] );
 					if( bCW ) { if( bCWk ) Pairs.Add( new[] { k, nT } ); }
 					else { if( bCWk ) return null; Pairs.Add( new[] { nT, k } ); }

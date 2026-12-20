@@ -1118,6 +1118,16 @@ namespace Unpasm {
 			}
 		}
 
+#if LMTOOLS
+		// The same, each strip as the indices CreateStrips() writes (the doubled first index and the swaps kept)...
+		public static void GenerateIndices( int[] anIndices, int nCacheSize, int nMinStrip, out List<List<int>> IndexStrips, out List<int[]> ListFaces ) {
+			NvStrip s = new NvStrip();
+			s.Stripify( anIndices, nCacheSize, nMinStrip );
+			ListFaces = s.OutFaces.Where( f => !f.Degenerate ).Select( f => new[] { f.V0, f.V1, f.V2 } ).ToList();
+			IndexStrips = s.OutStrips.Select( st => CreateStrip( st ) ).ToList();
+		}
+#endif
+
 		// One strip's indices (NvStripifier::CreateStrips(), bStitchStrips false)...
 		static List<int> CreateStrip( StripInfo strip ) {
 			List<int> I = new List<int>();
@@ -1313,6 +1323,11 @@ namespace Unpasm {
 			return startFace != null;
 		}
 
+		// pasm's x87 code leaves a quotient on the FPU stack (double precision) and compares it with the best so far, kept
+		// in memory as a float: with equal quotients a later strip wins "<" when the float was rounded up, ">" when it was
+		// rounded down (pasm.exe at file offsets 0xdeaa5 and 0xdebb0; the experiments' average at 0xdf580 is compared and
+		// kept at double, so the first of equals wins there).  Bit 1: the first strip's cost; 2: the next strip's cache hits...
+		public static int X87 = 3;
 		static float AvgStripSize( List<StripInfo> strips ) {
 			int sizeAccum = 0;
 			foreach( StripInfo s in strips ) {
@@ -1396,6 +1411,17 @@ namespace Unpasm {
 				if( !c.InCache( f.V1 ) ) c.AddEntry( f.V1 );
 				if( !c.InCache( f.V2 ) ) c.AddEntry( f.V2 );
 			}
+		}
+
+		static double CalcNumHitsStripD( Cache c, StripInfo s ) {
+			int hits = 0, n = 0;
+			foreach( Face f in s.Faces ) {
+				if( c.InCache( f.V0 ) ) ++hits;
+				if( c.InCache( f.V1 ) ) ++hits;
+				if( c.InCache( f.V2 ) ) ++hits;
+				n++;
+			}
+			return (double)hits / (double)n;
 		}
 
 		static float CalcNumHitsStrip( Cache c, StripInfo s ) {
@@ -1545,7 +1571,7 @@ namespace Unpasm {
 					int numNeighbors = 0;
 					foreach( Face f in tempStrips2[i].Faces ) numNeighbors += NumNeighbors( f, edges );
 					float currCost = (float)numNeighbors / (float)tempStrips2[i].Faces.Count;
-					if( currCost < minCost ) {
+					if( (X87 & 1) != 0 ? (double)numNeighbors / (double)tempStrips2[i].Faces.Count < (double)minCost : currCost < minCost ) {
 						minCost = currCost;
 						firstIndex = i;
 					}
@@ -1560,10 +1586,11 @@ namespace Unpasm {
 					for( int i = 0; i < tempStrips2.Count; i++ ) {
 						if( tempStrips2[i].Visited ) continue;
 						float numHits = CalcNumHitsStrip( c, tempStrips2[i] );
-						if( numHits > bestNumHits ) {
+						double dHits = (X87 & 2) != 0 ? CalcNumHitsStripD( c, tempStrips2[i] ) : numHits;
+						if( dHits > bestNumHits ) {
 							bestNumHits = numHits;
 							bestIndex = i;
-						} else if( numHits >= bestNumHits ) {
+						} else if( dHits >= bestNumHits ) {
 							StripInfo strip = tempStrips2[i];
 							int n = strip.Faces.Count;
 							Face first = new Face( strip.Faces[0].V0, strip.Faces[0].V1, strip.Faces[0].V2, false );

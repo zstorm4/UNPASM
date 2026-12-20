@@ -16,6 +16,7 @@ namespace Unpasm {
 			case "dump":	return _Dump( asArgs );
 			case "strip":	return _Strip( asArgs );
 			case "shadervar":	return _ShaderVar( asArgs );
+			case "partners":	return _PartnerRuns( asArgs );
 			}
 			Console.Error.WriteLine( "lmtools a2 dump <raw .ape> | strip <faces file>" );
 			return 1;
@@ -86,10 +87,85 @@ namespace Unpasm {
 			}
 			List<List<int[]>> S;
 			List<int[]> L;
+			int nX87;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "A2_X87" ), out nX87 ) ) NvStrip.X87 = nX87;
 			NvStrip.Generate( In.ToArray(), 24, 12, out S, out L );
 			Console.WriteLine( "list {0}", string.Join( " ", L.Select( f => f[0] + " " + f[1] + " " + f[2] ) ) );
 			foreach( List<int[]> st in S ) Console.WriteLine( "strip {0}", string.Join( " | ", st.Select( f => f[0] + " " + f[1] + " " + f[2] ) ) );
+			List<List<int>> Idx;
+			NvStrip.GenerateIndices( In.ToArray(), 24, 12, out Idx, out L );
+			foreach( List<int> st in Idx ) Console.WriteLine( "idx {0}", string.Join( " ", st ) );
 			return 0;
+		}
+
+		// Do a polygon's two triangles come one right after the other?  Over source .ape files, each material's triangles in
+		// their order: pairs of faces across an edge in one plane (normals within 1.5 degrees, each the other's best: as
+		// StripInvert._Partners) and how many of them are not next to each other.  a2 partners <APE folder> <names file>...
+		static int _PartnerRuns( string[] asArgs ) {
+			long nPairs = 0, nApart = 0, nMtls = 0, nMtlsApart = 0;
+			foreach( string sLine in File.ReadAllLines( asArgs[3] ) ) {
+				string sName = sLine.Trim();
+				if( sName.Length == 0 ) continue;
+				string sPath = Path.Combine( asArgs[2], sName + ".ape" );
+				if( !File.Exists( sPath ) ) continue;
+				ApeFile f = ApeFile.Read( File.ReadAllBytes( sPath ) );
+				for( int nSeg = 0; nSeg < f.Segments.Count; nSeg++ ) {
+					ApeSegment Seg = f.Segments[nSeg];
+					for( int nMtl = 0; nMtl < Seg.Materials.Count; nMtl++ ) {
+						ApeMaterial M = Seg.Materials[nMtl];
+						int N = (int)M.NumIndices / 3;
+						if( N < 2 ) continue;
+						int[][] F = new int[N][];
+						for( int i = 0; i < N; i++ ) F[i] = new[] { (int)Seg.Indices[(int)M.FirstIndex + i * 3], (int)Seg.Indices[(int)M.FirstIndex + i * 3 + 1], (int)Seg.Indices[(int)M.FirstIndex + i * 3 + 2] };
+						int[] anP = _Pairs( F, v => Seg.Verts[v].Pos );
+						int nP = 0, nA = 0;
+						List<string> Apart = new List<string>();
+						for( int i = 0; i < N; i++ ) {
+							if( anP[i] <= i ) continue;
+							nP++;
+							if( anP[i] != i + 1 ) { nA++; if( Apart.Count < 8 ) Apart.Add( i + "-" + anP[i] ); }
+						}
+						nPairs += nP; nApart += nA; nMtls++;
+						if( nA > 0 ) nMtlsApart++;
+						Console.WriteLine( "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}", sName, nSeg, nMtl, N, nP, nA, string.Join( " ", Apart ) );
+					}
+				}
+			}
+			Console.Error.WriteLine( "partners: {0} materials, {1} pairs, {2} not next to each other ({3} materials with any)", nMtls, nPairs, nApart, nMtlsApart );
+			return 0;
+		}
+		static int[] _Pairs( int[][] F, Func<int, Vec3> Pos ) {
+			int N = F.Length;
+			double[][] Nrm = new double[N][];
+			for( int id = 0; id < N; id++ ) {
+				Vec3 a = Pos( F[id][0] ), b = Pos( F[id][1] ), c = Pos( F[id][2] );
+				double ux = (double)b.X - a.X, uy = (double)b.Y - a.Y, uz = (double)b.Z - a.Z;
+				double vx = (double)c.X - a.X, vy = (double)c.Y - a.Y, vz = (double)c.Z - a.Z;
+				double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+				double fLen = Math.Sqrt( nx * nx + ny * ny + nz * nz );
+				Nrm[id] = fLen > 0 ? new[] { nx / fLen, ny / fLen, nz / fLen } : new[] { 0.0, 0.0, 0.0 };
+			}
+			Dictionary<long, List<int>> ByEdge = new Dictionary<long, List<int>>();
+			Func<int, int, long> Key = ( a, b ) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+			for( int id = 0; id < N; id++ ) for( int k = 0; k < 3; k++ ) {
+				long key = Key( F[id][k], F[id][(k + 1) % 3] );
+				List<int> L;
+				if( !ByEdge.TryGetValue( key, out L ) ) ByEdge[key] = L = new List<int>();
+				L.Add( id );
+			}
+			int[] anP = new int[N];
+			for( int id = 0; id < N; id++ ) {
+				anP[id] = -1;
+				double fBest = 0.9996;
+				for( int k = 0; k < 3; k++ ) foreach( int id2 in ByEdge[Key( F[id][k], F[id][(k + 1) % 3] )] ) {
+					if( id2 == id ) continue;
+					double fDot = Nrm[id][0] * Nrm[id2][0] + Nrm[id][1] * Nrm[id2][1] + Nrm[id][2] * Nrm[id2][2];
+					if( fDot > fBest ) { fBest = fDot; anP[id] = id2; }
+				}
+			}
+			int[] anOut = new int[N];
+			for( int id = 0; id < N; id++ ) anOut[id] = anP[id] >= 0 && anP[anP[id]] == id ? anP[id] : -1;
+			return anOut;
 		}
 	}
 }

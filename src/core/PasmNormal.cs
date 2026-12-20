@@ -102,7 +102,8 @@ namespace Unpasm {
 		// value multiplies to the compiled one, the length one the table gives that value for), then the normals round the
 		// rows' inverse of it whose three products are exactly that vector.  nBox float steps each way; a component far
 		// smaller than the others is solved from each row instead...
-		public static int WideBox = 20, WideFound;
+		public static int WideBox = 20, WideFound, WideTinyFound;
+		public static bool WideTiny = Environment.GetEnvironmentVariable( "UNPASM_NOWIDETINY" ) == null;
 		public static bool WideSearch( float[][] aRows, Vec3 nBone, out Vec3 qOut, bool bDiag = false ) {
 			qOut = nBone;
 			double[,] R = new double[3, 3], Ri = new double[3, 3];
@@ -191,6 +192,46 @@ namespace Unpasm {
 												}
 												q[j2] = fKeep;
 											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			// (WideTiny, only when all of the above found none: a component solved from a row in which it has a tiny coefficient.
+			// A normal along a bone's axis whose small component is what is left of products that cancel: with the third component
+			// near 1 and the second's float steps coarser than the window the small result allows, only the first, with its tiny
+			// coefficient in that row, can be tuned finely enough, and it has thousands of float steps of room in the other two
+			// rows.  gorrlftplya: (-0.9496988, -8.849296E-11, 0.313163877) from (3.4823785E-07, -1.0299924E-07, 1) under every
+			// order of additions; the search above skips rows of coefficient under 1e-3...)
+			if( WideTiny ) {
+				foreach( float fInv in Table ) {
+					System.Collections.Generic.List<float>[] Cand = new System.Collections.Generic.List<float>[3];
+					for( int i = 0; i < 3; i++ ) {
+						Cand[i] = new System.Collections.Generic.List<float>();
+						float f0 = (float)((double)afW[i] / fInv);
+						for( int d = -4; d <= 4; d++ ) { float f = _Step( f0, d ); if( (float)(f * fInv) == afW[i] && !Cand[i].Contains( f ) ) Cand[i].Add( f ); }
+					}
+					foreach( float vx in Cand[0] ) foreach( float vy in Cand[1] ) foreach( float vz in Cand[2] ) {
+						if( IntelSse.Rsqrt( (float)((double)vx * vx + (double)vy * vy + (double)vz * vz) ) != fInv ) continue;
+						double[] v = { vx, vy, vz };
+						Vec3 vWant = new Vec3( vx, vy, vz );
+						float[] ac = { (float)(Ri[0, 0] * v[0] + Ri[0, 1] * v[1] + Ri[0, 2] * v[2]), (float)(Ri[1, 0] * v[0] + Ri[1, 1] * v[1] + Ri[1, 2] * v[2]), (float)(Ri[2, 0] * v[0] + Ri[2, 1] * v[1] + Ri[2, 2] * v[2]) };
+						for( int j = 0; j < 3; j++ ) {
+							int a = (j + 1) % 3, b = (j + 2) % 3;
+							for( int i = 0; i < 3; i++ ) {
+								if( R[i, j] == 0 || Math.Abs( R[i, j] ) >= 1e-3 ) continue;
+								for( int da = -WideBox * 3; da <= WideBox * 3; da++ ) {
+									for( int db = -WideBox * 3; db <= WideBox * 3; db++ ) {
+										float[] q = { ac[0], ac[1], ac[2] };
+										q[a] = _Step( q[a], da ); q[b] = _Step( q[b], db );
+										float fJ = (float)((v[i] - R[i, a] * q[a] - R[i, b] * q[b]) / R[i, j]);
+										for( int dj = -2; dj <= 2; dj++ ) {
+											q[j] = _Step( fJ, dj );
+											Vec3 qv = new Vec3( q[0], q[1], q[2] );
+											if( _Same( _Dir( aRows, qv ), vWant ) && _Same( Compile( aRows, qv ), nBone ) ) { qOut = qv; WideFound++; WideTinyFound++; if( bDiag ) Console.WriteLine( "  wide: found by a component of tiny coefficient, table {0:R}", fInv ); return true; }
 										}
 									}
 								}

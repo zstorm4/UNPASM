@@ -3153,6 +3153,109 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "segrand": {
+					// A segment's sphere centre as pasm sums it (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris: every corner
+					// in Kong order, materials in turn, a two-sided material's turned copies after its own, times rcp of the count),
+					// and which orders give a wanted centre: segrand <ape> <seg> <x> <y> <z> [draws]: per material, random shuffles of
+					// its triangles / turns / both, and every single swap, move and turn of its triangles; then all materials at once...
+					ApeFile F = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					int nSeg = int.Parse( asArgs[2] );
+					Func<string, float> Fl = s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture );
+					float fWX = Fl( asArgs[3] ), fWY = Fl( asArgs[4] ), fWZ = Fl( asArgs[5] );
+					int nDraws = asArgs.Length > 6 ? int.Parse( asArgs[6] ) : 20000;
+					ApeSegment Seg = F.Segments[nSeg];
+					int nMtls = Seg.Materials.Count;
+					// (each material's triangles as corner index triples...)
+					List<List<int[]>> Tris = new List<List<int[]>>();
+					List<bool> Two = new List<bool>();
+					foreach( ApeMaterial m in Seg.Materials ) {
+						List<int[]> L = new List<int[]>();
+						for( int k = (int)m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) L.Add( new int[] { (int)Seg.Indices[k], (int)Seg.Indices[k + 1], (int)Seg.Indices[k + 2] } );
+						Tris.Add( L );
+						Two.Add( m.Layers.Count > 0 && m.Layers[0].TwoSided != 0 );
+					}
+					int nCorners = 0;
+					for( int i = 0; i < nMtls; i++ ) nCorners += Tris[i].Count * (Two[i] ? 6 : 3);
+					float fR = IntelSse.Rcp( (float)nCorners );
+					// (the sum: a running float per axis...)
+					int[] anLo = new int[3], anHi = new int[3];
+					Func<float, float, int> Steps = ( a, b ) => BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ) - BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 );
+					Func<List<List<int[]>>, int> Hit = T => {
+						float fX = 0, fY = 0, fZ = 0;
+						for( int i = 0; i < T.Count; i++ ) {
+							foreach( int[] t in T[i] ) foreach( int v in t ) { Vec3 p = Seg.Verts[v].Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+							if( Two[i] ) foreach( int[] t in T[i] ) foreach( int v in new int[] { t[1], t[0], t[2] } ) { Vec3 p = Seg.Verts[v].Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+						}
+						int[] anS = { Steps( (float)(fX * fR), fWX ), Steps( (float)(fY * fR), fWY ), Steps( (float)(fZ * fR), fWZ ) };
+						for( int j = 0; j < 3; j++ ) { anLo[j] = Math.Min( anLo[j], anS[j] ); anHi[j] = Math.Max( anHi[j], anS[j] ); }
+						return ((float)(fX * fR) == fWX ? 1 : 0) | ((float)(fY * fR) == fWY ? 2 : 0) | ((float)(fZ * fR) == fWZ ? 4 : 0);
+					};
+					Func<List<List<int[]>>, List<List<int[]>>> Copy = T => T.Select( L => L.Select( t => (int[])t.Clone() ).ToList() ).ToList();
+					for( int j = 0; j < 3; j++ ) { anLo[j] = int.MaxValue; anHi[j] = int.MinValue; }
+					int nBase = Hit( Tris );
+					Console.WriteLine( "{0} seg {1}: {2} materials, {3} corners; axes right now: {4}{5}{6} (steps {7} {8} {9})", Path.GetFileName( asArgs[1] ), nSeg, nMtls, nCorners, (nBase & 1) != 0 ? "x" : "-", (nBase & 2) != 0 ? "y" : "-", (nBase & 4) != 0 ? "z" : "-", anLo[0], anLo[1], anLo[2] );
+					Random Rnd = new Random( 12345 );
+					Action<List<int[]>> Shuffle = L => { for( int k = L.Count - 1; k > 0; k-- ) { int j = Rnd.Next( k + 1 ); int[] t = L[k]; L[k] = L[j]; L[j] = t; } };
+					Action<List<int[]>> Turn = L => { for( int k = 0; k < L.Count; k++ ) { int r = Rnd.Next( 3 ); int[] t = L[k]; L[k] = new int[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] }; } };
+					Func<string, Action<List<List<int[]>>>, string> Draw = ( sWhat, Change ) => {
+						int[] anAx = new int[8];
+						for( int j = 0; j < 3; j++ ) { anLo[j] = int.MaxValue; anHi[j] = int.MinValue; }
+						for( int d = 0; d < nDraws; d++ ) { List<List<int[]>> T = Copy( Tris ); Change( T ); anAx[Hit( T )]++; }
+						int nX = 0, nY = 0, nZ = 0;
+						for( int b = 0; b < 8; b++ ) { if( (b & 1) != 0 ) nX += anAx[b]; if( (b & 2) != 0 ) nY += anAx[b]; if( (b & 4) != 0 ) nZ += anAx[b]; }
+						return string.Format( "{0}: all {1}, x {2} y {3} z {4} (steps from the centre {5}..{6} {7}..{8} {9}..{10})", sWhat, anAx[7], nX, nY, nZ, anLo[0], anHi[0], anLo[1], anHi[1], anLo[2], anHi[2] );
+					};
+					for( int i = 0; i < nMtls; i++ ) {
+						int ii = i;
+						ApeMaterial m = Seg.Materials[i];
+						Console.WriteLine( "  mtl {0}: {1} triangles, flags 0x{2:x}, two-sided {3}, coll 0x{4:x}", i, Tris[i].Count, m.Flags, Two[i] ? 1 : 0, m.Commands.CollMask );
+						if( Tris[i].Count < 2 ) continue;
+						Console.WriteLine( "    {0}; {1}; {2}", Draw( "shuffled", T => Shuffle( T[ii] ) ), Draw( "turned", T => Turn( T[ii] ) ), Draw( "both", T => { Shuffle( T[ii] ); Turn( T[ii] ); } ) );
+						// (single changes: swaps, moves, turns...)
+						int nSw = 0, nSwAll = 0, nMv = 0, nMvAll = 0, nTu = 0;
+						List<string> Ex = new List<string>();
+						int n = Tris[i].Count;
+						if( n <= 400 ) {
+							for( int a = 0; a < n; a++ ) for( int b = a + 1; b < n; b++ ) {
+								List<List<int[]>> T = Copy( Tris ); int[] t = T[i][a]; T[i][a] = T[i][b]; T[i][b] = t; nSwAll++;
+								if( Hit( T ) == 7 ) { nSw++; if( Ex.Count < 6 ) Ex.Add( "swap " + a + "," + b ); }
+							}
+							for( int a = 0; a < n; a++ ) for( int b = 0; b < n; b++ ) {
+								if( a == b || b == a + 1 ) continue;
+								List<List<int[]>> T = Copy( Tris ); int[] t = T[i][a]; T[i].RemoveAt( a ); T[i].Insert( b, t ); nMvAll++;
+								if( Hit( T ) == 7 ) { nMv++; if( Ex.Count < 12 ) Ex.Add( "move " + a + "->" + b ); }
+							}
+						}
+						for( int a = 0; a < n; a++ ) for( int r = 1; r < 3; r++ ) {
+							List<List<int[]>> T = Copy( Tris ); int[] t = T[i][a]; T[i][a] = new int[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] };
+							if( Hit( T ) == 7 ) { nTu++; if( Ex.Count < 18 ) Ex.Add( "turn " + a + "/" + r ); }
+						}
+						Console.WriteLine( "    single changes giving the centre: swaps {0} of {1}, moves {2} of {3}, turns {4} of {5}{6}", nSw, nSwAll, nMv, nMvAll, nTu, n * 2, Ex.Count > 0 ? ": " + string.Join( " ", Ex ) : "" );
+					}
+					Console.WriteLine( "  {0}", Draw( "every material shuffled", T => { foreach( var L in T ) Shuffle( L ); } ) );
+					Console.WriteLine( "  {0}", Draw( "every material shuffled and turned", T => { foreach( var L in T ) { Shuffle( L ); Turn( L ); } } ) );
+					if( nMtls > 1 && nMtls <= 8 ) {
+						// (the materials' order: every permutation...)
+						int nPerm = 0, nPermHit = 0;
+						List<string> PEx = new List<string>();
+						Action<int[], int> Perm = null;
+						Perm = ( P, k ) => {
+							if( k == P.Length ) {
+								nPerm++;
+								List<List<int[]>> T = P.Select( x => Tris[x] ).ToList();
+								List<bool> TwoWas = new List<bool>( Two );
+								for( int x = 0; x < P.Length; x++ ) Two[x] = TwoWas[P[x]];
+								if( Hit( T ) == 7 ) { nPermHit++; if( PEx.Count < 8 ) PEx.Add( string.Join( ",", P ) ); }
+								for( int x = 0; x < P.Length; x++ ) Two[x] = TwoWas[x];
+								return;
+							}
+							for( int j = k; j < P.Length; j++ ) { int t = P[k]; P[k] = P[j]; P[j] = t; Perm( P, k + 1 ); t = P[k]; P[k] = P[j]; P[j] = t; }
+						};
+						Perm( Enumerable.Range( 0, nMtls ).ToArray(), 0 );
+						Console.WriteLine( "  material orders giving the centre: {0} of {1}{2}", nPermHit, nPerm, PEx.Count > 0 ? ": " + string.Join( " ", PEx ) : "" );
+					}
+					return 0;
+				}
 				case "mtlbox": {
 					// The materials of a decompiled .wld / .ape with triangles in a box (x0 y0 z0 x1 y1 z1): segment, index,
 					// shader, layers used, textures, triangles inside...

@@ -1344,10 +1344,28 @@ namespace Unpasm {
 							m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
 							Ape.Materials.Add( m );
 							UnitMtl[m] = nMtl;
-							if( Pend != null && m.NumIndices == Tris.Count * 3 && Enumerable.Range( 0, Tris.Count ).All( t => Ape.Indices[(int)m.FirstIndex + t * 3] == Tris[t][0] && Ape.Indices[(int)m.FirstIndex + t * 3 + 1] == Tris[t][1] && Ape.Indices[(int)m.FirstIndex + t * 3 + 2] == Tris[t][2] ) ) {
+							bool bRedo = Pend != null && m.NumIndices == Tris.Count * 3 && Enumerable.Range( 0, Tris.Count ).All( t => Ape.Indices[(int)m.FirstIndex + t * 3] == Tris[t][0] && Ape.Indices[(int)m.FirstIndex + t * 3 + 1] == Tris[t][1] && Ape.Indices[(int)m.FirstIndex + t * 3 + 2] == Tris[t][2] );
+							// (a list written with copies of a repeated triangle's vertices, TrisSeen above: searched too, its copies kept
+							// on the repeats when written again, _WriteRedo; gess_elifta's beams, 3 of 51...)
+							if( !bRedo && RedoCopies && Pend != null && m.NumIndices == Tris.Count * 3 && Enumerable.Range( 0, Tris.Count * 3 ).All( k => Ape.Verts[(int)Ape.Indices[(int)m.FirstIndex + k]].Pos.Equals( Ape.Verts[(int)Tris[k / 3][k % 3]].Pos ) ) ) {
+								Pend.Tris = Tris.Select( t => (uint[])t.Clone() ).ToList();
+								Pend.Written = Enumerable.Range( 0, Tris.Count ).Select( t => new[] { Ape.Indices[(int)m.FirstIndex + t * 3], Ape.Indices[(int)m.FirstIndex + t * 3 + 1], Ape.Indices[(int)m.FirstIndex + t * 3 + 2] } ).ToList();
+								bRedo = true;
+							}
+							if( bRedo ) {
 								Pend.Mtl = m;
 								Redos.Add( Pend );
 							}
+#if LMTOOLS
+							if( Environment.GetEnvironmentVariable( "UNPASM_REDODIAG" ) != null ) {
+								List<XbCluster> G2 = Mtl.Clusters.Where( c => c.Seg == s && c.LOD == nLOD ).ToList();
+								Console.WriteLine( "  redodiag: {0} seg {1} mtl {2} LOD {3}: {4} tris (ape {5}), clusters {6} ({7}), collision kinds {8}, flips {9}, pend {10}, searched {11}",
+									Mesh.Name, s, nMtl, nLOD, Tris.Count, m.NumIndices / 3, G2.Count, string.Join( " ", G2.Select( c => c.ListTriCount + "L/" + c.StripCount + "S" ) ), Colls.Distinct().Count(),
+									FlipKeys.Count( k => k != null ), Pend != null, bRedo );
+								if( Pend != null && !bRedo ) Console.WriteLine( "  redodiag:   kept {0} of {1}, triangles written otherwise: {2}", Kept.Count, Tris.Count,
+									m.NumIndices == Tris.Count * 3 ? string.Join( " ", Enumerable.Range( 0, Tris.Count ).Where( t => Ape.Indices[(int)m.FirstIndex + t * 3] != Tris[t][0] || Ape.Indices[(int)m.FirstIndex + t * 3 + 1] != Tris[t][1] || Ape.Indices[(int)m.FirstIndex + t * 3 + 2] != Tris[t][2] ) ) : "(count differs)" );
+							}
+#endif
 							if( UnderKeys != null && UnderKeys.Count > 0 ) VrSplits.Add( new VrSplit { Seg = Ape, Mtl = m, Under = UnderKeys, Floor = anVrFloor } );
 						}
 					}
@@ -1855,6 +1873,41 @@ namespace Unpasm {
 			public List<uint[]> Orig;
 			public bool[] InColl;
 			public ApeMaterial Mtl;
+			public List<uint[]> Tris, Written;		// (where repeats were written on copies of their vertices: the order as written, and its indices)
+		}
+		public static bool RedoCopies = true;
+		// A searched list's new order into the .ape: as it is, or where its repeated triangles were written on copies of their
+		// vertices, each repeat in turn (in the new order) on the next of its written copies...
+		static void _WriteRedo( List<uint> Idx, _Redo r, List<uint[]> T2 ) {
+			int nFirst = (int)r.Mtl.FirstIndex;
+			if( r.Written == null ) {
+				for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) Idx[nFirst + t * 3 + k] = T2[t][k];
+				return;
+			}
+			Dictionary<string, List<int>> ByKey = new Dictionary<string, List<int>>();
+			for( int e = 0; e < r.Tris.Count; e++ ) {
+				string sKey = string.Join( ",", r.Tris[e].OrderBy( i => i ) );
+				List<int> L;
+				if( !ByKey.TryGetValue( sKey, out L ) ) ByKey[sKey] = L = new List<int>();
+				L.Add( e );
+			}
+			Dictionary<string, int> Used = new Dictionary<string, int>();
+			for( int t = 0; t < T2.Count; t++ ) {
+				string sKey = string.Join( ",", T2[t].OrderBy( i => i ) );
+				List<int> L;
+				int n;
+				Used.TryGetValue( sKey, out n );
+				if( !ByKey.TryGetValue( sKey, out L ) || n >= L.Count ) {
+					for( int k = 0; k < 3; k++ ) Idx[nFirst + t * 3 + k] = T2[t][k];
+					continue;
+				}
+				Used[sKey] = n + 1;
+				int e2 = L[n];
+				for( int k = 0; k < 3; k++ ) {
+					int j = Array.IndexOf( r.Tris[e2], T2[t][k] );
+					Idx[nFirst + t * 3 + k] = j >= 0 ? r.Written[e2][j] : T2[t][k];
+				}
+			}
 		}
 		static Func<List<int[]>, bool> _ExtraSum;
 		static StripInvert.SumSpec _ExtraSpec, _SegCheckSpec;
@@ -1925,7 +1978,7 @@ namespace Unpasm {
 						_ExtraSum = null; _ExtraSpec = null;
 						ApartTris.Clear();
 						if( bOK && T2.Count * 3 == nNum && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
-							for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) x.Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
+							_WriteRedo( x.Ape.Indices, r, T2 );
 							bDone = true;
 #if LMTOOLS
 							if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  mtlsum: {0} material {1}: put right by the list of segment {2} searched again", Mesh.Name, Mesh.Materials.IndexOf( m ), x.Seg );
@@ -2246,6 +2299,30 @@ namespace Unpasm {
 			return null;
 		}
 
+#if LMTOOLS
+		// (an order of a list against the collision data: each face's collision triangle in turn, its first corner, and the order
+		// within each packet; as mesh-a3-mtlnear's _CollOrderOk...)
+		static bool _SegCollOrderOk( XbMesh Mesh, XbCluster Cl, List<int[]> N ) {
+			Dictionary<string, List<XbCollTri>> ByFace = _CollByFace( Mesh, Cl.VB );
+			Dictionary<string, int> Next = new Dictionary<string, int>();
+			Dictionary<int, int> Last = new Dictionary<int, int>();
+			foreach( int[] f in N ) {
+				string sKey = _RotKey( f[0], f[1], f[2] );
+				List<XbCollTri> L;
+				if( !ByFace.TryGetValue( sKey, out L ) ) continue;
+				if( SegColl && L.Any( t => t.Seg != Cl.Seg ) ) L = L.Where( t => t.Seg == Cl.Seg ).ToList();
+				int k;
+				Next.TryGetValue( sKey, out k );
+				if( k >= L.Count ) continue;
+				Next[sKey] = k + 1;
+				int nPacket = (L[k].Tree << 24) | (L[k].Node << 8) | L[k].Packet, nLast;
+				if( f[0] != L[k].Idx[0] ) return false;
+				if( Last.TryGetValue( nPacket, out nLast ) && L[k].Order < nLast ) return false;
+				Last[nPacket] = L[k].Order;
+			}
+			return true;
+		}
+#endif
 		static void _SegmentSum( XbMesh Mesh, int s, ApeSegment Ape, List<_Redo> Redos ) {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
@@ -2319,6 +2396,7 @@ namespace Unpasm {
 					for( int t = 0; t < VBT.Count; t++ ) for( int k = 0; k < 3; k++ ) Pos[VBT[t][k]] = Ape.Verts[(int)r.Orig[t][k]].Pos;
 				}
 				_ExtraSpec = new StripInvert.SumSpec { PosOf = i => { Vec3 p; if( !Pos.TryGetValue( i, out p ) ) Pos[i] = p = Mesh.GetVertex( c.VB, i ).Pos; return p; }, SX = fPX, SY = fPY, SZ = fPZ, After = After.ToArray(), Mul = fR, Want = Want, What = "seg" };
+				bool bNearDone = false;
 				_ExtraSum = Order => {
 					float fX = fPX, fY = fPY, fZ = fPZ;
 					foreach( int[] f in Order ) {
@@ -2330,6 +2408,47 @@ namespace Unpasm {
 					}
 					foreach( Vec3 p in After ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
 					bool bRight = (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
+#if LMTOOLS
+					if( !bRight && !bNearDone && Environment.GetEnvironmentVariable( "UNPASM_SEGNEAR" ) != null && Order.Count * 3 == nNum && StripOrder.Perfect( Order ) ) {
+						// (diagnostic: every single swap, move and turn of this legal order: how many give the segment's sum, and of
+						// those how many keep the collision data's order and first corners, and the strips...)
+						bNearDone = true;
+						Func<List<int[]>, bool> Gives = O => {
+							float gX = fPX, gY = fPY, gZ = fPZ;
+							foreach( int[] f in O ) foreach( int i in f ) { Vec3 p = Pos.ContainsKey( i ) ? Pos[i] : Mesh.GetVertex( c.VB, i ).Pos; gX = (float)(gX + p.X); gY = (float)(gY + p.Y); gZ = (float)(gZ + p.Z); }
+							foreach( Vec3 p in After ) { gX = (float)(gX + p.X); gY = (float)(gY + p.Y); gZ = (float)(gZ + p.Z); }
+							return (float)(gX * fR) == Want.X && (float)(gY * fR) == Want.Y && (float)(gZ * fR) == Want.Z;
+						};
+						List<int[]> Base = Order.Select( f => (int[])f.Clone() ).ToList();
+						int nN = Base.Count, nSum = 0, nColl = 0, nStrip = 0;
+						List<string> Ok = new List<string>();
+						Action<List<int[]>, string> Test = ( O, sWhat ) => {
+							if( !Gives( O ) ) return;
+							nSum++;
+							if( !_SegCollOrderOk( Mesh, c, O ) ) return;
+							nColl++;
+							if( !StripOrder.Perfect( O ) ) return;
+							nStrip++;
+							// (and the material's own average, where the material is this one list)
+							string sMtl = "";
+							XbMaterial Mm = Mesh.Materials.FirstOrDefault( mm => mm.Clusters.Contains( c ) );
+							if( Mm != null && Mm.Clusters.Count == 1 ) {
+								float hX = 0, hY = 0, hZ = 0, fInv = (float)(1f / (float)(O.Count * 3));
+								foreach( int[] f in O ) foreach( int i in f ) { Vec3 p = Mesh.GetVertex( c.VB, i ).Pos; hX = (float)(hX + p.X); hY = (float)(hY + p.Y); hZ = (float)(hZ + p.Z); }
+								sMtl = (float)(hX * fInv) == Mm.AveragePos.X && (float)(hY * fInv) == Mm.AveragePos.Y && (float)(hZ * fInv) == Mm.AveragePos.Z ? " (material's average right)" : " (material's average lost)";
+							}
+							if( Ok.Count < 8 ) Ok.Add( sWhat + sMtl );
+						};
+						for( int a = 0; a < nN; a++ ) for( int b = 0; b < nN; b++ ) {
+							if( a == b ) continue;
+							if( a < b ) { List<int[]> O = new List<int[]>( Base ); int[] t = O[a]; O[a] = O[b]; O[b] = t; Test( O, "swap " + a + "," + b ); }
+							if( b != a + 1 ) { List<int[]> O = new List<int[]>( Base ); int[] t = O[a]; O.RemoveAt( a ); O.Insert( b, t ); Test( O, "move " + a + "->" + b ); }
+						}
+						for( int a = 0; a < nN; a++ ) for( int r2 = 1; r2 < 3; r2++ ) { List<int[]> O = new List<int[]>( Base ); int[] t = O[a]; O[a] = new[] { t[r2], t[(r2 + 1) % 3], t[(r2 + 2) % 3] }; Test( O, "turn " + a + "/" + r2 ); }
+						Console.WriteLine( "  segnear: {0} seg {1} list at {2} ({3} faces): single changes giving the sum {4}, in collision order {5}, strips too {6}{7}", Mesh.Name, s, c.ListStart, nN, nSum, nColl, nStrip, Ok.Count > 0 ? ": " + string.Join( " ", Ok ) : "" );
+						StripOrder.Perfect( Order );
+					}
+#endif
 					if( !bRight && JointSegSum && Cands.Count < JointCands && Order.Count * 3 == nNum && StripOrder.Perfect( Order ) && CandSeen.Add( string.Join( ";", Order.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) ) ) {
 						Cands.Add( Order.Select( f => (int[])f.Clone() ).ToList() );
 					}
@@ -2342,7 +2461,7 @@ namespace Unpasm {
 				if( Cands.Count > 0 ) { CandRedo.Add( r ); CandOrders.Add( Cands ); CandPos.Add( Pos ); }
 				if( !bOK || T2.Count * 3 != nNum ) continue;
 				List<uint> Was = Ape.Indices.GetRange( nFirst, nNum );
-				for( int t = 0; t < T2.Count; t++ ) for( int k = 0; k < 3; k++ ) Ape.Indices[nFirst + t * 3 + k] = T2[t][k];
+				_WriteRedo( Ape.Indices, r, T2 );
 				if( Right() ) {
 					SegSumSolved++;
 					return;
@@ -2499,7 +2618,7 @@ namespace Unpasm {
 						_ForceOrder = null;
 						ApartTris.Clear();
 						if( !bOK || T2.Count * 3 != nNum ) { bAll = false; break; }
-						for( int t = 0; t < T2.Count; t++ ) for( int i = 0; i < 3; i++ ) Ape.Indices[nFirst + t * 3 + i] = T2[t][i];
+						_WriteRedo( Ape.Indices, r, T2 );
 					}
 					if( bAll && Right() ) {
 #if LMTOOLS

@@ -210,6 +210,11 @@ namespace Unpasm {
 		// Every piece read, as (what, offset, bytes): `sections` compares them between two files...
 		public List<Tuple<string, uint, int>> Sections = new List<Tuple<string, uint, int>>();
 
+		// (a piece only named for secdump, never needed to read the mesh: named where it fits, else left out, never an error)...
+		void _Name( uint nOffset, int nBytes, string sWhat ) {
+			if( nOffset != 0 && nBytes > 0 && nOffset + nBytes <= Data.Length ) Sections.Add( Tuple.Create( sWhat, nOffset, nBytes ) );
+		}
+
 		void _Check( uint nOffset, int nBytes, string sWhat ) {
 			if( nOffset == 0 || nOffset + nBytes > Data.Length ) {
 				throw new FormatException( string.Format( "{0} at 0x{1:x} (+{2}) is outside the file ({3} bytes)", sWhat, nOffset, nBytes, Data.Length ) );
@@ -408,14 +413,14 @@ namespace Unpasm {
 				}
 				// (the bump-mapped VB's tangent and binormal a vertex, FDX8BasisVectors_t: fdx8load.cpp)...
 				if( VB.BasisOffset != 0 ) {
-					_Check( VB.BasisOffset, VB.VtxCount * 24, "basis vectors" );
+					_Name( VB.BasisOffset, VB.VtxCount * 24, "basis vectors" );
 				}
 				VBs.Add( VB );
 			}
 			// (FDX8Mesh_t's anIndicesCount and apDXIB arrays, one entry an index buffer)...
 			if( nIBCount > 0 ) {
-				_Check( nIndicesCount, nIBCount * 2, "index counts" );
-				_Check( nIBs, nIBCount * 4, "index buffer pointers" );
+				_Name( nIndicesCount, nIBCount * 2, "index counts" );
+				_Name( nIBs, nIBCount * 4, "index buffer pointers" );
 			}
 			for( int i = 0; i < nIBCount; i++ ) {
 				int nCount = Bin.U16( a, (int)nIndicesCount + i * 2 );
@@ -458,8 +463,8 @@ namespace Unpasm {
 				int nRootVerts = a[n + 15];
 				uint nRootVertsAt = Bin.U32( a, n + 16 ), nIntervals = Bin.U32( a, n + 64 );
 				int nTreeType = a[n + 5];
-				if( nRootVerts > 0 && nRootVertsAt != 0 ) _Check( nRootVertsAt, nRootVerts * 12, "collision root vertices" );
-				if( nIntervals != 0 && nTreeType < 4 ) _Check( nIntervals, new[] { 3, 7, 9, 13 }[nTreeType] * Tree.NodeCount * 8, "collision intervals" );
+				if( nRootVerts > 0 && nRootVertsAt != 0 ) _Name( nRootVertsAt, nRootVerts * 12, "collision root vertices" );
+				if( nIntervals != 0 && nTreeType < 4 ) _Name( nIntervals, new[] { 3, 7, 9, 13 }[nTreeType] * Tree.NodeCount * 8, "collision intervals" );
 				for( int k = 0; k < Tree.NodeCount; k++ ) {
 					int m = (int)nNodes + k * 16;
 					_Check( (uint)m, 16, "collision node" );

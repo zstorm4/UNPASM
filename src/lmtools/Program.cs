@@ -4851,6 +4851,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertms" && i + 1 < asArgs.Length ) { StripInvert.MaxMs = int.Parse( asArgs[++i] ); continue; }		// (...and its time a list, 20000 as built)
 				if( asArgs[i] == "--nohiddenswap" ) { StripInvert.HiddenSwap = false; continue; }		// (StripInvert reads list ties without the swaps' hidden degenerate faces, as o18)
 				if( asArgs[i] == "--nosegmtlorder" ) { Decompile.SegMtlOrder = false; continue; }		// (a later segment's materials in the compiled order, as before)
+				if( asArgs[i] == "--noorphanplace" ) { Decompile.OrphanPlace = false; continue; }		// (NO_DRAW runs at the segment's end, as before)
 				if( asArgs[i] == "--nosegmtlorderlod" ) { Decompile.SegMtlOrderLOD = false; continue; }		// (segment 0 and later LOD parts in the compiled order, as before)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--nocollonlypackets" ) { Decompile.CollOnlyPacketOrder = false; continue; }		// (undrawn collision materials by collision setting only, not by their packets' order)

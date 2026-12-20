@@ -1530,7 +1530,17 @@ namespace Unpasm {
 							Ape.Indices.Add( (uint)t[2] );
 						}
 						m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
-						Ape.Materials.Add( m );
+						// (Where it goes: pasm numbers a VB's vertices material after material, so the run's own vertices show its
+						// place, before the first material whose first own vertex of the VB comes after them.  grdlloadr00 seg 0:
+						// the run 1040..1042 is between drawn material 1's 695..1039 and the undrawn 1043..; written last, it came
+						// out at 1048..1050 and moved the collision materials' vertices by 3...)
+						int nAt = OrphanPlace ? _OrphanPlace( Ape, VertMap, Run.Key, Run.Value.Min() ) : -1;
+						if( nAt >= 0 ) {
+							Ape.Materials.Insert( nAt, m );
+							OrphansPlaced++;
+						} else {
+							Ape.Materials.Add( m );
+						}
 					}
 				}
 
@@ -1650,6 +1660,7 @@ namespace Unpasm {
 		// first triangles (goditable00's segment 1: the packet of VB 0 before that of VB 1, materials 2 and 1).  Materials new in
 		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
 		public static bool SegMtlOrder = true;
+		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
 		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
@@ -2466,7 +2477,7 @@ namespace Unpasm {
 			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
 		}
 
-		public static int ExactMisses, ExactWide, OrphansUncovered;
+		public static int ExactMisses, ExactWide, OrphansUncovered, OrphansPlaced;
 
 		// pasm's test for a triangle it drops as it loads: any edge's squared length under 1e-8...
 		static bool _ZeroAreaTri( List<ApeVert> Verts, int[] t ) {
@@ -3034,6 +3045,25 @@ namespace Unpasm {
 		// Runs of VB vertices that no drawn or collision triangle uses, by the segment each belongs in (VB, indices):
 		// the segment whose bound sphere holds the run, its vertices taken into model space as that segment's would
 		// be (a rigid segment's are in its bone's space); one segment, that one...
+		// The place among the segment's materials for a NO_DRAW run whose lowest vertex of VB nVB is nLow: before the first
+		// material that brings in a vertex of that VB, as its first, above nLow; -1 for the end...
+		static int _OrphanPlace( ApeSegment Ape, Dictionary<long, int> VertMap, int nVB, int nLow ) {
+			Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
+			foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
+			HashSet<long> Seen = new HashSet<long>();
+			for( int k = 0; k < Ape.Materials.Count; k++ ) {
+				ApeMaterial am = Ape.Materials[k];
+				int nFirst = int.MaxValue;
+				for( int j = 0; j < (int)am.NumIndices; j++ ) {
+					long nKey;
+					if( !ApeToVB.TryGetValue( (int)Ape.Indices[(int)am.FirstIndex + j], out nKey ) || !Seen.Add( nKey ) ) continue;
+					if( (int)(nKey >> 32) == nVB && (int)(nKey & 0xffffffff) < nFirst ) nFirst = (int)(nKey & 0xffffffff);
+				}
+				if( nFirst != int.MaxValue && nFirst > nLow ) return k;
+			}
+			return -1;
+		}
+
 		static Dictionary<int, List<KeyValuePair<int, List<int>>>> _OrphanRuns( XbMesh Mesh ) {
 			Dictionary<int, List<KeyValuePair<int, List<int>>>> Out = new Dictionary<int, List<KeyValuePair<int, List<int>>>>();
 			Dictionary<int, HashSet<int>> Used = new Dictionary<int, HashSet<int>>();

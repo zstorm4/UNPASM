@@ -1230,8 +1230,52 @@ namespace Unpasm {
 
 						// The copies the stripper dropped, after the rest (not when folded two-sided)...
 						if( Copies.Count > 0 && Kept.Count == Tris.Count ) {
+							// (CopyPlace: each where its collision triangle stands in its packet, after the triangle whose collision is
+							// stored just before it: pasm keeps a leaf packet's triangles in the art's order (grzazomba00, tree 11)...)
+							Dictionary<int, long> ApeToVBc = null;
+							Func<uint[], string> DrawnKey = null;
+							Dictionary<string, int> CopySeen = new Dictionary<string, int>();
+							if( CopyPlace ) {
+								ApeToVBc = new Dictionary<int, long>();
+								foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVBc[kv.Value] = kv.Key;
+								DrawnKey = t => {
+									long[] an = t.Select( v => { long k; return ApeToVBc.TryGetValue( (int)v, out k ) ? k : -1L; } ).ToArray();
+									if( an.Any( k => k < 0 ) || an.Select( k => k >> 32 ).Distinct().Count() != 1 ) return null;
+									return _OrientKey( Mesh, (int)(an[0] >> 32), an.Select( k => (int)(k & 0xffffffff) ).ToArray() );
+								};
+							}
 							for( int i = 0; i < Copies.Count; i++ ) {
-								Kept.Add( Tris.Count );
+								int nAt = -1;
+								string sKey = CopyPlace ? DrawnKey( Copies[i] ) : null;
+								if( sKey != null ) {
+									int nSeen;
+									CopySeen[sKey] = nSeen = (CopySeen.TryGetValue( sKey, out nSeen ) ? nSeen : 0) + 1;
+									List<XbCollTri> C = Mesh.CollTris.Where( c => c.Seg == s && _OrientKey( Mesh, c.VB, new[] { c.Idx[0], c.Idx[2], c.Idx[1] } ) == sKey ).OrderBy( c => c.Order ).ToList();
+									int nOwn = C.Count - Copies.Count( x => DrawnKey( x ) == sKey ) + nSeen - 1;		// (the originals take the first)
+									if( nOwn >= 0 && nOwn < C.Count ) {
+										XbCollTri cc = C[nOwn];
+										XbCollTri Pred = Mesh.CollTris.FirstOrDefault( c => c.Order == cc.Order - 1 && c.Tree == cc.Tree && c.Node == cc.Node && c.Packet == cc.Packet );
+										if( Pred != null ) {
+											string sPred = _OrientKey( Mesh, Pred.VB, new[] { Pred.Idx[0], Pred.Idx[2], Pred.Idx[1] } );
+											for( int k = 0; k < Kept.Count; k++ ) if( DrawnKey( Tris[Kept[k]] ) == sPred ) { nAt = k + 1; break; }
+										}
+										// (the one before it another material's: before the one after it, if that's this material's)
+										XbCollTri Succ = nAt < 0 ? Mesh.CollTris.FirstOrDefault( c => c.Order == cc.Order + 1 && c.Tree == cc.Tree && c.Node == cc.Node && c.Packet == cc.Packet ) : null;
+										if( Succ != null ) {
+											string sSucc = _OrientKey( Mesh, Succ.VB, new[] { Succ.Idx[0], Succ.Idx[2], Succ.Idx[1] } );
+											for( int k = 0; k < Kept.Count; k++ ) if( DrawnKey( Tris[Kept[k]] ) == sSucc ) { nAt = k; break; }
+										}
+									}
+								}
+#if LMTOOLS
+								if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) != null ) Console.WriteLine( "  copyplace: {0} mtl {1} seg {2} LOD {3}: copy {4} of {5} faces: at {6}", Mesh.Name, nMtl, s, nLOD, sKey, Kept.Count, nAt );
+#endif
+								if( nAt >= 0 ) {
+									Kept.Insert( nAt, Tris.Count );
+									CopiesPlaced++;
+								} else {
+									Kept.Add( Tris.Count );
+								}
 								Tris.Add( Copies[i] );
 								Colls.Add( Colls[CopyOf[i]] );
 							}
@@ -1661,6 +1705,7 @@ namespace Unpasm {
 		// first triangles (goditable00's segment 1: the packet of VB 0 before that of VB 1, materials 2 and 1).  Materials new in
 		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
 		public static bool SegMtlOrder = true;
+		public static bool CopyPlace = true;		// (copies the stripper dropped placed by their collision packets: --nocopyplace)
 		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
@@ -2587,7 +2632,7 @@ namespace Unpasm {
 		// turns into the cluster's compiled order; left as they are when none is found...
 		// (abFlip: triangles to go in the other way round from how they're drawn, which the stripper must flip back; true
 		// when an order is found)
-		public static int FlipsWritten, FlipsLeft, FacesKeptApart, CopiesWritten;
+		public static int FlipsWritten, FlipsLeft, FacesKeptApart, CopiesWritten, CopiesPlaced;
 		// (set by _ReorderForStripper: the triangles of Tris, in its order, to write in a material of their own)
 		static List<int> ApartTris = new List<int>();
 		// (off: the triangle order as before 12/17, from the strips and the VB's numbering alone)

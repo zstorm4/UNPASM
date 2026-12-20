@@ -4854,6 +4854,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nohiddenswap" ) { StripInvert.HiddenSwap = false; continue; }		// (StripInvert reads list ties without the swaps' hidden degenerate faces, as o18)
 				if( asArgs[i] == "--norefinefaceorder" ) { StripOrder.RefineFaceOrder = false; continue; }		// (Refine: a packet whose order does not hold whole is left as it is, as before)
 				if( asArgs[i] == "--nosegmtlorder" ) { Decompile.SegMtlOrder = false; continue; }		// (a later segment's materials in the compiled order, as before)
+				if( asArgs[i] == "--nocopyplace" ) { Decompile.CopyPlace = false; continue; }		// (the copies the stripper dropped after the rest, as before)
 				if( asArgs[i] == "--noorphanplace" ) { Decompile.OrphanPlace = false; continue; }		// (NO_DRAW runs at the segment's end, as before)
 				if( asArgs[i] == "--nosegmtlorderlod" ) { Decompile.SegMtlOrderLOD = false; continue; }		// (segment 0 and later LOD parts in the compiled order, as before)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)

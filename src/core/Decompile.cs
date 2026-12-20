@@ -1085,6 +1085,14 @@ namespace Unpasm {
 									}
 									nColl = bCouldCollide ? nFallback : -1;
 #if LMTOOLS
+									if( bRigid && nLOD == nCollLOD && Mesh.CollTrees.Count > 0 && Environment.GetEnvironmentVariable( "UNPASM_SIZEDIAG" ) != null ) {
+										// (the size test with the cross product's terms kept in double and rounded once, as x87 code may have it)...
+										Vec3 q0 = Mesh.GetVertex( Cluster.VB, Tri[0] ).Pos, q1 = Mesh.GetVertex( Cluster.VB, Tri[1] ).Pos, q2 = Mesh.GetVertex( Cluster.VB, Tri[2] ).Pos;
+										float ax = q0.X - q1.X, ay = q0.Y - q1.Y, az = q0.Z - q1.Z, bx = q0.X - q2.X, by = q0.Y - q2.Y, bz = q0.Z - q2.Z;
+										double cx = (double)ay * bz - (double)az * by, cy = (double)az * bx - (double)ax * bz, cz = (double)ax * by - (double)ay * bx;
+										float fD = (float)(cx * cx + cy * cy + cz * cz), fF = _VBCrossMag2( Mesh, Cluster.VB, Tri );
+										if( (fD < 0.00001f) != (fF < 0.00001f) ) Console.WriteLine( "  sizediag: {0} seg {1} mtl {2} tri {3},{4},{5}: float {6:R} double {7:R} (no collision)", Mesh.Name, s, nMtl, Tri[0], Tri[1], Tri[2], fF, fD );
+									}
 									if( nColl == -1 && nFallback != -1 && Environment.GetEnvironmentVariable( "UNPASM_COLLDIAG" ) != null ) {
 										Vec3 q0 = Mesh.GetVertex( Cluster.VB, Tri[0] ).Pos, q1 = Mesh.GetVertex( Cluster.VB, Tri[1] ).Pos, q2 = Mesh.GetVertex( Cluster.VB, Tri[2] ).Pos;
 										Console.WriteLine( "  colldiag {0} seg {1} mtl {2}: |cross|^2 model {3:G4}; bone-space corners {4} {5} {6}", Mesh.Name, s, nMtl, _CrossMag2( Ape.Verts, anTri ), q0, q1, q2 );

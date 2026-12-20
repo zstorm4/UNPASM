@@ -325,6 +325,49 @@ namespace Unpasm {
 			return 2;
 		}
 
+		public static bool OneLayerLerp = true, EnvSlotUnused = true;
+		public static int OneLayerLerpCount, EnvSlotUnusedCount;
+		static bool _bObjectMesh;
+
+		// The one texture instance in a material's block that nothing of the material points to (null: none,
+		// or more than one, or the block's bounds are not clear)...
+		static XbTexRef _LooseTexInst( XbMesh Mesh, XbMaterial Mtl ) {
+			XbTexRef Base = Mtl.Layers[0];
+			if( Base == null ) {
+				return null;
+			}
+			uint nEnd = uint.MaxValue;
+			foreach( XbMaterial m in Mesh.Materials ) {
+				if( m.Layers[0] != null && m.Layers[0].Offset > Base.Offset && m.Layers[0].Offset < nEnd ) {
+					nEnd = m.Layers[0].Offset;
+				}
+				if( m.FirstAfterTexInsts > Base.Offset && m.FirstAfterTexInsts < nEnd ) {
+					nEnd = m.FirstAfterTexInsts;
+				}
+			}
+			if( nEnd == uint.MaxValue || (nEnd - Base.Offset) % 28 != 0 || nEnd - Base.Offset > 28 * 12 ) {
+				return null;
+			}
+			HashSet<uint> Refd = new HashSet<uint>();
+			foreach( XbTexRef r in Mtl.Layers.Concat( new[] { Mtl.DetailMap, Mtl.ZMask, Mtl.EMask, Mtl.SMask, Mtl.BumpMap } ) ) {
+				if( r != null ) Refd.Add( r.Offset );
+			}
+			foreach( XbLightMap l in Mtl.LightMaps ) {
+				if( l.Tex != null ) Refd.Add( l.Tex.Offset );
+			}
+			XbTexRef Loose = null;
+			for( uint o = Base.Offset; o < nEnd; o += 28 ) {
+				if( !Refd.Contains( o ) ) {
+					XbTexRef r = Mesh.TexRefAt( o );
+					if( r == null || r.Name == "" || Loose != null ) {
+						return null;
+					}
+					Loose = r;
+				}
+			}
+			return Loose;
+		}
+
 		static string _Tex( XbTexRef Ref ) { return Ref == null ? "" : Ref.Name; }
 
 		static Vec3 _Xform( Mtx43 m, Vec3 v ) {
@@ -364,6 +407,13 @@ namespace Unpasm {
 			ApeMaterial m = new ApeMaterial();
 			for( int i = 0; i < 4; i++ ) {
 				m.Layers.Add( new ApeLayer() );
+			}
+			// A two-layer lerp shader on a material of one layer (the art names the shader itself): pasm made one texture
+			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00).  Object meshes only...
+			if( OneLayerLerp && _bObjectMesh && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
+				&& Mtl.Layers[2] == null ) {
+				nLayers = 1;
+				OneLayerLerpCount++;
 			}
 			m.LayersUsed = (uint)nLayers;
 			m.LODIndex = (ushort)nLOD;
@@ -485,6 +535,30 @@ namespace Unpasm {
 				m.LayersUsed = 1;
 			}
 
+			// A one-layer material with a texture instance in its block that no register points to.  Measured in this pasm
+			// (meshwork\a2\sv: every shader number, the environment slot filled / a second layer used): the liquid shaders
+			// of one layer make it from the base layer's environment slot (gorrwater's demorefl); any other one-layer
+			// shader makes it from a second layer the art has in use, which the shader never draws (gorrgrate01's
+			// temc_ref03).  Object meshes only...
+			if( EnvSlotUnused && _bObjectMesh && nLayers == 1 && !bEnvInLayer && Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] == "" ) {
+				XbTexRef Loose = _LooseTexInst( Mesh, Mtl );
+				if( Loose != null ) {
+					if( nShader == APE_LIQUID_ENV || nShader == APE_LIQUID_MOLTEN_1LAYER ) {
+						Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = Loose.Name;
+					} else {
+						ApeLayer Second = m.Layers[1];
+						Second.Textured = 1;
+						Second.Texnames[ApeLayer.TEXTURE_DIFFUSE] = Loose.Name;
+						Second.TileU = (byte)((Loose.InstFlags & 1) != 0 ? 1 : 0);
+						Second.TileV = (byte)((Loose.InstFlags & 2) != 0 ? 1 : 0);
+						Second.Commands.ShaderNum = nShader;
+						Second.Commands.ID = (byte)Loose.LayerID;
+						m.LayersUsed = 2;
+					}
+					EnvSlotUnusedCount++;
+				}
+			}
+
 			// Texture animation (FMeshTexLayerID_t, by the layer's ID)...
 			for( int i = 0; i < nLayers; i++ ) {
 				XbTexRef Ref = Mtl.Layers[i];
@@ -589,7 +663,13 @@ namespace Unpasm {
 				f.Lights.Add( Light( x, x.ParentBone >= 0 && x.ParentBone < Mesh.Bones.Count ? Mesh.Bones[x.ParentBone].Name : "", true ) );
 			}
 			_BoxSides( Mesh );
-			int nCollLOD = DecompileSegments( Mesh, f );
+			_bObjectMesh = true;
+			int nCollLOD;
+			try {
+				nCollLOD = DecompileSegments( Mesh, f );
+			} finally {
+				_bObjectMesh = false;
+			}
 			sAid = _MeshAid( Mesh, nCollLOD );
 			_afBoxCur = null;
 			_SegBoxCur.Clear();

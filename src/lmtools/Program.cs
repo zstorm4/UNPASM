@@ -119,6 +119,7 @@ namespace Unpasm {
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "list":		return _List( asArgs );
+				case "a2":			return A2Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
 				case "mtxcheck":	return Rev30Check.Run( asArgs );
 				case "mtxthr":		return Rev30Thr.Run( asArgs );
@@ -4433,6 +4434,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
+				if( asArgs[i] == "--noonelayerlerp" ) { Decompile.OneLayerLerp = false; continue; }		// (a lerp shader on one layer written as two layers, as before)
+				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }

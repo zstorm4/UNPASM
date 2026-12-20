@@ -17,8 +17,9 @@ pasm compresses lightmaps to DXT3, and small input changes win or lose whole blo
 - `tune/tuner8.py <ldump> <lights> <bake dir> <out> [step]` - per-light strength search: lights are packed into groups whose footprints don't share DXT blocks, each group is tried at +-step through the compressor, and each light keeps the sign that lowers the error on its own footprint.
 - `tune/tuner9.py` - the same for one colour channel (`CH=0/1/2`). Colours stay normalised (largest component 1, the rest folded into intensity).
 - `tune/apply.py` applies a `.rep` of changes to a lights file.
+- `tune/pick.py` applies the best N fitted-lamp changes of a search to the latest data file, skipping retail's lamps and lamps that reach texels at pasm's brightness cap.
 
-Lessons: take only the top 25-40 changes by gain (all of them scored worse each time). Keep retail's own lamps out of the search. A channel search does not model pasm's brightness cap (a colour longer than 2 is scaled to length 2), so raising red near capped texels lowers blue there; skip lights whose footprint reaches capped texels.
+Lessons: take only the top 25-40 changes by gain (all of them scored worse each time). Keep retail's own lamps out of the search: their in-game light on placed objects (not in the lightmaps) can go wrong. Build each candidate from the latest data file and commit only the lines it changes. A channel search does not model pasm's brightness cap (a colour longer than 2 is scaled to length 2), so raising red near capped texels lowers blue there; skip lights whose footprint reaches capped texels.
 
 ## Driving pasm under Wine (pasm-wine/)
 xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions are for that layout.

@@ -3226,9 +3226,17 @@ namespace Unpasm {
 				// Without switch_LOD pasm sets LOD i at d + 2*i*i*d, d being 1.8 times the bound radius
 				// (MLMesh::CalculateMeshLODSwitches()); those need no line.  Anything else came from the .aid, whose
 				// values can't hold a '.' (CAidFile::DoesStringContainInvalidChars()), so whole numbers...
+				// The table can hold more distances than LODCount (grdrrata_00: 3 LODs, 80,120,200; pasm's
+				// SetLODSwitchDistance() keeps any slot below 8), so take every slot up to the last that isn't -1...
 				float fDiameter = Mesh.BoundSphere.Radius * 1.8f;
+				int nLast = Mesh.LODCount - 1;
+				for( int i = Mesh.LODCount; i < 8; i++ ) {
+					if( Mesh.LODDistance[i] != -1.0f ) {
+						nLast = i;
+					}
+				}
 				bool bDefault = true;
-				for( int i = 1; i < Mesh.LODCount; i++ ) {
+				for( int i = 1; i <= nLast; i++ ) {
 					float fAuto = fDiameter + (2.0f * i * i * fDiameter);
 					if( Math.Abs( Mesh.LODDistance[i] - fAuto ) > Math.Max( 0.001f, fAuto * 0.0001f ) ) {
 						bDefault = false;
@@ -3237,14 +3245,14 @@ namespace Unpasm {
 				if( !bDefault ) {
 					List<string> Switches = new List<string>();
 					bool bRounded = false;
-					for( int i = 1; i < Mesh.LODCount; i++ ) {
+					for( int i = 1; i <= nLast; i++ ) {
 						double fRound = Math.Round( Mesh.LODDistance[i] );
 						bRounded |= Math.Abs( Mesh.LODDistance[i] - fRound ) > 0.001;
 						Switches.Add( ((long)fRound).ToString( CultureInfo.InvariantCulture ) );
 					}
 					if( bRounded ) {
 						Aid.AppendLine( "# unpasm: switch distances rounded (an .aid can't hold fractions); compiled: " +
-							string.Join( " ", Enumerable.Range( 1, Mesh.LODCount - 1 ).Select( i => Mesh.LODDistance[i].ToString( "R", CultureInfo.InvariantCulture ) ) ) );
+							string.Join( " ", Enumerable.Range( 1, nLast ).Select( i => Mesh.LODDistance[i].ToString( "R", CultureInfo.InvariantCulture ) ) ) );
 					}
 					Aid.AppendLine( "switch_LOD=" + string.Join( ",", Switches ) );
 				}

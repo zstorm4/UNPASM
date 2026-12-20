@@ -534,6 +534,173 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "posemu3": {
+					// The order of MultPoint's three additions (MLSegment.h TransformVerts): each rigid .ape vertex through the compiled
+					// ModelToBone in each of the 15 orders of adding four terms in doubles (and the exact sum), against the compiled
+					// positions of the VBs without weights.  posemu3 <APE folder> <folder of raw compiled .ape> [mesh...]
+					int nAll = 0, nHit = 0, nMiss = 0, nNoCombo = 0, n622 = 0;
+					Dictionary<string, int> Combos = new Dictionary<string, int>();
+					int[,] anComp = new int[3, 16];
+					bool bDiag = Environment.GetEnvironmentVariable( "UNPASM_POSDIAG" ) != null;
+					foreach( string sFile in Directory.GetFiles( asArgs[2], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						string sApe = Path.Combine( asArgs[1], sName + ".ape" );
+						if( !File.Exists( sApe ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						if( m.Bones.Count == 0 ) continue;
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
+						Dictionary<string, XbBone> ByName = new Dictionary<string, XbBone>();
+						foreach( XbBone b in m.Bones ) ByName[b.Name] = b;
+						HashSet<long>[] Have = { new HashSet<long>(), new HashSet<long>(), new HashSet<long>() };
+						HashSet<string> VB = new HashSet<string>();
+						for( int nVB = 0; nVB < m.VBs.Count; nVB++ ) {
+							if( m.VBs[nVB].WeightCount > 0 ) continue;
+							for( int i = 0; i < m.VBs[nVB].VtxCount; i++ ) { Vec3 p = m.GetVertex( nVB, i ).Pos; VB.Add( _Bits( p.X ) + _Bits( p.Y ) + _Bits( p.Z ) ); }
+						}
+						foreach( ApeSegment Seg in f.Segments ) {
+							if( Seg.Verts.Any( x => x.NumWeights > 1 ) ) continue;
+							foreach( ApeVert v in Seg.Verts ) {
+								int nBone = (int)v.BoneIndex[0];
+								XbBone b;
+								if( nBone < 0 || nBone >= f.Bones.Count || !ByName.TryGetValue( f.Bones[nBone].Name, out b ) ) continue;
+								Mtx43 M = b.ModelToBone;
+								float[][] R = { new[] { M.Right.X, M.Up.X, M.Front.X, M.Pos.X }, new[] { M.Right.Y, M.Up.Y, M.Front.Y, M.Pos.Y }, new[] { M.Right.Z, M.Up.Z, M.Front.Z, M.Pos.Z } };
+								float[][] O = new float[3][];
+								for( int j = 0; j < 3; j++ ) O[j] = _Sum4Orders( (double)R[j][0] * v.Pos.X, (double)R[j][1] * v.Pos.Y, (double)R[j][2] * v.Pos.Z, R[j][3] );
+								nAll++;
+								if( VB.Contains( _Bits( O[0][6] ) + _Bits( O[1][2] ) + _Bits( O[2][2] ) ) ) n622++; else if( bDiag ) Console.WriteLine( "  not by 6,2,2: {0} {1}: model {2:R} {3:R} {4:R}", sName, Seg.Name, v.Pos.X, v.Pos.Y, v.Pos.Z );
+								if( VB.Contains( _Bits( O[0][0] ) + _Bits( O[1][0] ) + _Bits( O[2][0] ) ) ) { nHit++; continue; }
+								nMiss++;
+								bool bAny = false;
+								bool[,] abC = new bool[3, 16];
+								for( int x = 0; x < 16; x++ ) for( int y = 0; y < 16; y++ ) for( int z = 0; z < 16; z++ ) {
+									if( !VB.Contains( _Bits( O[0][x] ) + _Bits( O[1][y] ) + _Bits( O[2][z] ) ) ) continue;
+									bAny = true; abC[0, x] = abC[1, y] = abC[2, z] = true;
+									string k = x + "," + y + "," + z; int c; Combos.TryGetValue( k, out c ); Combos[k] = c + 1;
+								}
+								if( !bAny ) nNoCombo++;
+								for( int j = 0; j < 3; j++ ) for( int o = 0; o < 16; o++ ) if( abC[j, o] ) anComp[j, o]++;
+								if( bDiag ) Console.WriteLine( "  {0} {1}: model {2:R} {3:R} {4:R} -> {5:R} {6:R} {7:R}; orders that hit: x {8} y {9} z {10}", sName, Seg.Name, v.Pos.X, v.Pos.Y, v.Pos.Z, O[0][0], O[1][0], O[2][0],
+									string.Join( " ", Enumerable.Range( 0, 16 ).Where( o => abC[0, o] ) ), string.Join( " ", Enumerable.Range( 0, 16 ).Where( o => abC[1, o] ) ), string.Join( " ", Enumerable.Range( 0, 16 ).Where( o => abC[2, o] ) ) );
+							}
+						}
+					}
+					Console.WriteLine( "{0} rigid vertices: ((a+b)+c)+d hits {1}, misses {2} ({3} of them by no order); x ((b+c)+a)+d, y and z ((a+c)+b)+d hits {4}", nAll, nHit, nMiss, nNoCombo, n622 );
+					Console.WriteLine( "orders: 0 ((a+b)+c)+d 1 ((a+b)+d)+c 2 ((a+c)+b)+d 3 ((a+c)+d)+b 4 ((a+d)+b)+c 5 ((a+d)+c)+b 6 ((b+c)+a)+d 7 ((b+c)+d)+a 8 ((b+d)+a)+c 9 ((b+d)+c)+a 10 ((c+d)+a)+b 11 ((c+d)+b)+a 12 (a+b)+(c+d) 13 (a+c)+(b+d) 14 (a+d)+(b+c) 15 exact" );
+					for( int j = 0; j < 3; j++ ) Console.WriteLine( "  {0}: {1}", "xyz"[j], string.Join( " ", Enumerable.Range( 0, 16 ).Select( o => o + ":" + anComp[j, o] ) ) );
+					Console.WriteLine( "  combos: " + string.Join( "  ", Combos.OrderByDescending( kv => kv.Value ).Take( 12 ).Select( kv => kv.Key + "=" + kv.Value ) ) );
+					return 0;
+				}
+				case "sphemu": {
+					// Does PasmSphere give what pasm made?  Each segment's sphere from the source .ape's corners (pasm's order, two-sided
+					// materials doubled) and each rigid bone's from it, against the compiled mesh.
+					// sphemu <APE folder> <folder of raw compiled .ape> [mesh...]
+					int nSegs = 0, nC = 0, nR = 0, nBones = 0, nBC = 0, nBR = 0, nMeshes = 0, nWhole = 0;
+					int nHdr = 0, nHdrBox = 0, nHdrC = 0, nHdrR = 0;
+					bool bDiag = Environment.GetEnvironmentVariable( "UNPASM_SPHDIAG" ) != null;
+					Func<float, float, long> Steps = ( x, y ) => { long ix = BitConverter.ToInt32( BitConverter.GetBytes( x ), 0 ), iy = BitConverter.ToInt32( BitConverter.GetBytes( y ), 0 ); if( ix < 0 ) ix = int.MinValue - ix; if( iy < 0 ) iy = int.MinValue - iy; return ix - iy; };
+					foreach( string sFile in Directory.GetFiles( asArgs[2], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						string sApe = Path.Combine( asArgs[1], sName + ".ape" );
+						if( !File.Exists( sApe ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
+						if( f.Segments.Count != m.Segs.Count ) { if( bDiag ) Console.WriteLine( "  {0}: {1} source segments, {2} compiled", sName, f.Segments.Count, m.Segs.Count ); continue; }
+						bool bAll = true;
+						for( int nSeg = 0; nSeg < m.Segs.Count; nSeg++ ) {
+							ApeSegment Seg = f.Segments[nSeg];
+							List<Vec3> Corners = new List<Vec3>();
+							foreach( ApeMaterial Mtl in Seg.Materials ) Decompile.MtlCorners( Seg, Mtl, Corners );
+							if( Corners.Count == 0 ) continue;
+							Vec3 c; float fR; bool bBox;
+							PasmSphere.Segment( Corners, out c, out fR, out bBox );
+							Sphere w = m.Segs[nSeg].Sphere;
+							nSegs++;
+							bool bC = c.X == w.Pos.X && c.Y == w.Pos.Y && c.Z == w.Pos.Z, bR = fR == w.Radius;
+							if( bC ) nC++;
+							if( bR ) nR++;
+							if( !bC || !bR ) {
+								bAll = false;
+								if( bDiag ) Console.WriteLine( "  {0} seg {1} ({2} corners, {3}): centre steps {4} {5} {6} radius steps {7} (emulated {8:R} compiled {9:R})", sName, nSeg, Corners.Count, bBox ? "box" : "average", Steps( c.X, w.Pos.X ), Steps( c.Y, w.Pos.Y ), Steps( c.Z, w.Pos.Z ), Steps( fR, w.Radius ), fR, w.Radius );
+							}
+							XbSeg XS = m.Segs[nSeg];
+							if( XS.BoneMtxCount != 1 || XS.BoneMtxIndex[0] >= m.Bones.Count ) continue;
+							int nBone = XS.BoneMtxIndex[0];
+							if( m.Segs.Count( x => Enumerable.Range( 0, x.BoneMtxCount ).Any( k => x.BoneMtxIndex[k] == nBone ) ) != 1 ) continue;
+							Vec3 cB; float fB;
+							// (from the compiled segment's sphere: the bone's own arithmetic alone)
+							PasmSphere.Bone( m.Bones[nBone].ModelToBone, w.Pos, w.Radius, out cB, out fB );
+							Sphere wb = m.Bones[nBone].SegmentedSphere;
+							nBones++;
+							bool bBC = cB.X == wb.Pos.X && cB.Y == wb.Pos.Y && cB.Z == wb.Pos.Z, bBR = fB == wb.Radius;
+							if( bBC ) nBC++;
+							if( bBR ) nBR++;
+							if( !bBC || !bBR ) {
+								bAll = false;
+								if( bDiag ) Console.WriteLine( "  {0} seg {1} bone {2}: centre steps {3} {4} {5} radius steps {6}", sName, nSeg, nBone, Steps( cB.X, wb.Pos.X ), Steps( cB.Y, wb.Pos.Y ), Steps( cB.Z, wb.Pos.Z ), Steps( fB, wb.Radius ) );
+							}
+						}
+						{
+							// (the header: box, centre, radius, over every segment's corners)
+							List<Vec3> All = new List<Vec3>();
+							foreach( ApeSegment Seg in f.Segments ) foreach( ApeMaterial Mtl in Seg.Materials ) Decompile.MtlCorners( Seg, Mtl, All );
+							if( All.Count > 0 ) {
+								Vec3 Min, Max, c; float fR;
+								PasmSphere.Mesh( All, out Min, out Max, out c, out fR );
+								bool bBoxOK = Min.X == m.BoxMin.X && Min.Y == m.BoxMin.Y && Min.Z == m.BoxMin.Z && Max.X == m.BoxMax.X && Max.Y == m.BoxMax.Y && Max.Z == m.BoxMax.Z;
+								bool bCOK = c.X == m.BoundSphere.Pos.X && c.Y == m.BoundSphere.Pos.Y && c.Z == m.BoundSphere.Pos.Z, bROK = fR == m.BoundSphere.Radius;
+								nHdr++; if( bBoxOK ) nHdrBox++; if( bCOK ) nHdrC++; if( bROK ) nHdrR++;
+								if( !bBoxOK || !bCOK || !bROK ) {
+									bAll = false;
+									if( bDiag ) Console.WriteLine( "  {0} header: box min steps {1} {2} {3} max {4} {5} {6}; centre {7} {8} {9}; radius {10}", sName, Steps( Min.X, m.BoxMin.X ), Steps( Min.Y, m.BoxMin.Y ), Steps( Min.Z, m.BoxMin.Z ), Steps( Max.X, m.BoxMax.X ), Steps( Max.Y, m.BoxMax.Y ), Steps( Max.Z, m.BoxMax.Z ), Steps( c.X, m.BoundSphere.Pos.X ), Steps( c.Y, m.BoundSphere.Pos.Y ), Steps( c.Z, m.BoundSphere.Pos.Z ), Steps( fR, m.BoundSphere.Radius ) );
+								}
+							}
+						}
+						nMeshes++;
+						if( bAll ) nWhole++;
+					}
+					Console.WriteLine( "{0} headers: box as emulated {1}, centre {2}, radius {3}", nHdr, nHdrBox, nHdrC, nHdrR );
+					Console.WriteLine( "{0} segments: centre as emulated {1}, radius {2}; {3} bones with one rigid segment: centre {4}, radius {5}; {6} of {7} meshes whole", nSegs, nC, nR, nBones, nBC, nBR, nWhole, nMeshes );
+					return 0;
+				}
+				case "segperm": {
+					// Which order of a segment's materials gives the compiled sphere centre: segperm <APE folder> <folder of raw compiled .ape> <mesh>...
+					// (every order of up to 8 materials; two-sided materials' back faces after their own material, or all after the segment's last)
+					foreach( string sName in asArgs.Skip( 3 ) ) {
+						XbMesh m = XbMesh.Read( File.ReadAllBytes( Path.Combine( asArgs[2], sName + ".ape" ) ), uint.MaxValue );
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[1], sName + ".ape" ) ) );
+						for( int nSeg = 0; nSeg < m.Segs.Count && nSeg < f.Segments.Count; nSeg++ ) {
+							ApeSegment Seg = f.Segments[nSeg];
+							int n = Seg.Materials.Count;
+							if( n == 0 || n > 8 ) continue;
+							List<Vec3>[] aC = new List<Vec3>[n];
+							for( int i = 0; i < n; i++ ) { aC[i] = new List<Vec3>(); Decompile.MtlCorners( Seg, Seg.Materials[i], aC[i] ); }
+							Sphere w = m.Segs[nSeg].Sphere;
+							int[] P = Enumerable.Range( 0, n ).ToArray();
+							int nHits = 0, nTried = 0;
+							Action<int> Rec = null;
+							Rec = k => {
+								if( k == n ) {
+									List<Vec3> All = new List<Vec3>();
+									foreach( int i in P ) All.AddRange( aC[i] );
+									Vec3 c; float fR; bool bBox;
+									PasmSphere.Segment( All, out c, out fR, out bBox );
+									nTried++;
+									if( c.X == w.Pos.X && c.Y == w.Pos.Y && c.Z == w.Pos.Z ) { nHits++; if( nHits <= 6 ) Console.WriteLine( "  {0} seg {1}: order {2} gives the centre ({3}, radius {4})", sName, nSeg, string.Join( " ", P ), bBox ? "box" : "average", fR == w.Radius ? "right" : "off" ); }
+									return;
+								}
+								for( int i = k; i < n; i++ ) { int t = P[k]; P[k] = P[i]; P[i] = t; Rec( k + 1 ); t = P[k]; P[k] = P[i]; P[i] = t; }
+							};
+							Rec( 0 );
+							Console.WriteLine( "  {0} seg {1}: {2} materials ({3} corners), {4} orders, {5} give the centre", sName, nSeg, n, string.Join( " ", aC.Select( x => x.Count ) ), nTried, nHits );
+						}
+					}
+					return 0;
+				}
 				case "bonesfor": {
 					// The rigid segments whose bone gives a VB vertex an exact model-space position: bonesfor <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
@@ -3844,6 +4011,19 @@ namespace Unpasm {
 		// Two master files entry by entry (a rebuild against retail): what only one has, and by type how many are
 		// byte-identical, the same size but different, or a different size...
 		// A float's bits as hex (exact comparisons)...
+		// (the 15 ways of adding four terms two at a time in doubles, each rounded to float once, and the exact sum)
+		static float[] _Sum4Orders( double a, double b, double c, double d ) {
+			double[] t = { a, b, c, d };
+			int[][] P = { new[] { 0, 1, 2, 3 }, new[] { 0, 1, 3, 2 }, new[] { 0, 2, 1, 3 }, new[] { 0, 2, 3, 1 }, new[] { 0, 3, 1, 2 }, new[] { 0, 3, 2, 1 }, new[] { 1, 2, 0, 3 }, new[] { 1, 2, 3, 0 }, new[] { 1, 3, 0, 2 }, new[] { 1, 3, 2, 0 }, new[] { 2, 3, 0, 1 }, new[] { 2, 3, 1, 0 } };
+			float[] r = new float[16];
+			for( int i = 0; i < 12; i++ ) r[i] = (float)(((t[P[i][0]] + t[P[i][1]]) + t[P[i][2]]) + t[P[i][3]]);
+			r[12] = (float)((a + b) + (c + d)); r[13] = (float)((a + c) + (b + d)); r[14] = (float)((a + d) + (b + c));
+			// (exact but for the last rounding: the errors of each addition added back)
+			double s = 0, e = 0;
+			foreach( double x in t ) { double n = s + x, u = n - s; e += (s - (n - u)) + (x - u); s = n; }
+			r[15] = (float)(s + e);
+			return r;
+		}
 		static string _Bits( float f ) { return BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 ).ToString( "x8" ); }
 
 		static int _MstDiff( string[] asArgs ) {
@@ -4546,7 +4726,8 @@ namespace Unpasm {
 				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten,
 				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone,
 				Decompile.SegSumSolved, Decompile.SegSumLeft,
-				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft, StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun, StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved };
+				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft, StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun, StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved,
+				SphereFit.Fitted, SphereFit.Left, SphereFit.MeshFitted, SphereFit.MeshLeft, SphereFit.BoxFitted, SphereFit.BoxLeft };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -4562,6 +4743,8 @@ namespace Unpasm {
 			if( a.Length > 40 ) { StripInvert.TurnFound += a[39]; StripInvert.TurnTried += a[40]; }
 			if( a.Length > 41 ) StripInvert.SweepFound += a[41];
 			if( a.Length > 42 ) StripInvert.SweepSolved += a[42];
+			if( a.Length > 46 ) { SphereFit.Fitted += a[43]; SphereFit.Left += a[44]; SphereFit.MeshFitted += a[45]; SphereFit.MeshLeft += a[46]; }
+			if( a.Length > 48 ) { SphereFit.BoxFitted += a[47]; SphereFit.BoxLeft += a[48]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -4661,6 +4844,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
+				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
+				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }
 				if( asArgs[i] == "--nonearsum" ) { StripInvert.NearTries = 0; continue; }
 				if( asArgs[i] == "--nobandsum" ) { StripInvert.BandSum = false; continue; }
@@ -4920,6 +5105,7 @@ namespace Unpasm {
 			}
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: rigid segments' sphere centres by positions moved a float step: {0} put right, {1} not; boxes: {2} segments' sides put right", Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed );
+			Console.WriteLine( "unpasm: rigid segments' spheres by positions chosen for pasm's arithmetic: {0} put right, {1} not; mesh headers' radius: {2} put right, {3} not; box sides: {4} put right, {5} not", SphereFit.Fitted, SphereFit.Left, SphereFit.MeshFitted, SphereFit.MeshLeft, SphereFit.BoxFitted, SphereFit.BoxLeft );
 			Console.WriteLine( "unpasm: materials of several display lists whose sum the orders did not give: {0} put right by a list searched again, {1} not", Decompile.MultiSumSolved, Decompile.MultiSumLeft );
 			Console.WriteLine( "unpasm: undrawn collision materials: {0} placed by their vertices, {1} put in order; {2} vertices put on a box's side; sums by orders drawn at random: {3}, by one move: {5}; lists solved with repeats apart: {4}", Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound );
 			Console.WriteLine( "unpasm: sums by every order near a right one: {0} lists found of {1} tried ({2} where no sum of the list can end at the value, {3} where no order stays near enough)", StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun );

@@ -1,0 +1,499 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// SphereFit.cs - rigid segments' model-space positions that give pasm's spheres.
+//
+// Author: 3DS port
+//////////////////////////////////////////////////////////////////////////////////////
+// A rigid segment's compiled vertices are in its bone's space; its sphere (and its
+// bone's, and the mesh header's) were made from the art's model-space positions, of
+// which several floats give each bone-space position.  With pasm's arithmetic exact
+// (PasmSphere.cs, Decompile._PasmToBone) the positions are chosen, each among the
+// floats a few steps round the one found that still compile to its bone-space
+// position, so that the segment's sphere comes out to the bit: the average of the
+// corners in order and the greatest squared distance from it, or the box's sides.
+// Runs last, on segments whose emulated sphere differs from the compiled one only.
+// Moves model-space positions by float steps (a value-moving change); the compiled
+// vertex buffers stay as they are.
+//////////////////////////////////////////////////////////////////////////////////////
+// Modification History:
+//
+// Date     Who         Description
+// -------- ----------  --------------------------------------------------------------
+// 12/19/26 3DS port    Created.
+//////////////////////////////////////////////////////////////////////////////////////
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Unpasm {
+
+	static class SphereFit {
+		public static bool On = true;
+		public static int Reach = 3;					// (float steps each way, each axis)
+		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
+		public static int Tries = 60000;				// (moves of the search for the average)
+		public static int Fitted, Left, MeshFitted, MeshLeft;
+
+		class _Seg {
+			public int S;
+			public ApeSegment Ape;
+			public bool Rigid;
+			public Mtx43 M2B;
+			public int[] Seq, Used;
+			public float[][] P;			// (positions being worked on, by vertex)
+			public Vec3[] Bone;			// (each used vertex's compiled position)
+			public bool[] Frozen;
+			public List<float[]>[] Cand;
+		}
+
+		static bool _bDiag;
+		static float[] _afBoxMin, _afBoxMax;
+		static bool _bMeshBound;
+		static Vec3 _cMesh;
+		static float _fMeshR;
+
+		static float _Step( float f, int n ) {
+			if( n == 0 ) return f;
+			int i = BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 );
+			if( f == 0 ) i = 0;
+			long o = i >= 0 ? i : (long)int.MinValue - i;
+			o += n;
+			int r = (int)(o >= 0 ? o : (long)int.MinValue - o);
+			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
+		}
+		static long _Steps( float a, float b ) {
+			long ia = BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ), ib = BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 );
+			if( ia < 0 ) ia = int.MinValue - ia;
+			if( ib < 0 ) ib = int.MinValue - ib;
+			return ia - ib;
+		}
+		static double _Ulp( float f ) { float a = Math.Abs( f ); return a < 1e-30f ? 1.4e-45 : (double)_Step( a, 1 ) - a; }
+		// (the radius pasm makes of a greatest squared distance: fsqrt, times 1.001)
+		static float _Rad( float fD2 ) { return (float)((double)(float)Math.Sqrt( (double)fD2 ) * PasmSphere.FUDGE); }
+
+		static List<Vec3> _Corners( _Seg g ) {
+			List<Vec3> L = new List<Vec3>( g.Seq.Length );
+			foreach( int i in g.Seq ) L.Add( new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) );
+			return L;
+		}
+
+		// The floats round a vertex's position that still compile to its bone-space position, nearest first; inside the
+		// mesh's box, a coordinate on one of its sides kept there, and no further from the mesh's centre than its radius...
+		static List<float[]> _Cands( _Seg g, int i ) {
+			if( g.Cand[i] != null ) return g.Cand[i];
+			float[] p = g.P[i];
+			List<float[]> L = new List<float[]>();
+			List<int> Dist = new List<int>();
+			for( int dx = -Reach; dx <= Reach; dx++ ) for( int dy = -Reach; dy <= Reach; dy++ ) for( int dz = -Reach; dz <= Reach; dz++ ) {
+				float[] q = { _Step( p[0], dx ), _Step( p[1], dy ), _Step( p[2], dz ) };
+				bool bSelf = dx == 0 && dy == 0 && dz == 0, bOK = true;
+				if( !bSelf ) {
+					for( int j = 0; j < 3 && bOK; j++ ) {
+						if( q[j] < _afBoxMin[j] || q[j] > _afBoxMax[j] ) bOK = false;
+						if( (p[j] == _afBoxMin[j] || p[j] == _afBoxMax[j]) && q[j] != p[j] ) bOK = false;
+					}
+					if( !bOK ) continue;
+					Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
+					if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) continue;
+					if( _bMeshBound && _Rad( PasmSphere.Dist2( _cMesh, new Vec3( q[0], q[1], q[2] ) ) ) > _fMeshR ) continue;
+				}
+				L.Add( q ); Dist.Add( Math.Abs( dx ) + Math.Abs( dy ) + Math.Abs( dz ) );
+			}
+			int[] anOrder = Enumerable.Range( 0, L.Count ).OrderBy( k => Dist[k] ).ToArray();
+			return g.Cand[i] = anOrder.Select( k => L[k] ).ToList();
+		}
+
+		// Every segment of a mesh as it will be written, in the compiled segments' order (Key: the compiled segment)...
+		public static void Fit( XbMesh Mesh, List<KeyValuePair<int, ApeSegment>> Written ) {
+			if( !On || Mesh.GameCube || Mesh.Bones.Count == 0 || Written.Count == 0 ) return;
+#if LMTOOLS
+			_bDiag = Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null;
+#endif
+			List<_Seg> Segs = new List<_Seg>();
+			foreach( KeyValuePair<int, ApeSegment> kv in Written ) {
+				ApeSegment Ape = kv.Value;
+				XbSeg X = Mesh.Segs[kv.Key];
+				_Seg g = new _Seg { S = kv.Key, Ape = Ape };
+				List<int> Seq = new List<int>();
+				foreach( ApeMaterial m in Ape.Materials ) {
+					int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
+					for( int k = 0; k < nNum; k++ ) Seq.Add( (int)Ape.Indices[nFirst + k] );
+					if( !Decompile.TwoSidedSegSum || m.Layers.Count == 0 || m.Layers[0].TwoSided == 0 ) continue;
+					for( int k = 0; k + 2 < nNum; k += 3 ) { Seq.Add( (int)Ape.Indices[nFirst + k + 1] ); Seq.Add( (int)Ape.Indices[nFirst + k] ); Seq.Add( (int)Ape.Indices[nFirst + k + 2] ); }
+				}
+				g.Seq = Seq.ToArray();
+				g.Used = Seq.Distinct().ToArray();
+				g.Rigid = X.BoneMtxCount == 1 && X.BoneMtxIndex[0] < Mesh.Bones.Count;
+				if( g.Rigid ) g.M2B = Mesh.Bones[X.BoneMtxIndex[0]].ModelToBone;
+				g.P = new float[Ape.Verts.Count][];
+				g.Bone = new Vec3[Ape.Verts.Count];
+				g.Frozen = new bool[Ape.Verts.Count];
+				g.Cand = new List<float[]>[Ape.Verts.Count];
+				foreach( int i in g.Used ) {
+					Vec3 p = Ape.Verts[i].Pos;
+					g.P[i] = new[] { p.X, p.Y, p.Z };
+					if( g.Rigid ) g.Bone[i] = Decompile.PasmToBone( g.M2B, p );
+				}
+				if( g.Seq.Length > 0 ) Segs.Add( g );
+			}
+			if( !Segs.Any( g => g.Rigid ) ) return;
+			_afBoxMin = new[] { Mesh.BoxMin.X, Mesh.BoxMin.Y, Mesh.BoxMin.Z };
+			_afBoxMax = new[] { Mesh.BoxMax.X, Mesh.BoxMax.Y, Mesh.BoxMax.Z };
+			_bMeshBound = false;
+			_MeshBox( Mesh, Segs );
+			_MeshRadius( Mesh, Segs );
+			foreach( _Seg g in Segs ) {
+				if( !g.Rigid ) continue;
+				Sphere W = Mesh.Segs[g.S].Sphere;
+				Vec3 c; float fR; bool bBox;
+				PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+				if( c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius ) continue;
+				float[][] Was = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+				string sHow = null;
+				if( _Average( g, W ) ) sHow = "average";
+				else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W ) ) sHow = "box"; }
+				bool bDone = false;
+				if( sHow != null ) {
+					PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+					bDone = c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius;
+				}
+#if LMTOOLS
+				if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: {2} corners, {3} vertices: {4}", Mesh.Name, g.S, g.Seq.Length, g.Used.Length, bDone ? "put right (" + sHow + ")" : "left" );
+#endif
+				if( !bDone ) { g.P = Was; Left++; continue; }
+				Fitted++;
+				foreach( int i in g.Used ) g.Ape.Verts[i].Pos = new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] );
+			}
+		}
+
+		// The mesh header's box: a side that the positions found miss by a little has a rigid vertex whose art position was
+		// on it.  The vertex nearest the side that can be there (its other two coordinates a few steps round, its bone-space
+		// position kept) is put on it, and any rigid vertex beyond the side brought inside...
+		public static int BoxFitted, BoxLeft;
+		static void _MeshBox( XbMesh Mesh, List<_Seg> Segs ) {
+			float fSize = 0;
+			for( int j = 0; j < 3; j++ ) fSize = Math.Max( fSize, Math.Max( Math.Abs( _afBoxMin[j] ), Math.Abs( _afBoxMax[j] ) ) );
+			double fNear = 8 * _Ulp( fSize );
+			for( int k = 0; k < 6; k++ ) {
+				int j = k % 3;
+				bool bMin = k < 3;
+				float fWant = bMin ? _afBoxMin[j] : _afBoxMax[j];
+				float fCur = bMin ? float.MaxValue : float.MinValue;
+				foreach( _Seg g in Segs ) foreach( int i in g.Used ) fCur = bMin ? Math.Min( fCur, g.P[i][j] ) : Math.Max( fCur, g.P[i][j] );
+				if( fCur == fWant ) continue;
+				if( Math.Abs( (double)fCur - fWant ) > fNear ) { BoxLeft++; continue; }
+				List<KeyValuePair<_Seg, int>> Moved = new List<KeyValuePair<_Seg, int>>();
+				List<float[]> Old = new List<float[]>();
+				// (q: the vertex with coordinate j at fAt, or anywhere not beyond the side when bInside; the nearest such)
+				Func<_Seg, int, bool, bool> Put = ( g, i, bInside ) => {
+					float[] p = g.P[i];
+					float[] Best = null; int nBest = int.MaxValue;
+					int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+					for( int d0 = (bInside ? -Reach : 0); d0 <= (bInside ? Reach : 0); d0++ ) for( int d1 = -Reach; d1 <= Reach; d1++ ) for( int d2 = -Reach; d2 <= Reach; d2++ ) {
+						int nD = Math.Abs( d0 ) + Math.Abs( d1 ) + Math.Abs( d2 );
+						if( nD >= nBest ) continue;
+						float[] q = new float[3];
+						q[j] = bInside ? _Step( p[j], d0 ) : fWant; q[j1] = _Step( p[j1], d1 ); q[j2] = _Step( p[j2], d2 );
+						if( bInside && (bMin ? q[j] < fWant : q[j] > fWant) ) continue;
+						if( q[j1] < _afBoxMin[j1] || q[j1] > _afBoxMax[j1] || q[j2] < _afBoxMin[j2] || q[j2] > _afBoxMax[j2] ) continue;
+						if( (p[j1] == _afBoxMin[j1] || p[j1] == _afBoxMax[j1]) && q[j1] != p[j1] ) continue;
+						if( (p[j2] == _afBoxMin[j2] || p[j2] == _afBoxMax[j2]) && q[j2] != p[j2] ) continue;
+						Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
+						if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) continue;
+						Best = q; nBest = nD;
+					}
+					if( Best == null ) return false;
+					Moved.Add( new KeyValuePair<_Seg, int>( g, i ) ); Old.Add( p );
+					g.P[i] = Best;
+					return true;
+				};
+				bool bOK = true;
+				foreach( _Seg g in Segs ) {
+					foreach( int i in g.Used ) {
+						if( !(bMin ? g.P[i][j] < fWant : g.P[i][j] > fWant) ) continue;
+						if( !g.Rigid || !Put( g, i, true ) ) { bOK = false; break; }
+					}
+					if( !bOK ) break;
+				}
+				if( bOK && !Segs.Any( g => g.Used.Any( i => g.P[i][j] == fWant ) ) ) {
+					bOK = false;
+					List<KeyValuePair<_Seg, int>> Near = new List<KeyValuePair<_Seg, int>>();
+					foreach( _Seg g in Segs ) if( g.Rigid ) foreach( int i in g.Used ) if( Math.Abs( (double)g.P[i][j] - fWant ) <= fNear ) Near.Add( new KeyValuePair<_Seg, int>( g, i ) );
+					foreach( KeyValuePair<_Seg, int> kv in Near.OrderBy( kv => Math.Abs( (double)kv.Key.P[kv.Value][j] - fWant ) ).Take( 64 ) ) {
+						if( Put( kv.Key, kv.Value, false ) ) { bOK = true; break; }
+					}
+				}
+#if LMTOOLS
+				if( _bDiag ) Console.WriteLine( "  spherefit: {0} header box side {1}: {2:R} for {3:R}: {4} ({5} vertices moved)", Mesh.Name, k, fCur, fWant, bOK ? "put right" : "left", Moved.Count );
+#endif
+				if( !bOK ) {
+					for( int n = Moved.Count - 1; n >= 0; n-- ) Moved[n].Key.P[Moved[n].Value] = Old[n];
+					BoxLeft++;
+					continue;
+				}
+				BoxFitted++;
+				foreach( KeyValuePair<_Seg, int> kv in Moved ) kv.Key.Ape.Verts[kv.Value].Pos = new Vec3( kv.Key.P[kv.Value][0], kv.Key.P[kv.Value][1], kv.Key.P[kv.Value][2] );
+			}
+		}
+
+		// The mesh header's sphere: the box's centre (the sides are BoxSnap's), the radius from the vertex furthest from it.
+		// Where the box is right and the radius a step off, the furthest rigid vertex is put where it gives the radius...
+		static void _MeshRadius( XbMesh Mesh, List<_Seg> Segs ) {
+			List<Vec3> All = new List<Vec3>();
+			foreach( _Seg g in Segs ) All.AddRange( _Corners( g ) );
+			Vec3 Min, Max, c; float fR;
+			PasmSphere.Mesh( All, out Min, out Max, out c, out fR );
+			if( Min.X != Mesh.BoxMin.X || Min.Y != Mesh.BoxMin.Y || Min.Z != Mesh.BoxMin.Z || Max.X != Mesh.BoxMax.X || Max.Y != Mesh.BoxMax.Y || Max.Z != Mesh.BoxMax.Z ) return;
+			Sphere W = Mesh.BoundSphere;
+			if( c.X != W.Pos.X || c.Y != W.Pos.Y || c.Z != W.Pos.Z ) return;
+			_cMesh = c; _fMeshR = W.Radius;
+			if( fR != W.Radius ) {
+				if( Math.Abs( _Steps( fR, W.Radius ) ) > 64 ) return;
+				// (every vertex within the radius, one on it)
+				_bMeshBound = false;
+				List<KeyValuePair<_Seg, int>> Over = new List<KeyValuePair<_Seg, int>>();
+				_Seg gBest = null; int nBest = -1; float fBest = -1;
+				foreach( _Seg g in Segs ) {
+					foreach( int i in g.Used ) {
+						float fD = PasmSphere.Dist2( c, new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) );
+						float fRad = _Rad( fD );
+						if( fRad > W.Radius ) { if( !g.Rigid ) { MeshLeft++; return; } Over.Add( new KeyValuePair<_Seg, int>( g, i ) ); }
+						if( g.Rigid && Math.Abs( _Steps( fRad, W.Radius ) ) <= 64 && fD > fBest ) { fBest = fD; gBest = g; nBest = i; }
+					}
+				}
+				List<KeyValuePair<_Seg, int>> Moved = new List<KeyValuePair<_Seg, int>>();
+				List<float[]> Old = new List<float[]>();
+				bool bOK = true, bOn = false;
+				Func<_Seg, int, bool, bool> Put = ( g, i, bMust ) => {
+					// (nearest candidate within the radius; bMust: on it)
+					foreach( float[] q in _Cands( g, i ) ) {
+						float fRad = _Rad( PasmSphere.Dist2( c, new Vec3( q[0], q[1], q[2] ) ) );
+						if( bMust ? fRad != W.Radius : fRad > W.Radius ) continue;
+						Moved.Add( new KeyValuePair<_Seg, int>( g, i ) ); Old.Add( g.P[i] );
+						g.P[i] = (float[])q.Clone();
+						if( fRad == W.Radius ) { bOn = true; g.Frozen[i] = true; }
+						return true;
+					}
+					return false;
+				};
+				foreach( KeyValuePair<_Seg, int> kv in Over ) if( !Put( kv.Key, kv.Value, false ) ) { bOK = false; break; }
+				if( bOK && !bOn ) {
+					// (the furthest first, then any rigid vertex that near)
+					List<KeyValuePair<_Seg, int>> Near = new List<KeyValuePair<_Seg, int>>();
+					foreach( _Seg g in Segs ) if( g.Rigid ) foreach( int i in g.Used ) if( Math.Abs( _Steps( _Rad( PasmSphere.Dist2( c, new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) ) ), W.Radius ) ) <= 64 ) Near.Add( new KeyValuePair<_Seg, int>( g, i ) );
+					foreach( KeyValuePair<_Seg, int> kv in Near.OrderByDescending( kv => PasmSphere.Dist2( c, new Vec3( kv.Key.P[kv.Value][0], kv.Key.P[kv.Value][1], kv.Key.P[kv.Value][2] ) ) ).Take( 64 ) ) {
+						if( Put( kv.Key, kv.Value, true ) ) break;
+					}
+				}
+				if( bOK && bOn ) {
+					All.Clear();
+					foreach( _Seg g in Segs ) All.AddRange( _Corners( g ) );
+					PasmSphere.Mesh( All, out Min, out Max, out c, out fR );
+					bOK = fR == W.Radius && Min.X == Mesh.BoxMin.X && Min.Y == Mesh.BoxMin.Y && Min.Z == Mesh.BoxMin.Z && Max.X == Mesh.BoxMax.X && Max.Y == Mesh.BoxMax.Y && Max.Z == Mesh.BoxMax.Z;
+				} else bOK = false;
+#if LMTOOLS
+				if( _bDiag ) Console.WriteLine( "  spherefit: {0} header radius: {1} ({2} vertices moved)", Mesh.Name, bOK ? "put right" : "left", Moved.Count );
+#endif
+				if( !bOK ) {
+					for( int k = Moved.Count - 1; k >= 0; k-- ) { Moved[k].Key.P[Moved[k].Value] = Old[k]; Moved[k].Key.Frozen[Moved[k].Value] = false; }
+					foreach( _Seg g in Segs ) g.Cand = new List<float[]>[g.P.Length];
+					MeshLeft++;
+					return;
+				}
+				MeshFitted++;
+				foreach( KeyValuePair<_Seg, int> kv in Moved ) kv.Key.Ape.Verts[kv.Value].Pos = new Vec3( kv.Key.P[kv.Value][0], kv.Key.P[kv.Value][1], kv.Key.P[kv.Value][2] );
+				foreach( _Seg g in Segs ) g.Cand = new List<float[]>[g.P.Length];
+				_bMeshBound = true;
+				return;
+			}
+			// (right as it is: the first rigid vertex on the radius stays, the others stay within it)
+			_bMeshBound = true;
+			foreach( _Seg g in Segs ) {
+				if( !g.Rigid ) continue;
+				foreach( int i in g.Used ) if( _Rad( PasmSphere.Dist2( c, new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) ) ) == W.Radius ) g.Frozen[i] = true;
+			}
+		}
+
+		static float _Centre( _Seg g, int j, float fRcp ) {
+			float f = 0;
+			int[] S = g.Seq; float[][] P = g.P;
+			for( int k = 0; k < S.Length; k++ ) f = (float)(f + P[S[k]][j]);
+			return (float)(f * fRcp);
+		}
+
+		// The sphere round the corners' average: every vertex no further from the wanted centre than the radius allows, one
+		// of them at it, and the sum in order the centre's...
+		static bool _Average( _Seg g, Sphere W ) {
+			float fRcp = IntelSse.Rcp( (float)g.Seq.Length );
+			float[] afW = { W.Pos.X, W.Pos.Y, W.Pos.Z };
+			float[] afC = { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
+			float fSize = 0;
+			foreach( int i in g.Used ) for( int j = 0; j < 3; j++ ) fSize = Math.Max( fSize, Math.Abs( g.P[i][j] ) );
+			for( int j = 0; j < 3; j++ ) if( Math.Abs( (double)afC[j] - afW[j] ) > 64 * _Ulp( fSize ) ) return false;
+			// (the candidates the radius allows)
+			List<float[]>[] C = new List<float[]>[g.P.Length];
+			List<float[]>[] On = new List<float[]>[g.P.Length];
+			double fProduct = 1;
+			foreach( int i in g.Used ) {
+				C[i] = new List<float[]>(); On[i] = new List<float[]>();
+				foreach( float[] q in (g.Frozen[i] ? new List<float[]> { g.P[i] } : _Cands( g, i )) ) {
+					float fRad = _Rad( PasmSphere.Dist2( W.Pos, new Vec3( q[0], q[1], q[2] ) ) );
+					if( fRad > W.Radius ) continue;
+					C[i].Add( q );
+					if( fRad == W.Radius ) On[i].Add( q );
+				}
+				if( C[i].Count == 0 ) return false;
+				fProduct *= C[i].Count;
+			}
+			Func<bool> Right = () => {
+				Vec3 c; float fR; bool bBox;
+				PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+				return c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius;
+			};
+			if( fProduct <= Exhaust ) {
+				// (few enough: each combination, the nearest candidates first)
+				int[] U = g.Used, anAt = new int[U.Length];
+				foreach( int i in U ) g.P[i] = C[i][0];
+				while( true ) {
+					if( afW[0] == _Centre( g, 0, fRcp ) && afW[1] == _Centre( g, 1, fRcp ) && afW[2] == _Centre( g, 2, fRcp ) && Right() ) {
+						foreach( int i in U ) g.P[i] = (float[])g.P[i].Clone();
+						return true;
+					}
+					int k = 0;
+					while( k < U.Length ) {
+						if( ++anAt[k] < C[U[k]].Count ) { g.P[U[k]] = C[U[k]][anAt[k]]; break; }
+						anAt[k] = 0; g.P[U[k]] = C[U[k]][0];
+						k++;
+					}
+					if( k == U.Length ) return false;
+				}
+			}
+			// (many: one vertex put on the radius, then the others moved until the sum fits)
+			List<KeyValuePair<int, float[]>> Hit = new List<KeyValuePair<int, float[]>>();
+			foreach( int i in g.Used.OrderByDescending( i => PasmSphere.Dist2( W.Pos, new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) ) ) ) {
+				foreach( float[] q in On[i].Take( 6 ) ) Hit.Add( new KeyValuePair<int, float[]>( i, q ) );
+				if( Hit.Count >= 24 ) break;
+			}
+			float[][] Start = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+			int nHit = 0;
+			foreach( KeyValuePair<int, float[]> h in Hit ) {
+				g.P = Start.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+				// (a vertex now beyond the radius: to its nearest candidate within)
+				foreach( int i in g.Used ) if( !C[i].Any( q => q[0] == g.P[i][0] && q[1] == g.P[i][1] && q[2] == g.P[i][2] ) ) g.P[i] = (float[])C[i][0].Clone();
+				g.P[h.Key] = (float[])h.Value.Clone();
+				if( _Sum( g, C, h.Key, afW, fRcp, 9000 + g.S * 31 + nHit ) && Right() ) return true;
+				nHit++;
+			}
+			return false;
+		}
+
+		// The others moved among their candidates until the three sums give the centre...
+		static bool _Sum( _Seg g, List<float[]>[] C, int nKeep, float[] afW, float fRcp, int nSeed ) {
+			float[] afC = { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
+			Func<float[], long> Err = c => Math.Abs( _Steps( c[0], afW[0] ) ) + Math.Abs( _Steps( c[1], afW[1] ) ) + Math.Abs( _Steps( c[2], afW[2] ) );
+			long nE = Err( afC );
+			if( nE == 0 ) return true;
+			int[] anFree = g.Used.Where( i => i != nKeep && !g.Frozen[i] && C[i].Count > 1 ).ToArray();
+			if( anFree.Length == 0 ) return false;
+			Random Rng = new Random( nSeed );
+			// (a move that leaves the sums no further off is kept; now and then one that sets them back a little, so the search
+			// does not stop a step short; the best positions met are those returned)
+			float[][] Best = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+			long nBestE = nE;
+			for( int nTry = 0; nTry < Tries && nBestE != 0; nTry++ ) {
+				int i = anFree[Rng.Next( anFree.Length )];
+				float[] Old = g.P[i], New = C[i][Rng.Next( C[i].Count )];
+				if( New[0] == Old[0] && New[1] == Old[1] && New[2] == Old[2] ) continue;
+				float[] afN = (float[])afC.Clone();
+				g.P[i] = New;
+				for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] ) afN[j] = _Centre( g, j, fRcp );
+				long nN = Err( afN );
+				if( nN == nE && afN[0] == afC[0] && afN[1] == afC[1] && afN[2] == afC[2] ) { g.P[i] = Old; continue; }
+				if( nN > nE && !(nN <= nE + 2 + nE / 4 && Rng.Next( 16 ) == 0) ) { g.P[i] = Old; continue; }
+				nE = nN; afC = afN;
+				if( nE < nBestE ) { nBestE = nE; foreach( int k in g.Used ) Best[k] = g.P[k]; }
+			}
+			foreach( int k in g.Used ) g.P[k] = Best[k];
+			nE = nBestE;
+			afC = new[] { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
+#if LMTOOLS
+			if( _bDiag ) Console.WriteLine( "    spherefit sum: seg {0}: {1} free vertices of {2}, {3} candidates in all; steps left {4} {5} {6}", g.S, anFree.Length, g.Used.Length, anFree.Sum( i => C[i].Count ), _Steps( afC[0], afW[0] ), _Steps( afC[1], afW[1] ), _Steps( afC[2], afW[2] ) );
+#endif
+			foreach( int i in g.Used ) g.P[i] = (float[])g.P[i].Clone();
+			return nE == 0;
+		}
+
+		// The box's sphere: sides a few steps from those found that give the centre and the radius, and that the vertices
+		// can be put on and within...
+		static bool _Box( _Seg g, Sphere W ) {
+			float[] afLo = { float.MaxValue, float.MaxValue, float.MaxValue }, afHi = { float.MinValue, float.MinValue, float.MinValue };
+			foreach( int i in g.Used ) for( int j = 0; j < 3; j++ ) { afLo[j] = Math.Min( afLo[j], g.P[i][j] ); afHi[j] = Math.Max( afHi[j], g.P[i][j] ); }
+			float[] afW = { W.Pos.X, W.Pos.Y, W.Pos.Z };
+			List<float[]>[] Pairs = new List<float[]>[3];
+			for( int j = 0; j < 3; j++ ) {
+				float fC = (float)(afLo[j] + (float)((float)(afHi[j] - afLo[j]) * 0.5f));
+				if( Math.Abs( (double)fC - afW[j] ) > 6 * _Ulp( Math.Max( Math.Abs( afLo[j] ), Math.Abs( afHi[j] ) ) ) ) return false;
+				Pairs[j] = new List<float[]>();
+				for( int nSum = 0; nSum <= 8; nSum++ ) for( int dLo = -4; dLo <= 4; dLo++ ) for( int dHi = -4; dHi <= 4; dHi++ ) {
+					if( Math.Abs( dLo ) + Math.Abs( dHi ) != nSum ) continue;
+					float fLo = _Step( afLo[j], dLo ), fHi = _Step( afHi[j], dHi );
+					if( fLo < _afBoxMin[j] || fHi > _afBoxMax[j] ) continue;
+					if( (afLo[j] == _afBoxMin[j] && dLo != 0) || (afHi[j] == _afBoxMax[j] && dHi != 0) ) continue;
+					if( (float)(fLo + (float)((float)(fHi - fLo) * 0.5f)) == afW[j] ) Pairs[j].Add( new[] { fLo, fHi, nSum } );
+				}
+				if( Pairs[j].Count == 0 ) return false;
+			}
+			List<float[][]> Combos = new List<float[][]>();
+			foreach( float[] x in Pairs[0] ) foreach( float[] y in Pairs[1] ) foreach( float[] z in Pairs[2] ) {
+				float dx = (float)((float)(x[1] - x[0]) * 0.5f), dy = (float)((float)(y[1] - y[0]) * 0.5f), dz = (float)((float)(z[1] - z[0]) * 0.5f);
+				if( (float)((double)PasmSphere.FastSqrt( (float)((double)dx * dx + (double)dy * dy + (double)dz * dz) ) * PasmSphere.FUDGE) != W.Radius ) continue;
+				Combos.Add( new[] { x, y, z } );
+			}
+			float[][] Start = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+			int nTried = 0;
+			foreach( float[][] B in Combos.OrderBy( b => b[0][2] + b[1][2] + b[2][2] ) ) {
+				if( nTried++ >= 200 ) break;
+				g.P = Start.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
+				// (each vertex inside, as near where it was as can be)
+				bool bOK = true;
+				List<float[]>[] In = new List<float[]>[g.P.Length];
+				foreach( int i in g.Used ) {
+					In[i] = (g.Frozen[i] ? new List<float[]> { g.P[i] } : _Cands( g, i )).Where( q => q[0] >= B[0][0] && q[0] <= B[0][1] && q[1] >= B[1][0] && q[1] <= B[1][1] && q[2] >= B[2][0] && q[2] <= B[2][1] ).ToList();
+					if( In[i].Count == 0 ) { bOK = false; break; }
+					g.P[i] = (float[])In[i][0].Clone();
+				}
+				if( !bOK ) continue;
+				// (each side with a vertex on it)
+				for( int nPass = 0; nPass < 3 && bOK; nPass++ ) {
+					for( int k = 0; k < 6 && bOK; k++ ) {
+						int j = k % 3; float fSide = B[j][k / 3];
+						if( g.Used.Any( i => g.P[i][j] == fSide ) ) continue;
+						bool bPut = false;
+						foreach( int i in g.Used.OrderBy( i => Math.Abs( (double)g.P[i][j] - fSide ) ) ) {
+							// (one that leaves the other sides their vertices)
+							foreach( float[] q in In[i] ) {
+								if( q[j] != fSide ) continue;
+								float[] Old = g.P[i];
+								g.P[i] = (float[])q.Clone();
+								bool bKept = true;
+								for( int k2 = 0; k2 < 6 && bKept; k2++ ) {
+									int j2 = k2 % 3; float f2 = B[j2][k2 / 3];
+									if( Old[j2] == f2 && !g.Used.Any( x => g.P[x][j2] == f2 ) ) bKept = false;
+								}
+								if( bKept ) { bPut = true; break; }
+								g.P[i] = Old;
+							}
+							if( bPut ) break;
+						}
+						if( !bPut ) bOK = false;
+					}
+				}
+				if( !bOK ) continue;
+				Vec3 c; float fR; bool bBox;
+				PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+				if( c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius ) return true;
+			}
+			return false;
+		}
+	}
+}

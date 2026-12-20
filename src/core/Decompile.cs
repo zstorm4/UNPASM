@@ -676,6 +676,9 @@ namespace Unpasm {
 			_NoDrawPackets.Clear();
 			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
 			_SegCtxs.Clear();
+			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
+			SphereFit.Fit( Mesh, _FitSegs );
+			_FitSegs.Clear();
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null ) {
 				for( int nM = 0; nM < Mesh.Materials.Count; nM++ ) {
@@ -1550,6 +1553,7 @@ namespace Unpasm {
 				// (NoDrawAlone: also a segment with no searched list, for its undrawn materials' orders: gomp04hil1a, collision only)
 				if( SumOrder && (Redos.Count > 0 || (NoDrawAlone && NoDrawSegSum)) && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
+				if( Ape.Materials.Count > 0 && !KeepLightMaps && Mesh.Bones.Count > 0 && !Mesh.GameCube ) _FitSegs.Add( new KeyValuePair<int, ApeSegment>( s, Ape ) );
 				if( SumOrder && MultiSum && Redos.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _SegCtxs.Add( new _SegCtx { Seg = s, Ape = Ape, Redos = Redos } );
 				if( Ape.Materials.Count > 0 ) {
 					f.Segments.Add( Ape );
@@ -1898,6 +1902,7 @@ namespace Unpasm {
 		// ones: several model floats give one bone-space float, and the sum of those found is a float step or two off.  Where
 		// no order gives the centre and the sum is that near, vertices are moved a float step at a time, each still giving its
 		// bone-space position, until the sum does (the box's sides stay)...
+		static List<KeyValuePair<int, ApeSegment>> _FitSegs = new List<KeyValuePair<int, ApeSegment>>();
 		public static bool SumNudge = true;
 		public static int SumNudged, SumNudgeLeft;
 		static void _NudgeSum( XbMesh Mesh, int s, ApeSegment Ape ) {
@@ -2413,7 +2418,18 @@ namespace Unpasm {
 
 		// pasm's bone-space transform of a rigid segment's positions (MLSegment.h TransformVerts(): CFMtx44::MultPoint
 		// in x87, the sum in double rounded to float once; checked bit for bit on rebuilt meshes: `posemu`)...
+		// (the order of the three additions, since 12/19: x as ((b + c) + a) + d, y and z as ((a + c) + b) + d, as for the
+		// normals (PasmNormal.Order 122).  Against what pasm made of o18's sources (`lmtools posemu3 o18\APE raw_r18`): 402,614
+		// of 402,668 rigid vertices, where ((a + b) + c) + d gave 402,573 and none it gave is lost.  The order shows where the
+		// terms cancel to a component near zero: the crowd's quads (gobccrwd_*) had vertices no model-space float gave.
+		// PosOrder = false: the old order)
+		public static bool PosOrder = Environment.GetEnvironmentVariable( "UNPASM_POSORDER" ) != "0";
+		public static Vec3 PasmToBone( Mtx43 m, Vec3 p ) { return _PasmToBone( m, p ); }
+		public static void MtlCorners( ApeSegment Ape, ApeMaterial m, List<Vec3> Out ) { _MtlCorners( Ape, m, Out ); }
 		static Vec3 _PasmToBone( Mtx43 m, Vec3 p ) {
+			if( PosOrder ) return new Vec3( (float)((((double)m.Up.X * p.Y + (double)m.Front.X * p.Z) + (double)m.Right.X * p.X) + m.Pos.X),
+							 (float)((((double)m.Right.Y * p.X + (double)m.Front.Y * p.Z) + (double)m.Up.Y * p.Y) + m.Pos.Y),
+							 (float)((((double)m.Right.Z * p.X + (double)m.Front.Z * p.Z) + (double)m.Up.Z * p.Y) + m.Pos.Z) );
 			return new Vec3( (float)((double)m.Right.X * p.X + (double)m.Up.X * p.Y + (double)m.Front.X * p.Z + m.Pos.X),
 							 (float)((double)m.Right.Y * p.X + (double)m.Up.Y * p.Y + (double)m.Front.Y * p.Z + m.Pos.Y),
 							 (float)((double)m.Right.Z * p.X + (double)m.Up.Z * p.Y + (double)m.Front.Z * p.Z + m.Pos.Z) );

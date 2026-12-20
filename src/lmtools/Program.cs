@@ -4882,6 +4882,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)
 				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)
+				if( asArgs[i] == "--nowidetiny" ) { PasmNormal.WideTiny = false; continue; }		// (no component solved from a row of tiny coefficient: PasmNormal.WideSearch)
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }
 				if( asArgs[i] == "--child" && i + 2 < asArgs.Length ) { sClaimDir = asArgs[++i]; sChildNo = asArgs[++i]; continue; }
 				if( !asArgs[i].StartsWith( "--" ) ) Wanted.Add( asArgs[i] );

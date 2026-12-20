@@ -2672,6 +2672,24 @@ namespace Unpasm {
 
 		// (StripInvert on; the list's first own vertex from the VB's other lists)
 		public static bool Invert = true, InvertLo = true, SegColl = true, BonedSegSum = true;
+		public static bool InvertLoCover = true;		// (a lower-ending list taken as numbered first only when the lists ending that low use every vertex up to it: --noinvertlocover)
+
+		// Whether pasm can have numbered the VB's vertices up to nTop before this cluster's: the other lists of its VB that end
+		// at or below nTop must use every vertex up to it, since pasm numbers by first use.  A list that only reuses vertices a
+		// bigger list brought in (gocc_rckt01: material 1's 26 of material 0's 0..63, up to 51) ends lower without coming first...
+		static bool _NumberedBelow( XbMesh Mesh, XbCluster Cluster, int nTop ) {
+			HashSet<int> Used = new HashSet<int>();
+			foreach( XbMaterial m in Mesh.Materials ) {
+				foreach( XbCluster c in m.Clusters ) {
+					if( c == Cluster || c.VB != Cluster.VB ) continue;
+					List<int[]> T = Mesh.Triangles( c ).ToList();
+					if( T.Count == 0 || T.Max( f => f.Max() ) > nTop ) continue;
+					foreach( int[] f in T ) foreach( int v in f ) Used.Add( v );
+				}
+			}
+			for( int v = 0; v <= nTop; v++ ) if( !Used.Contains( v ) ) return false;
+			return true;
+		}
 		public static bool FlipInvert = true;
 		public static int FlipsByInvert;
 		// (StripInvert's order R of the faces as drawn, with the faces to flip as Base has them, the art's way: each one's
@@ -2838,7 +2856,7 @@ namespace Unpasm {
 					foreach( XbCluster c2 in m2.Clusters ) {
 						if( c2 == Cluster || c2.VB != Cluster.VB ) continue;
 						int nTop2 = Mesh.Triangles( c2 ).Max( f => f.Max() );
-						if( nTop2 < nTop && nTop2 + 1 > nLoOther ) nLoOther = nTop2 + 1;
+						if( nTop2 < nTop && nTop2 + 1 > nLoOther && (!InvertLoCover || _NumberedBelow( Mesh, Cluster, nTop2 )) ) nLoOther = nTop2 + 1;
 					}
 				}
 				StripOrder.LoOverride = InvertLo ? nLoOther : -1;

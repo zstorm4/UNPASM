@@ -3905,6 +3905,7 @@ namespace Unpasm {
 				Console.WriteLine( "{0} material {1} ({2}): {3} triangles", Seg.Name, asArgs[nTris + 2], Mtl.Layers[0].Texnames[ApeLayer.TEXTURE_DIFFUSE], Mtl.NumIndices / 3 );
 				for( uint i = 0; i + 2 < Mtl.NumIndices; i += 3 ) {
 					ApeVert a = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i)]], b = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i + 1)]], c = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i + 2)]];
+					if( asArgs.Contains( "-idx" ) ) { Console.WriteLine( "  {0},{1},{2}", Seg.Indices[(int)(Mtl.FirstIndex + i)], Seg.Indices[(int)(Mtl.FirstIndex + i + 1)], Seg.Indices[(int)(Mtl.FirstIndex + i + 2)] ); continue; }
 					Console.WriteLine( "  {0} {1} {2} n {3}{4}", a.Pos, b.Pos, c.Pos, a.Norm, asArgs.Contains( "-colours" ) ? string.Format( System.Globalization.CultureInfo.InvariantCulture, " rgb {0:0.00}/{1:0.00}/{2:0.00} {3:0.00}/{4:0.00}/{5:0.00} {6:0.00}/{7:0.00}/{8:0.00}", a.R, a.G, a.B, b.R, b.G, b.B, c.R, c.G, c.B ) : "" );
 				}
 				return 0;
@@ -4886,6 +4887,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nomultisum" ) { Decompile.MultiSum = false; continue; }
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
+				if( asArgs[i] == "--noinvertlocover" ) { Decompile.InvertLoCover = false; continue; }		// (any list ending lower taken as numbered first)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)
 				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)

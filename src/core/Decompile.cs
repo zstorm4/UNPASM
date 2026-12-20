@@ -1530,6 +1530,7 @@ namespace Unpasm {
 				List<KeyValuePair<int, List<int>>> Runs;
 				if( OrphansBySeg.TryGetValue( s, out Runs ) ) {
 					_nLMSet = -1;
+					List<ApeMaterial> SplicedInto = new List<ApeMaterial>();
 					foreach( KeyValuePair<int, List<int>> Run in Runs ) {
 						ApeMaterial m = _NoDrawMaterial( 0 );
 						_SetColl( m, -1 );
@@ -1594,8 +1595,10 @@ namespace Unpasm {
 						// 749..754, between the collision-only material's 719..748 and 755..778; written as a material of its own they
 						// came out after it, at 773..778.  Only where every triangle of the run is under pasm's size test, so the
 						// material's collision gains nothing...)
-						if( OrphanSplice && _OrphanSplice( Mesh, Ape, VertMap, Run.Key, Run.Value, m, T ) ) {
+						ApeMaterial Into;
+						if( OrphanSplice && _OrphanSplice( Mesh, Ape, VertMap, Run.Key, Run.Value, m, T, out Into ) ) {
 							OrphansSpliced++;
+							if( !SplicedInto.Contains( Into ) ) SplicedInto.Add( Into );
 							continue;
 						}
 						int nAt = OrphanPlace ? _OrphanPlace( Ape, VertMap, Run.Key, Run.Value.Min() ) : -1;
@@ -1606,6 +1609,10 @@ namespace Unpasm {
 							Ape.Materials.Add( m );
 						}
 					}
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) Console.WriteLine( "  orphandiag: {0} seg {1}: {2} runs, spliced into {3} materials", Mesh.Name, s, Runs.Count, SplicedInto.Count );
+#endif
+					if( OrphanAscend ) foreach( ApeMaterial am in SplicedInto ) if( _OrphanAscend( Mesh, Ape, VertMap, am ) ) OrphansAscended++;
 				}
 
 #if LMTOOLS
@@ -1726,7 +1733,9 @@ namespace Unpasm {
 		public static bool SegMtlOrder = true;
 		public static bool CopyPlace = true;		// (copies the stripper dropped placed by their collision packets: --nocopyplace)
 		public static bool OrphanSplice = true;		// (a run of too-small triangles inside an undrawn material's vertices put in it: --noorphansplice)
-		public static int OrphansSpliced;
+		public static int OrphansSpliced, OrphansAscended;
+		public static bool OrphanAscend = true;
+		public static bool OrphanPartners = true;		// (a short run's partner vertices taken from the material it goes into: --noorphanpartners)		// (a material runs went into rewritten so its vertices come in in VB order: --noorphanascend)
 		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
@@ -3198,18 +3207,26 @@ namespace Unpasm {
 
 		// Puts a run's triangles (written last, as m) into the undrawn material whose own vertices of that VB go on both sides of
 		// the run, before its first triangle bringing in a vertex above the run; false (nothing changed) where there is none...
-		static bool _OrphanSplice( XbMesh Mesh, ApeSegment Ape, Dictionary<long, int> VertMap, int nVB, List<int> Run, ApeMaterial m, List<int[]> T ) {
+		static bool _OrphanSplice( XbMesh Mesh, ApeSegment Ape, Dictionary<long, int> VertMap, int nVB, List<int> Run, ApeMaterial m, List<int[]> T, out ApeMaterial Into ) {
+			Into = null;
 			if( T.Count == 0 ) return false;
 			int nLow = Run.Min(), nHigh = Run.Max();
 			Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
 			foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
 			// (every triangle of the run under the size test, in the VB's space and the APE's)...
-			foreach( int[] t in T ) {
+			Func<int[], bool> Small = t => {
 				long k0, k1, k2;
 				if( !ApeToVB.TryGetValue( t[0], out k0 ) || !ApeToVB.TryGetValue( t[1], out k1 ) || !ApeToVB.TryGetValue( t[2], out k2 ) ) return false;
+				if( (int)(k0 >> 32) != nVB || (int)(k1 >> 32) != nVB || (int)(k2 >> 32) != nVB ) return false;
 				int[] v = { (int)(k0 & 0xffffffff), (int)(k1 & 0xffffffff), (int)(k2 & 0xffffffff) };
-				if( !(_VBCrossMag2( Mesh, nVB, v ) < 0.00001f) || !(_CrossMag2( Ape.Verts, new[] { (uint)t[0], (uint)t[1], (uint)t[2] } ) < 0.00001f) ) return false;
-			}
+				return _VBCrossMag2( Mesh, nVB, v ) < 0.00001f && _CrossMag2( Ape.Verts, new[] { (uint)t[0], (uint)t[1], (uint)t[2] } ) < 0.00001f;
+			};
+			bool bAllSmall = T.All( Small );
+			// (a run of one or two, given partner vertices from elsewhere in the segment, may instead take them from the
+			// material it goes into, the next below it in the VB, when the material is rewritten in VB order after: grdmrusty00's
+			// 1602..1603 and 1605...)
+			if( !bAllSmall && !(OrphanAscend && OrphanPartners && Run.Count < 3) ) return false;
+			HashSet<int> RunApe = new HashSet<int>( Run.Select( i => VertMap[((long)nVB << 32) | (uint)i] ) );
 			for( int k = 0; k < Ape.Materials.Count; k++ ) {
 				ApeMaterial am = Ape.Materials[k];
 				if( am == m || (am.Flags & 0x01) == 0 || am.LODIndex != m.LODIndex ) continue;
@@ -3230,6 +3247,37 @@ namespace Unpasm {
 					if( bNewAbove && !bAbove ) { bAbove = true; nAt = j; }
 				}
 				if( !bBelow || !bAbove || nAt < 0 ) continue;
+				if( !bAllSmall ) {
+					List<int[]> TUse = T.Where( t => t.All( RunApe.Contains ) && Small( t ) ).ToList();
+					HashSet<int> Covered = new HashSet<int>( TUse.SelectMany( t => t ) );
+					List<int> Own = new List<int>();
+					for( int j = 0; j < (int)am.NumIndices; j++ ) {
+						int a = (int)Ape.Indices[(int)am.FirstIndex + j];
+						long nKey;
+						if( ApeToVB.TryGetValue( a, out nKey ) && (int)(nKey >> 32) == nVB && (int)(nKey & 0xffffffff) < nLow && !Own.Contains( a ) ) Own.Add( a );
+					}
+					Own = Own.OrderByDescending( a => ApeToVB[a] ).ToList();
+					List<int> Pool = RunApe.OrderBy( a => ApeToVB[a] ).Concat( Own ).ToList();
+					bool bAll = true;
+					foreach( int v in RunApe.OrderBy( a => ApeToVB[a] ) ) {
+						if( Covered.Contains( v ) ) continue;
+						int[] tFound = null;
+						for( int a = 0; a < Pool.Count && tFound == null; a++ ) {
+							for( int c = a + 1; c < Pool.Count && tFound == null; c++ ) {
+								int[] t = { v, Pool[a], Pool[c] };
+								if( Pool[a] != v && Pool[c] != v && !_ZeroAreaTri( Ape.Verts, t ) && Small( t ) ) tFound = t;
+							}
+						}
+						if( tFound == null ) { bAll = false; break; }
+						TUse.Add( tFound );
+						Covered.UnionWith( tFound );
+					}
+					if( !bAll ) continue;
+					// (the run's triangles, still the last indices, replaced)...
+					Ape.Indices.RemoveRange( (int)m.FirstIndex, (int)m.NumIndices );
+					foreach( int[] t in TUse ) foreach( int a in t ) Ape.Indices.Add( (uint)a );
+					m.NumIndices = (uint)(TUse.Count * 3);
+				}
 				// Move the run's indices (the last ones) into am at nAt...
 				int nCount = (int)m.NumIndices, nPos = (int)am.FirstIndex + nAt;
 				List<uint> Moved = Ape.Indices.GetRange( (int)m.FirstIndex, nCount );
@@ -3239,9 +3287,113 @@ namespace Unpasm {
 					if( o != am && o.FirstIndex >= nPos ) o.FirstIndex += (uint)nCount;
 				}
 				am.NumIndices += (uint)nCount;
+				Into = am;
 				return true;
 			}
 			return false;
+		}
+
+		// An undrawn material that orphan runs went into, its triangles rewritten so its vertices come in as the VB has them,
+		// in order: where the material's own vertices of one VB are one unbroken range, its triangles under pasm's size test
+		// (left out of the collision: the art's small faces, which the runs' triangles only stand in for) are made again, three
+		// vertices each in VB order, and each other triangle goes in, in its order, once the VB reaches its last new vertex.
+		// grdmrusty00's 1592..1606: two collision triangles, each with two corners an earlier small face brought in (1592, 1593
+		// before the run 1594..1599).  False (nothing changed) where it can't be done...
+		static bool _OrphanAscend( XbMesh Mesh, ApeSegment Ape, Dictionary<long, int> VertMap, ApeMaterial am ) {
+			Dictionary<int, long> ApeToVB = new Dictionary<int, long>();
+			foreach( KeyValuePair<long, int> kv in VertMap ) ApeToVB[kv.Value] = kv.Key;
+			Dictionary<int, int> VBToApe = new Dictionary<int, int>();
+			int nVB = -1;
+			List<int[]> Real = new List<int[]>();
+			HashSet<int> All = new HashSet<int>();
+			for( int j = 0; j + 2 < (int)am.NumIndices; j += 3 ) {
+				int[] t = new int[3];
+				for( int c = 0; c < 3; c++ ) {
+					long nKey;
+					int a = (int)Ape.Indices[(int)am.FirstIndex + j + c];
+					if( !ApeToVB.TryGetValue( a, out nKey ) ) return false;
+					if( nVB < 0 ) nVB = (int)(nKey >> 32);
+					if( (int)(nKey >> 32) != nVB ) return false;
+					t[c] = (int)(nKey & 0xffffffff);
+					VBToApe[t[c]] = a;
+					All.Add( t[c] );
+				}
+				bool bSmall = _VBCrossMag2( Mesh, nVB, t ) < 0.00001f && _CrossMag2( Ape.Verts, new[] { (uint)VBToApe[t[0]], (uint)VBToApe[t[1]], (uint)VBToApe[t[2]] } ) < 0.00001f;
+				if( !bSmall ) Real.Add( t );
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) Console.WriteLine( "  orphandiag: ascend VB {0}, {1} triangles, {2} real, vertices {3}", nVB, am.NumIndices / 3, Real.Count, string.Join( " ", All.OrderBy( v => v ) ) );
+#endif
+			if( Real.Count == 0 || Real.Count * 3 == (int)am.NumIndices ) return false;
+			// (the material's own vertices in VB order: the next one in is the lowest not in yet)...
+			List<int> Order = All.OrderBy( v => v ).ToList();
+			int nHi = Order.Count - 1;
+			Func<int[], bool> Fits = f => {
+				int[] a = f.Select( v => VBToApe[v] ).ToArray();
+				return !_ZeroAreaTri( Ape.Verts, a ) && _VBCrossMag2( Mesh, nVB, f ) < 0.00001f && _CrossMag2( Ape.Verts, a.Select( x => (uint)x ).ToArray() ) < 0.00001f;
+			};
+			List<int[]> Out = new List<int[]>();
+			HashSet<int> In = new HashSet<int>();
+			int nReal = 0, nPos = 0;
+			while( nPos <= nHi || nReal < Real.Count ) {
+				while( nPos <= nHi && In.Contains( Order[nPos] ) ) nPos++;
+				if( nPos > nHi && nReal >= Real.Count ) break;
+				// the next triangle in, when what it brings in is next in the VB, in its corner order...
+				if( nReal < Real.Count ) {
+					List<int> New = Real[nReal].Where( v => !In.Contains( v ) ).Distinct().ToList();
+					bool bNext = true;
+					for( int k = 0; k < New.Count; k++ ) if( nPos + k > nHi || !New.Contains( Order[nPos + k] ) ) bNext = false;
+					if( bNext ) {
+						Out.Add( Real[nReal++] );
+						foreach( int v in New ) In.Add( v );
+						continue;
+					}
+				}
+				if( nPos > nHi ) {
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) Console.WriteLine( "  orphandiag: VB used up at triangle {0} ({1})", nReal, string.Join( ",", Real[nReal] ) );
+#endif
+					return false;
+				}
+				// ...else a small face: the next three (or fewer, with vertices already in)...
+				int[] f = null;
+				for( int nNew = Math.Min( 3, nHi - nPos + 1 ); nNew >= 1 && f == null; nNew-- ) {
+					List<int> Want = Enumerable.Range( nPos, nNew ).Select( k => Order[k] ).ToList();
+					if( Want.Any( v => In.Contains( v ) ) ) continue;
+					if( nNew == 3 ) { if( Fits( Want.ToArray() ) ) f = Want.ToArray(); continue; }
+					List<int> Old = In.OrderByDescending( v => v ).ToList();
+					for( int a = 0; a < Old.Count && f == null; a++ ) {
+						if( nNew == 2 ) { int[] g = { Want[0], Want[1], Old[a] }; if( Fits( g ) ) f = g; continue; }
+						for( int c = a + 1; c < Old.Count && f == null; c++ ) { int[] g = { Want[0], Old[a], Old[c] }; if( Fits( g ) ) f = g; }
+					}
+				}
+				if( f == null ) {
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) Console.WriteLine( "  orphandiag: no small face at VB {0} (next triangle {1})", Order[nPos], nReal < Real.Count ? string.Join( ",", Real[nReal] ) : "-" );
+#endif
+					return false;
+				}
+				Out.Add( f );
+				foreach( int v in f ) In.Add( v );
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) {
+				List<string> Was = new List<string>();
+				for( int j = 0; j + 2 < (int)am.NumIndices; j += 3 ) Was.Add( string.Join( ",", Enumerable.Range( 0, 3 ).Select( c => ApeToVB[(int)Ape.Indices[(int)am.FirstIndex + j + c]] & 0xffffffff ) ) );
+				Console.WriteLine( "  orphandiag: was {0}", string.Join( " ", Was ) );
+				Console.WriteLine( "  orphandiag: now {0}", string.Join( " ", Out.Select( t => string.Join( ",", t ) ) ) );
+			}
+#endif
+			// Write it back in place of the material's triangles...
+			List<uint> Idx = Out.SelectMany( t => t.Select( v => (uint)VBToApe[v] ) ).ToList();
+			int nOld = (int)am.NumIndices, nStart = (int)am.FirstIndex;
+			Ape.Indices.RemoveRange( nStart, nOld );
+			Ape.Indices.InsertRange( nStart, Idx );
+			foreach( ApeMaterial o in Ape.Materials ) {
+				if( o != am && o.FirstIndex > nStart ) o.FirstIndex = (uint)((int)o.FirstIndex + Idx.Count - nOld);
+			}
+			am.NumIndices = (uint)Idx.Count;
+			return true;
 		}
 
 		static Dictionary<int, List<KeyValuePair<int, List<int>>>> _OrphanRuns( XbMesh Mesh ) {

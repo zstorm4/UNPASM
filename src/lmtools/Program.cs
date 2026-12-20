@@ -4983,6 +4983,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosamplesum" ) { Decompile.SampleSum = false; continue; }		// (StripInvert: no orders drawn at random for the sums)
 				if( asArgs[i] == "--noinvertlo" ) { Decompile.InvertLo = false; continue; }		// (a list's own vertices from its own top run only)
 				if( asArgs[i] == "--nounitnormals" ) { PasmNormal.PreferUnit = false; continue; }		// (the first model normal found that compiles the same, whatever its length)
+				if( asArgs[i] == "--noorphanpartners" ) { Decompile.OrphanPartners = false; continue; }
+				if( asArgs[i] == "--noorphanascend" ) { Decompile.OrphanAscend = false; continue; }
 				if( asArgs[i] == "--noorphansplice" ) { Decompile.OrphanSplice = false; continue; }
 				if( asArgs[i] == "--noinvertlocover" ) { Decompile.InvertLoCover = false; continue; }		// (any list ending lower taken as numbered first)
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)

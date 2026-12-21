@@ -674,6 +674,8 @@ namespace Unpasm {
 			_afBoxCur = null;
 			_SegBoxCur.Clear();
 			_NoDrawPackets.Clear();
+			if( TwinCarry ) _TwinPass( Mesh );
+			_TwinSolved.Clear(); _TwinLeft.Clear();
 			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
 			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
 			_SegCtxs.Clear();
@@ -1877,6 +1879,83 @@ namespace Unpasm {
 			public List<uint[]> Tris, Written;		// (where repeats were written on copies of their vertices: the order as written, and its indices)
 		}
 		public static bool RedoCopies = true;
+		// Twin lists (TwinCarry, --notwincarry): display lists of one mesh with the same faces by local vertex number (each list's
+		// vertices in index order), the same compiled list and strips, and the same collision packets, places and first corners,
+		// are the same problem; the search, seeded by the list's size and place, solves one and not the other (grmppreda00 3418 and
+		// 5010: one in o21, the other in o22).  A list the search leaves without an order right in strips, indices and collision
+		// order is given its twin's (through the search again, so its first uses and sums are judged); one left before its twin
+		// was solved is searched again from it after the mesh's segments (_TwinPass)...
+		public static bool TwinCarry = true;
+		public static int TwinCarried, TwinPassWritten;
+		static Dictionary<string, List<int[]>> _TwinSolved = new Dictionary<string, List<int[]>>();
+		static Dictionary<XbCluster, string> _TwinLeft = new Dictionary<XbCluster, string>();
+		static bool _TwinOnly;
+		static List<int> _TwinVerts( List<int[]> ListFaces, List<int[]> StripFaces ) {
+			return ListFaces.Concat( StripFaces ).SelectMany( f => f ).Distinct().OrderBy( v => v ).ToList();
+		}
+		static string _TwinKey( List<int[]> ListFaces, List<int[]> StripFaces, XbCluster Cluster, Func<int[], int[]> Chain ) {
+			List<int> V = _TwinVerts( ListFaces, StripFaces );
+			Dictionary<int, int> Loc = new Dictionary<int, int>();
+			for( int i = 0; i < V.Count; i++ ) Loc[V[i]] = i;
+			List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+			Dictionary<int, int> PacketNo = new Dictionary<int, int>();
+			List<int[]> Inf = FA.Select( f => Chain( f ) ).ToList();
+			foreach( int[] x in Inf ) if( x != null && !PacketNo.ContainsKey( x[0] ) ) PacketNo[x[0]] = PacketNo.Count;
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			sb.Append( ListFaces.Count ).Append( '/' ).Append( string.Join( ",", Cluster.Strips.Select( st => st.TriCount ) ) ).Append( '/' );
+			for( int t = 0; t < FA.Count; t++ ) {
+				sb.Append( Loc[FA[t][0]] ).Append( ',' ).Append( Loc[FA[t][1]] ).Append( ',' ).Append( Loc[FA[t][2]] );
+				int[] x = Inf[t];
+				if( x == null ) sb.Append( "-" );
+				else sb.Append( ':' ).Append( PacketNo[x[0]] ).Append( '.' ).Append( Inf.Count( y => y != null && y[0] == x[0] && y[1] < x[1] ) ).Append( '.' ).Append( Loc.ContainsKey( x[2] ) ? Loc[x[2]] : -1 );
+				sb.Append( ' ' );
+			}
+			return sb.ToString();
+		}
+		static List<int[]> _TwinLocal( List<int[]> P, List<int[]> ListFaces, List<int[]> StripFaces, XbCluster Cluster ) {
+			List<int> V = _TwinVerts( ListFaces, StripFaces );
+			Dictionary<int, int> Loc = new Dictionary<int, int>();
+			for( int i = 0; i < V.Count; i++ ) Loc[V[i]] = i;
+			return P.Select( f => f.Select( v => Loc[v] ).ToArray() ).ToList();
+		}
+		// (the order a twin was solved with, in this list's vertices; null where none)
+		static List<int[]> _TwinOrder( string sKey, XbCluster Cluster, List<int[]> ListFaces, List<int[]> StripFaces ) {
+			List<int[]> L;
+			if( !_TwinSolved.TryGetValue( sKey, out L ) ) return null;
+			List<int> V = _TwinVerts( ListFaces, StripFaces );
+			if( L.Any( f => f.Any( i => i < 0 || i >= V.Count ) ) ) return null;
+			return L.Select( f => f.Select( i => V[i] ).ToArray() ).ToList();
+		}
+		// (lists left before a twin of theirs was solved: searched again from the twin's order, written if it is right there, and
+		// the segment's sum searched again if that loses it)...
+		static void _TwinPass( XbMesh Mesh ) {
+			foreach( _SegCtx x in _SegCtxs ) {
+				foreach( _Redo r in x.Redos ) {
+					string sKey;
+					if( !_TwinLeft.TryGetValue( r.Cluster, out sKey ) || !_TwinSolved.ContainsKey( sKey ) ) continue;
+					int nNum = (int)r.Mtl.NumIndices;
+					List<int[]> WasOrder;
+					_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
+					bool bSegWas = _SegSumNow( Mesh, x.Seg, x.Ape );
+					List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+					int nCarried0 = TwinCarried;
+					_TwinOnly = true;
+					bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
+					_TwinOnly = false;
+					ApartTris.Clear();
+					if( !bOK || TwinCarried == nCarried0 || T2.Count * 3 != nNum ) {
+						if( WasOrder != null ) _FinalOrder[r.Cluster] = WasOrder; else _FinalOrder.Remove( r.Cluster );
+						continue;
+					}
+					_WriteRedo( x.Ape.Indices, r, T2 );
+					if( bSegWas && !_SegSumNow( Mesh, x.Seg, x.Ape ) && SumOrder && (Mesh.Bones.Count == 0 || BonedSegSum) ) _SegmentSum( Mesh, x.Seg, x.Ape, x.Redos );
+					TwinPassWritten++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_TWINDIAG" ) != null ) Console.WriteLine( "  twin: {0} seg {1} list at {2}: written from its twin's order after the segments (segment sum {3} -> {4})", Mesh.Name, x.Seg, r.Cluster.ListStart, bSegWas, _SegSumNow( Mesh, x.Seg, x.Ape ) );
+#endif
+				}
+			}
+		}
 		// A searched list's new order into the .ape: as it is, or where its repeated triangles were written on copies of their
 		// vertices, each repeat in turn (in the new order) on the next of its written copies...
 		static void _WriteRedo( List<uint> Idx, _Redo r, List<uint[]> T2 ) {
@@ -3644,7 +3723,27 @@ namespace Unpasm {
 #if LMTOOLS
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
 #endif
-			List<int[]> P = _ForceOrder != null ? _ForceOrder : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			// (TwinCarry: the list's twin key, and an order a twin list of this mesh was solved with, in this list's vertices)
+			string sTwin = TwinCarry && bColl && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
+			List<int[]> P = _ForceOrder != null ? _ForceOrder : _TwinOnly ? null : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
+			if( sTwin != null ) {
+				Func<List<int[]>, bool> GoodOrder = O => O != null && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, Cluster, O );
+				bool bGoodP = !_TwinOnly && GoodOrder( P );
+				if( !bGoodP ) {
+					List<int[]> C = _TwinOrder( sTwin, Cluster, ListFaces, StripFaces );
+					if( C != null ) {
+						List<int[]> P2 = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, C, MakeChain, Sum );
+						if( GoodOrder( P2 ) ) { P = P2; bGoodP = true; TwinCarried++; }
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_TWINDIAG" ) != null ) Console.WriteLine( "  twin: {0} cluster at {1}: a twin's order {2}", Mesh.Name, Cluster.ListStart, bGoodP ? "taken" : "not right here" );
+#endif
+					}
+				}
+				if( bGoodP ) {
+					if( !_TwinSolved.ContainsKey( sTwin ) ) _TwinSolved[sTwin] = _TwinLocal( P, ListFaces, StripFaces, Cluster );
+					_TwinLeft.Remove( Cluster );
+				} else _TwinLeft[Cluster] = sTwin;
+			}
 			// (faces to flip and no order found from them: StripInvert's order of the faces as drawn, with each of those
 			// turned back the art's way, kept if the stripper then draws the compiled strips; a flipped face's own winding
 			// matters only where a strip starts on it, so its first corner is tried as found, then the others)...

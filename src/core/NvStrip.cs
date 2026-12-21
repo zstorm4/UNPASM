@@ -314,6 +314,7 @@ namespace Unpasm {
 		// compiled strips given or IndexCheck off)...
 		public static bool IndexCheck = true;
 		public static bool FUIndexCheck = true;		// (the first-use search's orders held to the compiled indices too: --nofuindexcheck)...
+		public static bool IndicesRight( List<int[]> P ) { return _IndicesRight( P ); }
 		static bool _IndicesRight( List<int[]> P ) {
 			if( !IndexCheck || TargetStrips == null || P == null ) return true;
 			Dictionary<int, int> First = new Dictionary<int, int>();

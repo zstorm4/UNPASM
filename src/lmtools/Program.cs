@@ -5089,6 +5089,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nolatestart" ) { StripOrder.LateStart = false; continue; }		// (StripInvert: a strip's first face after its second in their packet not tried at a later reset point)
 				if( asArgs[i] == "--nolatestartall" ) { StripOrder.LateStartAll = false; continue; }		// (StripInvert: the first late start found kept, though it misses the sum it is held to)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
+				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)

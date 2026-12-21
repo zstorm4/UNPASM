@@ -694,6 +694,34 @@ namespace Unpasm {
 					Console.WriteLine( "  mtldiag: {0} mtl {1}: {2} lists ({3}): {4}", Mesh.Name, nM, m.Clusters.Count, string.Join( " ", m.Clusters.Select( c => "s" + c.Seg + "L" + c.LOD + ":" + Mesh.Triangles( c ).Count + (_FinalOrder.ContainsKey( c ) ? "" : c.StripCount == 0 && c.ListTriCount < 12 ? "=" : "?") ) ), n == 1 ? "RIGHT" : n == 2 ? "box" : n == 0 ? "not" : "unknown" );
 				}
 			}
+			if( Environment.GetEnvironmentVariable( "UNPASM_MTLEMU" ) != null ) {
+				// (every material: our sum as _MtlSumRight takes it, against the .ape as written, summed as pasm does)
+				for( int nM = 0; nM < Mesh.Materials.Count; nM++ ) {
+					MtlSumDiag = true;
+					int n = _MtlSumRight( Mesh, Mesh.Materials[nM], null, null );
+					MtlSumDiag = false;
+					Console.WriteLine( "  mtlemu: {0} mtl {1}: {2}", Mesh.Name, nM, n );
+					foreach( XbCluster c in Mesh.Materials[nM].Clusters ) {
+						List<int[]> L = _KnownOrder( Mesh, c );
+						if( L == null ) continue;
+						foreach( int[] t in L ) Console.WriteLine( "  mtlemuv: {0} {1}", nM, string.Join( " ", t.Select( i => { Vec3 p = Mesh.GetVertex( c.VB, i ).Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) ) );
+					}
+				}
+				for( int nS = 0; nS < f.Segments.Count; nS++ ) foreach( ApeMaterial am in f.Segments[nS].Materials ) for( int k = (int)am.FirstIndex; k + 2 < am.FirstIndex + am.NumIndices; k += 3 )
+					Console.WriteLine( "  mtlemua: {0} {1}", f.Segments[nS].Materials.IndexOf( am ), string.Join( " ", new[] { 0, 1, 2 }.Select( j => { Vec3 p = f.Segments[nS].Verts[(int)f.Segments[nS].Indices[k + j]].Pos; return p.X.ToString( "R" ) + "," + p.Y.ToString( "R" ) + "," + p.Z.ToString( "R" ); } ) ) );
+				for( int nS = 0; nS < f.Segments.Count; nS++ ) {
+					ApeSegment Seg = f.Segments[nS];
+					for( int nM = 0; nM < Seg.Materials.Count; nM++ ) {
+						ApeMaterial am = Seg.Materials[nM];
+						float fX = 0, fY = 0, fZ = 0;
+						int n = 0;
+						for( int k = (int)am.FirstIndex; k < am.FirstIndex + am.NumIndices; k++ ) { Vec3 p = Seg.Verts[(int)Seg.Indices[k]].Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); n++; }
+						if( n == 0 ) continue;
+						float fI = (float)(1f / (float)n);
+						Console.WriteLine( "  mtlemu: {0} ape seg {1} mtl {2}: {3} corners {4:R},{5:R},{6:R}", Mesh.Name, nS, nM, n, (float)(fX * fI), (float)(fY * fI), (float)(fZ * fI) );
+					}
+				}
+			}
 #endif
 			_FinalOrder.Clear();
 			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
@@ -2260,6 +2288,81 @@ namespace Unpasm {
 		static ulong _SumKey( float fX, float fY, float fZ ) {
 			return ((ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fX ), 0 ) * 0x9E3779B97F4A7C15UL) ^ ((ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fY ), 0 ) << 21) ^ (ulong)(uint)BitConverter.ToInt32( BitConverter.GetBytes( fZ ), 0 ) * 1099511628211UL;
 		}
+		// A material whose sum a list's legal order gives only by losing that list's segment's sum (gom_dspns02 material 1: 3
+		// orders of its list in segment 0 give it, every one loses the segment): each such order written, then the segment's
+		// lists walked together for its sum again, each held to its own material's (_SegWalkJoint, this material now among
+		// them).  Kept only if the material, the segment and every material that had its sum have them...
+		public static bool MtlSegJoint = true;		// (--nomtlsegjoint)
+		public static int MtlSegJointTries = 6, MtlSegJointSolved;
+		static bool _MtlSegJoint( XbMesh Mesh, XbMaterial m, Dictionary<XbCluster, _Redo> RedoOf, Dictionary<XbCluster, _SegCtx> CtxOf, out string sNote ) {
+			sNote = "";
+			List<string> Notes = new List<string>();
+			foreach( XbCluster c in m.Clusters ) {
+				_Redo r;
+				if( !RedoOf.TryGetValue( c, out r ) ) continue;
+				_SegCtx x = CtxOf[c];
+				if( !_SegSumNow( Mesh, x.Seg, x.Ape ) ) continue;
+				int nNum = (int)r.Mtl.NumIndices;
+				// (the list's legal orders that give the material, the others as they stand: the list's own search held to the
+				// material's sum, each order it meets collected until MtlSegJointTries)
+				List<List<int[]>> Found = new List<List<int[]>>();
+				HashSet<ulong> Seen = new HashSet<ulong>();
+				List<int[]> WasOrder;
+				_FinalOrder.TryGetValue( c, out WasOrder );
+				_ExtraSum = Order => {
+					if( Order.Count * 3 != nNum || !StripOrder.Perfect( Order ) || !_SegCollOrderOk( Mesh, c, Order ) || _MtlSumRight( Mesh, m, c, Order ) != 1 ) return false;
+					if( Seen.Add( _OrderHash( Order ) ) ) Found.Add( Order.Select( f => (int[])f.Clone() ).ToList() );
+					return Found.Count >= MtlSegJointTries;
+				};
+				_ExtraSpec = null;
+				List<uint[]> T0 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+				s_bMaterialPass = true;
+				_ReorderForStripper( Mesh, c, T0, null, r.InColl );
+				s_bMaterialPass = false;
+				_ExtraSum = null;
+				ApartTris.Clear();
+				_PutFinal( c, WasOrder );
+				Notes.Add( "s" + x.Seg + " list at " + c.ListStart + ": " + Found.Count + " orders give the material" );
+				if( Found.Count == 0 ) continue;
+				// (the materials that have their sums now, all of them: none may lose it)
+				List<XbMaterial> Had = Mesh.Materials.Where( mm => mm != m && mm.Clusters.Count > 0 && _MtlSumRight( Mesh, mm, null, null ) == 1 ).ToList();
+				List<Vec3> All = new List<Vec3>();
+				foreach( ApeMaterial am in x.Ape.Materials ) _MtlCorners( x.Ape, am, All );
+				float fR = IntelSse.Rcp( (float)All.Count );
+				Vec3 Want = Mesh.Segs[x.Seg].Sphere.Pos;
+				for( int o = 0; o < Found.Count; o++ ) {
+					List<uint> WasIdx = new List<uint>( x.Ape.Indices );
+					Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>();
+					foreach( _Redo r2 in x.Redos ) { List<int[]> L; _FinalOrder.TryGetValue( r2.Cluster, out L ); WasFinal[r2.Cluster] = L; }
+					List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+					_ForceOrder = Found[o];
+					bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
+					_ForceOrder = null;
+					ApartTris.Clear();
+					string sWhy;
+					if( bOK && T2.Count * 3 == nNum ) {
+						_WriteRedo( x.Ape.Indices, r, T2 );
+						_FinalOrder[c] = Found[o];
+						if( _MtlSumRight( Mesh, m, null, null ) != 1 ) sWhy = "material not right as written";
+						else if( !_SegWalkJoint( Mesh, x.Seg, x.Ape, x.Redos, fR, Want, () => _SegSumNow( Mesh, x.Seg, x.Ape ) ) ) sWhy = "segment walk left";
+						else if( _MtlSumRight( Mesh, m, null, null ) != 1 ) sWhy = "material lost by the segment walk";
+						else if( Had.Any( mm => _MtlSumRight( Mesh, mm, null, null ) != 1 ) ) sWhy = "another material lost";
+						else if( !_SegSumNow( Mesh, x.Seg, x.Ape ) ) sWhy = "segment not right";
+						else {
+							Notes.Add( "order " + o + ": material and segment " + x.Seg + " right" );
+							sNote = string.Join( "; ", Notes );
+							MtlSegJointSolved++;
+							return true;
+						}
+					} else sWhy = "not written";
+					Notes.Add( "order " + o + ": " + sWhy );
+					for( int i = 0; i < WasIdx.Count; i++ ) x.Ape.Indices[i] = WasIdx[i];
+					foreach( var kv in WasFinal ) { if( kv.Value != null ) _FinalOrder[kv.Key] = kv.Value; else _FinalOrder.Remove( kv.Key ); }
+				}
+			}
+			sNote = string.Join( "; ", Notes );
+			return false;
+		}
 		// (a segment's sphere centre against its corners' sum as the .ape holds them now: as _SegmentSum's Right)
 		static bool _SegSumNow( XbMesh Mesh, int s, ApeSegment Ape ) {
 			List<Vec3> Seq = new List<Vec3>();
@@ -2458,11 +2561,14 @@ namespace Unpasm {
 						foreach( var kv in WasFinal ) { if( kv.Value != null ) _FinalOrder[kv.Key] = kv.Value; else _FinalOrder.Remove( kv.Key ); }
 					}
 				}
+				string sSegJoint = "";
+				if( !bDone && MtlSegJoint ) bDone = _MtlSegJoint( Mesh, m, RedoOf, CtxOf, out sSegJoint );
 				if( bDone ) MtlJointSolved++; else MtlJointLeft++;
 #if LMTOOLS
+				if( (Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_JOINTDIAG" ) != null) && sSegJoint != "" ) Console.WriteLine( "  mtlsegjoint: {0} material {1}: {2}", Mesh.Name, Mesh.Materials.IndexOf( m ), sSegJoint );
 				if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null || Environment.GetEnvironmentVariable( "UNPASM_JOINTDIAG" ) != null ) {
 					Console.WriteLine( "  mtljoint: {0} material {1}: {2} lists, orders each {3}, {4} sums at the end{5}: {6}", Mesh.Name, Mesh.Materials.IndexOf( m ), m.Clusters.Count,
-						string.Join( " ", m.Clusters.Select( c => Opts[c].Count ) ), States.Count, nCapped > 0 ? " (" + nCapped + " over the cap)" : "", bDone ? "put right (" + string.Join( " ", anFound ) + ")" : "left, " + sWhy );
+						string.Join( " ", m.Clusters.Select( c => Opts[c].Count ) ), States.Count, nCapped > 0 ? " (" + nCapped + " over the cap)" : "", bDone ? (anFound == null ? "put right with its segment walked again" : "put right (" + string.Join( " ", anFound ) + ")") : "left, " + sWhy );
 					foreach( string s in Notes ) Console.WriteLine( "  mtljoint:   {0}", s );
 					// (how far the sums at the end are from the stored average, per axis in its own steps: the nearest)
 					if( !bDone && States.Count > 0 ) {
@@ -2482,6 +2588,8 @@ namespace Unpasm {
 		// (a display list's corners in the art's order where that is known: as found for the stripper, or the compiled list's
 		// own where pasm did not strip it; null where it is not)
 		static Dictionary<XbCluster, List<int[]>> _FinalOrder = new Dictionary<XbCluster, List<int[]>>();
+		static void _PutFinal( XbCluster c, List<int[]> L ) { if( !FinalRestore ) return; if( L != null ) _FinalOrder[c] = L; else _FinalOrder.Remove( c ); }
+		public static bool FinalRestore = true;		// (a list's known order put back after a segment search not kept: --nofinalrestore)
 		public static bool MultiSum = true;
 		static bool MtlSumDiag;
 		static List<int[]> _KnownOrder( XbMesh Mesh, XbCluster c ) {
@@ -2960,11 +3068,15 @@ namespace Unpasm {
 					return bRight;
 				};
 				List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+				// (the search sets the list's known order to what it finds: put back unless that is written, or the materials' sums
+				// are taken later from an order the .ape does not hold: gomp04hil1b mtl 2, whose sum then looked lost)
+				List<int[]> WasFinal;
+				_FinalOrder.TryGetValue( c, out WasFinal );
 				bool bOK = _ReorderForStripper( Mesh, c, T2, null, r.InColl );
 				_ExtraSum = null; _ExtraSpec = null;
 				ApartTris.Clear();
 				if( Cands.Count > 0 ) { CandRedo.Add( r ); CandOrders.Add( Cands ); CandPos.Add( Pos ); }
-				if( !bOK || T2.Count * 3 != nNum ) continue;
+				if( !bOK || T2.Count * 3 != nNum ) { _PutFinal( c, WasFinal ); continue; }
 				List<uint> Was = Ape.Indices.GetRange( nFirst, nNum );
 				_WriteRedo( Ape.Indices, r, T2 );
 				if( Right() ) {
@@ -2972,6 +3084,7 @@ namespace Unpasm {
 					return;
 				}
 				for( int k = 0; k < nNum; k++ ) Ape.Indices[nFirst + k] = Was[k];
+				_PutFinal( c, WasFinal );
 			}
 			// An undrawn material's triangles: their order is known only by the vertices they bring in, so every order that
 			// brings its vertices in as now, while they are few (gomrescrt01..09: 12 collision-only triangles, the sum their order's)...
@@ -3114,6 +3227,8 @@ namespace Unpasm {
 				Rec( 0, 0f, 0f, 0f );
 				if( anFound != null ) {
 					List<uint> WasAll = new List<uint>( Ape.Indices );
+					Dictionary<XbCluster, List<int[]>> WasFinals = new Dictionary<XbCluster, List<int[]>>();
+					foreach( _Redo r in CandRedo ) { List<int[]> L; _FinalOrder.TryGetValue( r.Cluster, out L ); WasFinals[r.Cluster] = L; }
 					bool bAll = true;
 					for( int k = 0; k < nM && bAll; k++ ) {
 						if( anFound[k] == 0 ) continue;
@@ -3136,6 +3251,7 @@ namespace Unpasm {
 						return;
 					}
 					for( int k = 0; k < WasAll.Count; k++ ) Ape.Indices[k] = WasAll[k];
+					foreach( var kv in WasFinals ) _PutFinal( kv.Key, kv.Value );
 				}
 			}
 			// (still left: the lists' legal orders walked, all together: _SegWalkJoint)

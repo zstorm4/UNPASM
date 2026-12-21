@@ -3171,6 +3171,36 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "mtlemu": {
+					// A material's average position as pasm sums it from the source (MLMaterial::CalculateBoundingSphere over the tri
+					// container's Kong corners: each triangle's three in the .ape's order, x87 float adds, times fl(1/n)), per .ape
+					// material, beside the compiled materials' stored averages: mtlemu <ape> <raw compiled .ape>...
+					ApeFile F = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					XbMesh Raw = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					for( int nM = 0; nM < Raw.Materials.Count; nM++ ) {
+						Vec3 a = Raw.Materials[nM].AveragePos;
+						Console.WriteLine( "compiled mtl {0}: {1} clusters, stored {2:R} {3:R} {4:R}  ({5:X8} {6:X8} {7:X8})", nM, Raw.Materials[nM].Clusters.Count, a.X, a.Y, a.Z,
+							BitConverter.ToUInt32( BitConverter.GetBytes( a.X ), 0 ), BitConverter.ToUInt32( BitConverter.GetBytes( a.Y ), 0 ), BitConverter.ToUInt32( BitConverter.GetBytes( a.Z ), 0 ) );
+					}
+					for( int nS = 0; nS < F.Segments.Count; nS++ ) {
+						ApeSegment Seg = F.Segments[nS];
+						for( int nM = 0; nM < Seg.Materials.Count; nM++ ) {
+							ApeMaterial m = Seg.Materials[nM];
+							bool bTwo = m.Layers.Count > 0 && m.Layers[0].TwoSided != 0;
+							float fX = 0, fY = 0, fZ = 0;
+							int n = 0;
+							for( int k = (int)m.FirstIndex; k < m.FirstIndex + m.NumIndices; k++ ) { Vec3 p = Seg.Verts[(int)Seg.Indices[k]].Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); n++; }
+							float fBX = fX, fBY = fY, fBZ = fZ;
+							int nB = n;
+							if( bTwo ) for( int k = (int)m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) foreach( int j in new[] { 1, 0, 2 } ) { Vec3 p = Seg.Verts[(int)Seg.Indices[k + j]].Pos; fBX = (float)(fBX + p.X); fBY = (float)(fBY + p.Y); fBZ = (float)(fBZ + p.Z); nB++; }
+							if( n == 0 ) continue;
+							float fI = (float)(1f / (float)n), fIB = (float)(1f / (float)nB);
+							Console.WriteLine( "ape seg {0} mtl {1} lod {2}{3}: {4} corners, sum {5:R} {6:R} {7:R}{8}", nS, nM, m.LODIndex, bTwo ? " two-sided" : "", n, (float)(fX * fI), (float)(fY * fI), (float)(fZ * fI),
+								bTwo ? string.Format( "; with back faces {0}: {1:R} {2:R} {3:R}", nB, (float)(fBX * fIB), (float)(fBY * fIB), (float)(fBZ * fIB) ) : "" );
+						}
+					}
+					return 0;
+				}
 				case "segrand": {
 					// A segment's sphere centre as pasm sums it (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris: every corner
 					// in Kong order, materials in turn, a two-sided material's turned copies after its own, times rcp of the count),
@@ -5126,6 +5156,10 @@ namespace Unpasm {
 				if( asArgs[i] == "--noboxinward" ) { SphereFit.BoxInward = 0; continue; }		// (header box: a vertex beyond a side moved a few steps only, as o20)...
 				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }
 				if( asArgs[i] == "--noboxfar" ) { SphereFit.BoxSideMax = 4; continue; }		// (a segment box's sides 4 steps at most, as o20)...
+				if( asArgs[i] == "--nobigboxfar" ) { SphereFit.BigBoxFar = false; continue; }		// (a big box segment's sides not tried with the wide candidates)...
+				if( asArgs[i] == "--nofinalrestore" ) { Decompile.FinalRestore = false; continue; }		// (a list's known order left as a segment search not kept found it, as before 12/20)...
+				if( asArgs[i] == "--nomtlsegjoint" ) { Decompile.MtlSegJoint = false; continue; }		// (a material's order that loses its segment's sum not tried with the segment walked again)...
+				if( asArgs[i] == "--nomeshradwide" ) { SphereFit.MeshRadiusWide = false; continue; }		// (the header radius not tried with the wide candidates)...
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }
 				if( asArgs[i] == "--nocollalready" ) { StripOrder.CollAlready = false; continue; }
 				if( asArgs[i] == "--nonearsum" ) { StripInvert.NearTries = 0; continue; }

@@ -78,30 +78,46 @@ namespace Unpasm {
 		int[][] _PkInfo;
 		int[] _PkIdx, _PkLast, _PkStamp;
 		int _nPkStamp;
+		void _PkSetup() {
+			if( _PkInfo == Info ) return;
+			_PkInfo = Info;
+			_PkIdx = new int[N];
+			Dictionary<int, int> Idx = new Dictionary<int, int>();
+			for( int id = 0; id < N; id++ ) {
+				_PkIdx[id] = -1;
+				if( Info[id] == null ) continue;
+				int n;
+				if( !Idx.TryGetValue( Info[id][0], out n ) ) Idx[Info[id][0]] = n = Idx.Count;
+				_PkIdx[id] = n;
+			}
+			_PkLast = new int[Idx.Count];
+			_PkStamp = new int[Idx.Count];
+			_PkFaces = new List<int>[Idx.Count];
+			for( int id = 0; id < N; id++ ) if( _PkIdx[id] >= 0 ) { if( _PkFaces[_PkIdx[id]] == null ) _PkFaces[_PkIdx[id]] = new List<int>(); _PkFaces[_PkIdx[id]].Add( id ); }
+		}
 		bool _Valid( int[] Ord, int[] Rot ) {
 			Sim.Scan += N;
-			if( _PkInfo != Info ) {
-				_PkInfo = Info;
-				_PkIdx = new int[N];
-				Dictionary<int, int> Idx = new Dictionary<int, int>();
-				for( int id = 0; id < N; id++ ) {
-					_PkIdx[id] = -1;
-					if( Info[id] == null ) continue;
-					int n;
-					if( !Idx.TryGetValue( Info[id][0], out n ) ) Idx[Info[id][0]] = n = Idx.Count;
-					_PkIdx[id] = n;
-				}
-				_PkLast = new int[Idx.Count];
-				_PkStamp = new int[Idx.Count];
-			}
+			_PkSetup();
 			_nPkStamp++;
 			int nNext = Lo;
-			for( int i = 0; i < N; i++ ) {
+			return _ValidRun( Ord, Rot, 0, N - 1, ref nNext, null, -1 );
+		}
+		// (places i0..i1 of Ord from the next vertex nNext; anNext: where each place's beginning stood, or null.  nLo >= 0: a packet
+		// first met in the run had its faces at Ord places under nLo in the order _VcOrd)
+		bool _ValidRun( int[] Ord, int[] Rot, int i0, int i1, ref int nNext, int[] anNext, int nLo ) {
+			for( int i = i0; i <= i1; i++ ) {
+				if( anNext != null ) anNext[i] = nNext;
 				int id = Ord[i];
 				int[] f = F0[id];
 				int pk = _PkIdx[id];
 				if( pk >= 0 ) {
 					int nAt = Info[id][1];
+					if( _PkStamp[pk] != _nPkStamp && nLo >= 0 ) {
+						// (its last place before the run: the faces of it before nLo, in order there as the whole order was valid)
+						int nLastB = int.MinValue;
+						foreach( int g in _PkFaces[pk] ) if( _VcPos[g] < nLo && Info[g][1] > nLastB ) nLastB = Info[g][1];
+						if( nLastB != int.MinValue ) { _PkStamp[pk] = _nPkStamp; _PkLast[pk] = nLastB; }
+					}
 					if( _PkStamp[pk] == _nPkStamp && nAt < _PkLast[pk] ) return false;
 					_PkStamp[pk] = _nPkStamp;
 					_PkLast[pk] = nAt;
@@ -126,6 +142,59 @@ namespace Unpasm {
 				Rot[id] = r;
 				nNext += nNew;
 			}
+			return true;
+		}
+		// An order that is Ord with only places lo..hi changed, checked there alone: the faces before lo are as in Ord and stand
+		// as they did; the faces from lo to hi are the same ones, so after hi the next vertex and each packet's last place are as
+		// in Ord, and the faces after hi stand as they did.  Ord and Rot (a valid order and the turns its check gives) are kept
+		// with where each place's beginning stood; any other order and turns are checked whole.  The same answer and turns as
+		// _Valid, the same work counted...
+		public static bool ValidIn = true;
+		int[] _VcOrd, _VcRot, _VcNext, _VcPos, _VcTmp;
+		bool _VcOk;
+		List<int>[] _PkFaces;
+		bool _ValidIn( int[] Ord, int[] Rot, int[] New, int[] RotOut, int lo, int hi ) {
+			if( !ValidIn ) return _Valid( New, RotOut );
+			bool bHit = _VcOrd != null;
+			for( int i = 0; i < N && bHit; i++ ) if( _VcOrd[i] != Ord[i] || _VcRot[i] != Rot[i] ) bHit = false;
+			if( !bHit ) {
+				_PkSetup();
+				if( _VcOrd == null ) { _VcOrd = new int[N]; _VcRot = new int[N]; _VcNext = new int[N + 1]; _VcPos = new int[N]; _VcTmp = new int[N]; }
+				Array.Copy( Ord, _VcOrd, N );
+				Array.Copy( Rot, _VcRot, N );
+				Array.Copy( Rot, _VcTmp, N );
+				for( int i = 0; i < N; i++ ) _VcPos[Ord[i]] = i;
+				_nPkStamp++;
+				int nNext0 = Lo;
+				_VcOk = _ValidRun( _VcOrd, _VcTmp, 0, N - 1, ref nNext0, _VcNext, -1 );
+				_VcNext[N] = nNext0;
+				for( int i = 0; i < N && _VcOk; i++ ) if( _VcTmp[i] != Rot[i] ) _VcOk = false;
+			}
+			if( !_VcOk ) return _Valid( New, RotOut );
+#if LMTOOLS
+			if( s_bValidCheck ) {
+				int[] RotC = (int[])RotOut.Clone();
+				long nScan = Sim.Scan;
+				bool bWhole = _Valid( New, RotC );
+				Sim.Scan = nScan;
+				bool bIn = _ValidInRun( New, RotOut, lo, hi );
+				if( bIn != bWhole || !RotC.SequenceEqual( RotOut ) ) { ValidInBad++; Console.WriteLine( "    validin: MISMATCH {0} whole {1}, lo {2} hi {3}", bIn, bWhole, lo, hi ); }
+				ValidInChecked++;
+				return bIn;
+			}
+#endif
+			return _ValidInRun( New, RotOut, lo, hi );
+		}
+#if LMTOOLS
+		static bool s_bValidCheck = Environment.GetEnvironmentVariable( "UNPASM_VALIDCHECK" ) != null;
+		public static int ValidInBad, ValidInChecked;
+#endif
+		bool _ValidInRun( int[] New, int[] RotOut, int lo, int hi ) {
+			Sim.Scan += N;
+			_nPkStamp++;
+			int nNext = _VcNext[lo];
+			if( !_ValidRun( New, RotOut, lo, hi, ref nNext, null, lo ) ) return false;
+			if( nNext != _VcNext[hi + 1] ) { Sim.Scan -= N; return _Valid( New, RotOut ); }
 			return true;
 		}
 
@@ -807,11 +876,11 @@ namespace Unpasm {
 		int[] _Shift( int[] Ord, int a, int b, int[] Rot, int[] RotOut ) {
 			int[] New = _Move( Ord, a, b );
 			Array.Copy( Rot, RotOut, N );
-			if( _Valid( New, RotOut ) ) return New;
+			if( _ValidIn( Ord, Rot, New, RotOut, Math.Min( a, b ), Math.Max( a, b ) ) ) return New;
 			New = _Drag( Ord, a, b );
 			if( New == null ) return null;
 			Array.Copy( Rot, RotOut, N );
-			if( !_Valid( New, RotOut ) ) { DragBad++; return null; }
+			if( !_ValidIn( Ord, Rot, New, RotOut, Math.Min( a, b ), Math.Max( a, b ) ) ) { DragBad++; return null; }
 			return New;
 		}
 		HashSet<int> _DragPackets = new HashSet<int>();

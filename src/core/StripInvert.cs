@@ -980,7 +980,7 @@ namespace Unpasm {
 		// (JointEvals at most) are run; the first that gets further is taken.  Tried once a wrong round and order, only after
 		// the one-face moves (also rebuilt) find nothing.  Bounded by counts only...
 		public static bool JointSearch = true;
-		public static int JointFaces = 6, JointEvals = 24, JointAim = 6, JointMoves;
+		public static int JointFaces = 6, JointEvals = 24, JointAim = 6, JointShadow = 24, JointMoves;
 		HashSet<ulong> JointDone = new HashSet<ulong>();
 		int[] _JointMove( int[] Ord, int[] Rot, Res Cur, List<Tab> T, int r, int nOff0, ref int nEvals, int nBudget, HashSet<ulong> Seen, out int[] RotOut, out Res ROut ) {
 			RotOut = null;
@@ -990,13 +990,27 @@ namespace Unpasm {
 			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
 			List<int> W = Enumerable.Range( 0, N ).Where( i => Cur.StrRound[Ord[i]] >= r && t.BestVal[Ord[i]] > 0 && t.BestCons[Ord[i]] ).OrderByDescending( i => t.BestVal[Ord[i]] ).ThenBy( i => i ).Take( JointFaces ).Select( i => Ord[i] ).ToList();
 			int[] S = t.Starts.Where( p => p >= 0 && p < N ).Distinct().OrderBy( p => p ).ToArray();
-			List<KeyValuePair<long, int[][]>> Cands = new List<KeyValuePair<long, int[][]>>();
 			int[] RotT = new int[N];
-			int nNull = 0, nFar = 0, nEarlier = 0, nWay = 0;
-			for( int i1 = 0; i1 < W.Count; i1++ ) for( int i2 = i1 + 1; i2 < W.Count; i2++ ) {
-				int f1 = W[i1], f2 = W[i2];
-				foreach( int s1 in S ) foreach( int s2 in S ) {
-					if( s1 == s2 || (anPos[f1] == s1 && anPos[f2] == s2) ) continue;
+			int nNull = 0, nFar = 0, nEarlier = 0, nWay = 0, nRun = 0, nPlaced = 0;
+			for( int nPhase = 0; nPhase < (JointShadow > 0 ? 2 : 1); nPhase++ ) {
+				// (phase 0: two faces that would do, each at a start; phase 1, where that gets nothing further: one that would do
+				// just behind a start, and before it, at the start, a face committed in one of the last rounds, so that rounds
+				// before sample that face and this round the one behind it: a region's first face shadowed until its round)
+				List<int[]> Jobs = new List<int[]>();
+				if( nPhase == 0 ) {
+					for( int i1 = 0; i1 < W.Count; i1++ ) for( int i2 = i1 + 1; i2 < W.Count; i2++ ) foreach( int s1 in S ) foreach( int s2 in S ) {
+						if( s1 != s2 && !(anPos[W[i1]] == s1 && anPos[W[i2]] == s2) ) Jobs.Add( new[] { W[i1], s1, W[i2], s2 } );
+					}
+				} else {
+					List<int> G = Enumerable.Range( 0, N ).Where( i => Cur.StrRound[Ord[i]] < r && Cur.StrRound[Ord[i]] >= r - 3 ).OrderByDescending( i => Cur.StrRound[Ord[i]] ).ThenBy( i => i ).Take( JointShadow ).Select( i => Ord[i] ).ToList();
+					foreach( int f in W ) foreach( int s0 in S ) foreach( int g in G ) {
+						if( s0 + 1 < N && !(anPos[g] == s0 && anPos[f] == s0 + 1) ) Jobs.Add( new[] { g, s0, f, s0 + 1 } );
+					}
+				}
+				List<KeyValuePair<long, int[][]>> Cands = new List<KeyValuePair<long, int[][]>>();
+				foreach( int[] job in Jobs ) {
+					int f1 = job[0], s1 = job[1], f2 = job[2], s2 = job[3];
+					{
 					// (the two put back at their places, the lower first; aimed again where the faces they take along push them off)
 					int a1 = s1, a2 = s2, nBestOff = int.MaxValue;
 					int[] Best = null, BestRot = null;
@@ -1035,24 +1049,32 @@ namespace Unpasm {
 						nKey = bCons ? 0 : 1 + nOff;
 					}
 					Cands.Add( new KeyValuePair<long, int[][]>( nKey * 100000000L + nBestOff * 1000000L + Math.Abs( anPos[f1] - s1 ) + Math.Abs( anPos[f2] - s2 ), new[] { Best, BestRot } ) );
+					}
 				}
-			}
-			int nRun = 0;
-			foreach( var kv in Cands.OrderBy( c => c.Key ) ) {
-				if( nRun >= JointEvals || nEvals >= nBudget ) break;
+				nPlaced += Cands.Count;
+				int nRunP = 0;
+				foreach( var kv in Cands.OrderBy( c => c.Key ) ) {
+				if( nRunP >= JointEvals || nEvals >= nBudget ) break;
 				int[] New = kv.Value[0], NewRot = (int[])kv.Value[1].Clone();
 				if( !_Valid( New, NewRot ) ) continue;
 				if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
 				Res Rn = _Eval( New, NewRot, true );
 				nEvals++;
 				nRun++;
+				nRunP++;
 #if LMTOOLS
-				if( Diag2 ) Console.WriteLine( "    inv:     joint (key {0}): wrong round {1} of {2}{3}", kv.Key, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "" );
+				if( Diag2 ) Console.WriteLine( "    inv:     joint {4} (key {0}): wrong round {1} of {2}{3}", kv.Key, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "", nPhase );
 #endif
-				if( Rn.Solved || Rn.Bad > Cur.Bad ) { RotOut = NewRot; ROut = Rn; JointMoves++; return New; }
+				if( Rn.Solved || Rn.Bad > Cur.Bad ) {
+#if LMTOOLS
+					if( Diag ) Console.WriteLine( "    inv:   joint {0}: round {1} -> {2}{3}", nPhase, r, Rn.Bad, Rn.Solved ? " solved" : "" );
+#endif
+					RotOut = NewRot; ROut = Rn; JointMoves++; return New;
+				}
+				}
 			}
 #if LMTOOLS
-			if( Diag ) Console.WriteLine( "    inv:   joint: round {0}: {1} faces ({6}), {2} pairs placed, {3} run, none further (no order {4}, off the start {5}, a round before {7}, in the way {8})", r, W.Count, Cands.Count, nRun, nNull, nFar, string.Join( ",", W ), nEarlier, nWay );
+			if( Diag ) Console.WriteLine( "    inv:   joint: round {0}: {1} faces ({6}), {2} pairs placed, {3} run, none further (no order {4}, off the start {5}, a round before {7}, in the way {8})", r, W.Count, nPlaced, nRun, nNull, nFar, string.Join( ",", W ), nEarlier, nWay );
 #endif
 			return null;
 		}

@@ -193,7 +193,8 @@ namespace Unpasm {
 				XbSeg X = Mesh.Segs[kv.Key];
 				_Seg g = new _Seg { S = kv.Key, Ape = Ape };
 				List<int> Seq = new List<int>();
-				foreach( ApeMaterial m in Ape.Materials ) {
+				// (the materials in pasm's sum order: KongSegOrder)...
+				foreach( ApeMaterial m in Decompile.KongMtls( Ape ) ) {
 					int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
 					for( int k = 0; k < nNum; k++ ) Seq.Add( (int)Ape.Indices[nFirst + k] );
 					if( !Decompile.TwoSidedSegSum || m.Layers.Count == 0 || m.Layers[0].TwoSided == 0 ) continue;

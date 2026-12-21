@@ -2486,7 +2486,7 @@ namespace Unpasm {
 		// (a segment's sphere centre against its corners' sum as the .ape holds them now: as _SegmentSum's Right)
 		static bool _SegSumNow( XbMesh Mesh, int s, ApeSegment Ape ) {
 			List<Vec3> Seq = new List<Vec3>();
-			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+			foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, Seq );
 			if( Seq.Count == 0 ) return false;
 			float fR = IntelSse.Rcp( (float)Seq.Count ), fX = 0, fY = 0, fZ = 0;
 			foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
@@ -2799,6 +2799,7 @@ namespace Unpasm {
 		// before an opaque one; KongSegOrder, --nokongsegorder)...
 		public static bool KongSegOrder = true;
 		static readonly HashSet<int> s_TranslucentShaders = new HashSet<int> { 2, 5, 8, 16, 18, 20, 21, 22, 23, 29, 30, 31 };	// (KongDef.cpp _IsTranslucent)
+		public static List<ApeMaterial> KongMtls( ApeSegment Ape ) { return _KongMtls( Ape ); }
 		static List<ApeMaterial> _KongMtls( ApeSegment Ape ) {
 			if( !KongSegOrder ) return Ape.Materials;
 			List<ApeMaterial> L = new List<ApeMaterial>();

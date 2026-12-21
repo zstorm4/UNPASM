@@ -36,6 +36,15 @@ namespace Unpasm {
 		public static bool UseInvert = true;
 		public static bool SkelCorner = true;		// (the first-use skeleton takes a face that can go from its collision corner over an earlier one that can't; --noskelcorner)...
 		public static int InvertBudget = 1500;
+		// A list left with the collision data where a strip's first face comes after its second in their collision packet: the
+		// stripper started that strip on the first face, so it stood at a reset point, but the packet puts the second before it,
+		// and the search keeps the first face at the reset point it found it on.  The first face's place in the packet left out
+		// gives an order; there the second face (and any of its packet that must) is put before it and the first face on at each
+		// later reset point of the first round, and the search goes on from that order, the packets kept (grmmmortr00 597, 951,
+		// 1305, 1659: strip face 97 at reset point 68 commits the strip 97..114, 79..96, 61..78; with 98 put before it, at 79 or
+		// 91 it still does).  --nolatestart: off...
+		public static bool LateStart = true;
+		public static int LateStartTried, LateStartFound;
 		public static string InvertNote = "";
 
 		// How many drawn triangles (strips and list, corners in drawn order, rotation aside) the input's NvTriStrip
@@ -437,6 +446,77 @@ namespace Unpasm {
 		static List<int[]> _SumMiss;
 		static long _nLastFUPerfect;
 		// Whether an order gives the strips and the first uses of the list being solved (for a Sum called from Solve)...
+		// (LateStart, above: the strips' first faces that come after their second in the packet, each tried so...)
+		static List<int[]> _LateStart( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfoAll, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			bGood = false;
+			sNote = "";
+			if( aInfoAll == null || TargetStrips == null ) return null;
+			int NL = ListFaces.Count, N = NL + StripFaces.Count;
+			// (each compiled strip's first and second faces: the strips' faces are StripFaces in turn, degenerates out)
+			List<int> Starts = new List<int>();
+			int nAt = NL;
+			foreach( int[] St in TargetStrips ) {
+				int nFaces = 0;
+				for( int k = 0; k + 2 < St.Length; k++ ) if( St[k] != St[k + 1] && St[k + 1] != St[k + 2] && St[k] != St[k + 2] ) nFaces++;
+				if( nFaces >= 2 ) Starts.Add( nAt );
+				nAt += nFaces;
+			}
+			if( nAt != N ) return null;
+			// (the first round's reset points: FindGoodResetPoint's tenths of the way, meshJump counted in float)
+			List<int> Resets = new List<int>();
+			float fJump = 0f;
+			for( int k = 0; k < 9; k++ ) {
+				fJump = (float)(fJump + 0.1f);
+				int p = (int)((double)(N - 1) * fJump);
+				if( !Resets.Contains( p ) ) Resets.Add( p );
+			}
+			foreach( int t in Starts ) {
+				int u = t + 1;
+				int[] It = aInfoAll[t], Iu = aInfoAll[u];
+				if( It == null || Iu == null || It[0] != Iu[0] || Iu[1] > It[1] ) continue;
+				LateStartTried++;
+				int[][] aP = (int[][])aInfoAll.Clone();
+				aP[t] = new[] { -0x7000000 - t, 0, It[2] };
+				bool bG;
+				string sN;
+				if( StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aP, InvertBudget, nSeed, null, out bG, out sN ) == null ) continue;
+				List<int> L = StripInvert.LastOrd.ToList();
+				int[] aRot = (int[])StripInvert.LastRot.Clone();
+				// (its packet's faces put where the packet has them: those before it in the packet just before it, those after just after)
+				foreach( int v in L.Where( v => aInfoAll[v] != null && aInfoAll[v][0] == It[0] && aInfoAll[v][1] < It[1] && L.IndexOf( v ) > L.IndexOf( t ) ).ToList() ) {
+					L.Remove( v );
+					L.Insert( L.IndexOf( t ), v );
+				}
+				foreach( int v in L.Where( v => aInfoAll[v] != null && aInfoAll[v][0] == It[0] && aInfoAll[v][1] > It[1] && L.IndexOf( v ) < L.IndexOf( t ) ).Reverse().ToList() ) {
+					L.Remove( v );
+					L.Insert( L.IndexOf( t ) + 1, v );
+				}
+				int nFrom = L.IndexOf( t );
+				bool bSweep = StripInvert.SweepStart;
+				StripInvert.SweepStart = false;
+				try {
+					foreach( int p in Resets.Where( p => p > nFrom ) ) {
+						List<int> L2 = L.ToList();
+						L2.Remove( t );
+						L2.Insert( p, t );
+						StripInvert.StartOrd = L2.ToArray();
+						StripInvert.StartRot = (int[])aRot.Clone();
+						List<int[]> R = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, InvertBudget, nSeed, Good, out bGood, out sN );
+						StripInvert.StartOrd = null;
+						if( R != null ) {
+							LateStartFound++;
+							sNote = "late start: face " + t + " at reset point " + p + ", after " + u;
+							return R;
+						}
+					}
+				} finally {
+					StripInvert.StartOrd = null;
+					StripInvert.SweepStart = bSweep;
+				}
+			}
+			return null;
+		}
+
 		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && _LastScore( R ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect); }
 		public static int SumSolved, SumLeft;
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
@@ -699,6 +779,11 @@ namespace Unpasm {
 					List<int[]> RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
 					StripInvert.DupOwn = false;
 					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
+					if( RI == null && nPassD == 0 && LateStart ) {
+						string sLate;
+						RI = _LateStart( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, nSeed, Good, out bGoodI, out sLate );
+						if( sLate != "" ) InvertNote += " [" + sLate + "]";
+					}
 #if LMTOOLS
 					if( RI == null && nPassD == 0 && Environment.GetEnvironmentVariable( "UNPASM_FREEFACE" ) != null ) {
 						// (which single face, or which packet, taken out of the collision data lets an order be found)

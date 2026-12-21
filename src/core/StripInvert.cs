@@ -31,6 +31,8 @@ namespace Unpasm {
 		public static long ScanPerWork = 20;		// (faces looked at by the order's own checks (StripSim.Scan) as one face put into a strip)
 		long _VMs( System.Diagnostics.Stopwatch W, long nWork0 ) { return ClockCaps ? W.ElapsedMilliseconds : (long)((Sim.Work + Sim.Scan / ScanPerWork - nWork0) / WorkPerMs); }
 		public static int[] LastOrd, LastRot;
+		// (LateStart: the search starts from this order, not from its first orders; a start order that is not valid is not searched)...
+		public static int[] StartOrd, StartRot;
 
 		int N, NList, Lo, MaxV;
 		// (the corners the stripper saw, where they were others: DupOwn)
@@ -997,6 +999,13 @@ namespace Unpasm {
 				Console.WriteLine( "    inv: exh: {0} packets ({1}), {2} valid orders, {3} give the compiled list, best wrong round {4}", Chains.Count, string.Join( "+", Chains.Select( c => c.Count ) ), nOrders, nHits, nBestBad );
 			}
 #endif
+			if( StartOrd != null ) {
+				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();
+				if( OrdS.Length != N || !_Valid( OrdS, RotS ) ) { Note = "start order not valid"; return null; }
+				Ord = OrdS; Rot = RotS;
+				Cur = _Eval( Ord, Rot, true );
+				First += " [start order given]";
+			}
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );

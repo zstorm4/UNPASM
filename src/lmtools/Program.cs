@@ -5070,6 +5070,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocollorder" ) { Decompile.CollOrder = false; continue; }		// (the triangle order without the collision data's: StripOrder.Refine)
 				if( asArgs[i] == "--noinvert" ) { Decompile.Invert = false; continue; }		// (the triangle order without StripInvert)
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
+				if( asArgs[i] == "--nolatestart" ) { StripOrder.LateStart = false; continue; }		// (StripInvert: a strip's first face after its second in their packet not tried at a later reset point)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)

@@ -1479,14 +1479,28 @@ namespace Unpasm {
 				HashSet<long> DrawnVerts = new HashSet<long>();
 				List<ApeMaterial> DrawnMtls = new List<ApeMaterial>( Ape.Materials );
 				List<Dictionary<int, int>> DrawnFirst = new List<Dictionary<int, int>>();		// (per drawn material: VB -> the lowest vertex it brings in)
-				foreach( ApeMaterial dm in DrawnMtls ) {
-					Dictionary<int, int> First = new Dictionary<int, int>();
+				// (...not counting a vertex an undrawn triangle of the segment uses too, CollOnlyFirst: pasm's VB holds each vertex once,
+				// so one the undrawn material shares with a drawn one comes in with whichever is written first, and a drawn material
+				// written after the undrawn one has its lowest vertex among the undrawn one's.  grzzboss_00 seg 22: the undrawn
+				// triangles' vertices are 3088..3137, mtl 6's 3138.. but it draws 3094, 3095, 3098, ... too; taken as starting at
+				// 3094, the undrawn triangles were split in two parts, before and after it.  Each drawn vertex's first material,
+				// VertOwner, says which of them an undrawn part placed before a material brings in itself...)
+				HashSet<long> CollOnlyVerts = new HashSet<long>();
+				if( CollOnlyFirst ) foreach( var g in CollOnly ) foreach( XbCollTri t in g ) foreach( int i in t.Idx ) CollOnlyVerts.Add( ((long)t.VB << 32) | (uint)i );
+				Dictionary<long, int> VertOwner = new Dictionary<long, int>();
+				for( int nDm = 0; nDm < DrawnMtls.Count; nDm++ ) {
+					ApeMaterial dm = DrawnMtls[nDm];
+					Dictionary<int, int> First = new Dictionary<int, int>(), FirstAll = new Dictionary<int, int>();
 					for( int k = 0; k < (int)dm.NumIndices; k++ ) {
 						long nKey;
 						if( !ApeToVB.TryGetValue( (int)Ape.Indices[(int)dm.FirstIndex + k], out nKey ) || !DrawnVerts.Add( nKey ) ) continue;
+						VertOwner[nKey] = nDm;
 						int nVB = (int)(nKey >> 32), nIdx = (int)(nKey & 0xffffffff), nLow;
+						if( !FirstAll.TryGetValue( nVB, out nLow ) || nIdx < nLow ) FirstAll[nVB] = nIdx;
+						if( CollOnlyVerts.Contains( nKey ) ) continue;
 						if( !First.TryGetValue( nVB, out nLow ) || nIdx < nLow ) First[nVB] = nIdx;
 					}
+					foreach( KeyValuePair<int, int> kv in FirstAll ) if( !First.ContainsKey( kv.Key ) ) First[kv.Key] = kv.Value;		// (one with only shared vertices: as before)
 					DrawnFirst.Add( First );
 				}
 				// (each drawn material's triangles by their VB corners: where an undrawn group brings in no vertex of its own, its
@@ -1507,6 +1521,13 @@ namespace Unpasm {
 				// 17 group has 6 triangles on the type 9 group's vertices)
 				HashSet<long> UndrawnIn = new HashSet<long>();
 				Func<long, bool> KnownVert = nKey => DrawnVerts.Contains( nKey ) || (CollOnlySharedIn && UndrawnIn.Contains( nKey ));
+				// (a part placed before drawn material p: a shared vertex of a material from p on is its own, CollOnlyFirst)
+				int nPartPlace = -1;
+				Func<long, bool> KnownAt = nKey => {
+					int nOwner;
+					if( CollOnlyFirst && nPartPlace >= 0 && VertOwner.TryGetValue( nKey, out nOwner ) && nOwner >= nPartPlace && !UndrawnIn.Contains( nKey ) ) return false;
+					return KnownVert( nKey );
+				};
 				foreach( var Group in _CollOnlyGroupOrder( Mesh, s, CollOnly.OrderBy( g => g.Key.Coll ).ThenBy( g => g.Key.TwoUV ).ToList() ) ) {
 					// (each triangle's place: by the lowest own vertex it brings in; one that brings none stays with the one before it)
 					List<XbCollTri> GT = Group.ToList();
@@ -1570,7 +1591,8 @@ namespace Unpasm {
 						// data's order, that brings in none or just the next ones, from its first corner on: 0, 2, 1 of the collision
 						// triangle.  gobccage01: 591,590,588 was written before 588,590,589.  An order that does so already stays)
 						if( CollOnlyPlace ) {
-							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !KnownVert( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
+							nPartPlace = nPlace < DrawnMtls.Count ? nPlace : -1;
+							List<int> Own = Part.SelectMany( t => GT[t].Idx ).Distinct().Where( i => !KnownAt( ((long)GT[Part[0]].VB << 32) | (uint)i ) ).OrderBy( i => i ).ToList();
 							// (...and keeps each collision packet's triangles in the packet's order, which is the art's; without that where
 							// no order does both)
 							List<int> Sorted = null, Left = null;
@@ -1586,14 +1608,14 @@ namespace Unpasm {
 									int n = nNextOwn;
 									bool bOK = true;
 									foreach( int i in new[] { GT[t].Idx[0], GT[t].Idx[2], GT[t].Idx[1] } ) {
-										if( KnownVert( ((long)GT[t].VB << 32) | (uint)i ) || In.Contains( i ) ) continue;
+										if( KnownAt( ((long)GT[t].VB << 32) | (uint)i ) || In.Contains( i ) ) continue;
 										if( n >= Own.Count || Own[n] != i ) { bOK = false; break; }
 										n++;
 									}
 									if( bOK ) { nPick = t; break; }
 								}
 								if( nPick < 0 ) break;
-								foreach( int i in GT[nPick].Idx ) if( !KnownVert( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
+								foreach( int i in GT[nPick].Idx ) if( !KnownAt( ((long)GT[nPick].VB << 32) | (uint)i ) && In.Add( i ) ) nNextOwn++;
 								Left.Remove( nPick );
 								Sorted.Add( nPick );
 							}
@@ -2670,6 +2692,7 @@ namespace Unpasm {
 		}
 		public static bool TwoSidedSegSum = true;
 		public static bool CollOnlyPlace = true;
+		public static bool CollOnlyFirst = true;		// (a drawn material's first vertex for an undrawn group's place: not one the group shares; --nocollonlyfirst...)
 		public static int CollOnlyPlaced, CollOnlySorted;
 		// A rigid segment's sphere centre is the sum of its corners' model-space positions, of which the mesh holds the bone-space
 		// ones: several model floats give one bone-space float, and the sum of those found is a float step or two off.  Where

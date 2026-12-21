@@ -5143,6 +5143,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--nocollonlypackets" ) { Decompile.CollOnlyPacketOrder = false; continue; }		// (undrawn collision materials by collision setting only, not by their packets' order)
 				if( asArgs[i] == "--nocollonlyshared" ) { Decompile.CollOnlySharedIn = false; continue; }		// (an undrawn group's order: vertices of the undrawn groups written before not taken as in)
+				if( asArgs[i] == "--nocollonlyfirst" ) { Decompile.CollOnlyFirst = false; continue; }		// (a drawn material's first vertex for an undrawn group's place counted with the vertices the group shares, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
 				if( asArgs[i] == "--x87" && i + 1 < asArgs.Length ) { NvStrip.X87 = int.Parse( asArgs[++i] ); continue; }		// (the stripper's ties: 0 as before, 3 pasm's)

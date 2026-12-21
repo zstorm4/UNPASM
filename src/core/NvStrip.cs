@@ -265,6 +265,7 @@ namespace Unpasm {
 		// searches' order put the swap after the first face's partner instead of before it: 2 indices short; true with no
 		// compiled strips given or IndexCheck off)...
 		public static bool IndexCheck = true;
+		public static bool FUIndexCheck = true;		// (the first-use search's orders held to the compiled indices too: --nofuindexcheck)...
 		static bool _IndicesRight( List<int[]> P ) {
 			if( !IndexCheck || TargetStrips == null || P == null ) return true;
 			Dictionary<int, int> First = new Dictionary<int, int>();
@@ -760,6 +761,12 @@ namespace Unpasm {
 			// and put back at another place or turned, kept when the first uses stay right and the strips come no worse.  With
 			// the collision data (Chain, as for Refine) the order must also keep each collision packet's triangles in the
 			// packet's order, each from its collision triangle's first corner: first tried so, then without...
+			// (FUIndexCheck's fallback: the first order right by faces and first uses alone, and whether it gives the sum, taken
+			// after both passes found none the stripper writes as compiled: a target the port cannot reach, grzazomba00 mtl 5 seg 11's
+			// art duplicate that pasm folded into strip 2's end)...
+			List<int[]> FaceOnly = null;
+			bool bFaceOnlyGood = false;
+			int nFaceOnlyPass = 0;
 #if LMTOOLS
 			for( int nPass = Chain != null ? 0 : 1; nPass < 2 && bFU && Input == null && Environment.GetEnvironmentVariable( "UNPASM_NOVBSEARCH" ) == null; nPass++ ) {
 #else
@@ -840,8 +847,17 @@ namespace Unpasm {
 				}
 #endif
 				int nEvals = 0, nEvalBudget = Math.Max( 300, Math.Min( 3000, 120000 / Math.Max( 1, V.Count ) ) );
-				bool bGoodV = nV == nPerfect && (Good == null || Good( V ));
-				List<int[]> FirstPerfect = nV == nPerfect ? V : null;
+				// (FUIndexCheck: an order counts as right only where the stripper writes the compiled strips' indices too, as for the
+				// other searches (_IndicesRight): grzazomba00 mtl 12 seg 22, faces right and 2 indices too many)...
+				Func<List<int[]>, bool> IdxOK = P => !FUIndexCheck || _IndicesRight( P );
+				bool bGoodV = nV == nPerfect && IdxOK( V ) && (Good == null || Good( V ));
+				List<int[]> FirstPerfect = nV == nPerfect && IdxOK( V ) ? V : null;
+				Action<List<int[]>> NoteFaceOnly = P => {
+					if( !FUIndexCheck || bFaceOnlyGood ) return;
+					bool bG = Good == null || Good( P );
+					if( FaceOnly == null || bG ) { FaceOnly = P; bFaceOnlyGood = bG; nFaceOnlyPass = nPass; }
+				};
+				if( nV == nPerfect ) NoteFaceOnly( V );
 				for( int nTry = 0; nTry < nEvalBudget * 40 && nEvals < nEvalBudget && !bGoodV; nTry++ ) {
 					int a = RngV.Next( V.Count );
 					if( nOff == 0 && RngV.Next( 2 ) == 0 ) {
@@ -891,8 +907,11 @@ namespace Unpasm {
 						V = N; Id = NI; nV = nN; nOff = 0;
 						if( nV == nPerfect ) {
 							// (the strips and first uses right: on among such orders for one that gives the sum too)
-							if( FirstPerfect == null ) FirstPerfect = V;
-							bGoodV = Good == null || Good( V );
+							NoteFaceOnly( V );
+							if( IdxOK( V ) ) {
+								if( FirstPerfect == null ) FirstPerfect = V;
+								bGoodV = Good == null || Good( V );
+							}
 						}
 					}
 				}
@@ -903,7 +922,7 @@ namespace Unpasm {
 #endif
 					continue;
 				}
-				if( nV == nPerfect ) {
+				if( nV == nPerfect && IdxOK( V ) ) {
 					FromVBSearch++;
 					if( nPass == 0 ) FromVBSearchColl++;
 #if LMTOOLS
@@ -917,6 +936,19 @@ namespace Unpasm {
 #if LMTOOLS
 				if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: first-use search{3} left at {0} of {1} after {2} runs{4}", nV / 100000, nTotal, nEvals, nPass == 0 ? " in the collision data's order" : "", nOff > 0 ? " (" + nOff + " faces off the collision order)" : "" );
 #endif
+			}
+			if( FaceOnly != null ) {
+				if( bFaceOnlyGood ) {
+					FromVBSearch++;
+					if( nFaceOnlyPass == 0 ) FromVBSearchColl++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) Console.WriteLine( "  fudiag: first-use search solved by faces only, no order with the compiled indices{0}", nFaceOnlyPass == 0 ? ", in the collision data's order" : "" );
+#endif
+					Solved++;
+					FUSolved++;
+					return FaceOnly;
+				}
+				if( _SumMiss == null ) _SumMiss = FaceOnly;
 			}
 			long nFUCur = bFU ? FirstUse( Cur ) : 0;
 			long nRepairAt = -1;

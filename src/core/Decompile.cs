@@ -1638,7 +1638,7 @@ namespace Unpasm {
 				if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null && Ape.Indices.Count > 0 ) {
 					Vec3 Want = Mesh.Segs[s].Sphere.Pos;
 					List<Vec3> Seq = new List<Vec3>();
-					foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+					foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, Seq );
 					float fR = IntelSse.Rcp( (float)Seq.Count );
 					float fX = 0, fY = 0, fZ = 0;
 					foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
@@ -1920,17 +1920,18 @@ namespace Unpasm {
 		static Func<List<int[]>, bool> _SegCheck( XbMesh Mesh, int s, ApeSegment Ape, _Redo r, out bool bRightNow ) {
 			bRightNow = false;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
-			int nAt = Ape.Materials.IndexOf( r.Mtl );
+			List<ApeMaterial> KM = _KongMtls( Ape );
+			int nAt = KM.IndexOf( r.Mtl );
 			if( nAt < 0 ) return null;
 			List<Vec3> All = new List<Vec3>(), Before = new List<Vec3>(), After = new List<Vec3>();
-			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, All );
+			foreach( ApeMaterial m in KM ) _MtlCorners( Ape, m, All );
 			if( All.Count == 0 ) return null;
 			float fR = IntelSse.Rcp( (float)All.Count );
 			float fAX = 0, fAY = 0, fAZ = 0;
 			foreach( Vec3 p in All ) { fAX = (float)(fAX + p.X); fAY = (float)(fAY + p.Y); fAZ = (float)(fAZ + p.Z); }
 			bRightNow = (float)(fAX * fR) == Want.X && (float)(fAY * fR) == Want.Y && (float)(fAZ * fR) == Want.Z;
-			for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
-			for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
+			for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, KM[k], Before );
+			for( int k = nAt + 1; k < KM.Count; k++ ) _MtlCorners( Ape, KM[k], After );
 			float fPX = 0, fPY = 0, fPZ = 0;
 			foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
 			Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
@@ -2401,6 +2402,26 @@ namespace Unpasm {
 		// positions the .ape holds (d_chunk01, godm_brid01: the same sum)...
 		// (a material's corners as pasm's segment sum meets them: its triangles in order, then, for a two-sided material, the
 		// back faces pasm makes of them, each from its second corner: v1, v0, v2.  ApeToKongFormat.cpp, "Create backfaces")
+		// (the segment's materials in pasm's order: KongDef.cpp AddMatToSeg puts each opaque one before the first that is
+		// translucent or of a lower order number, each translucent one before the first translucent one of a lower order number,
+		// else last: the sum walks that list, not the .ape's.  grmzcorro00 segments 16 and 20: a translucent *order material
+		// before an opaque one; KongSegOrder, --nokongsegorder)...
+		public static bool KongSegOrder = true;
+		static readonly HashSet<int> s_TranslucentShaders = new HashSet<int> { 2, 5, 8, 16, 18, 20, 21, 22, 23, 29, 30, 31 };	// (KongDef.cpp _IsTranslucent)
+		static List<ApeMaterial> _KongMtls( ApeSegment Ape ) {
+			if( !KongSegOrder ) return Ape.Materials;
+			List<ApeMaterial> L = new List<ApeMaterial>();
+			foreach( ApeMaterial m in Ape.Materials ) {
+				bool bT = s_TranslucentShaders.Contains( m.Commands.ShaderNum );
+				int nAt = L.Count;
+				for( int j = 0; j < L.Count; j++ ) {
+					bool bTT = s_TranslucentShaders.Contains( L[j].Commands.ShaderNum );
+					if( bT ? (bTT && m.Commands.OrderNum > L[j].Commands.OrderNum) : (bTT || m.Commands.OrderNum > L[j].Commands.OrderNum) ) { nAt = j; break; }
+				}
+				L.Insert( nAt, m );
+			}
+			return L;
+		}
 		static void _MtlCorners( ApeSegment Ape, ApeMaterial m, List<Vec3> Out ) {
 			int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
 			for( int k = 0; k < nNum; k++ ) Out.Add( Ape.Verts[(int)Ape.Indices[nFirst + k]].Pos );
@@ -2426,7 +2447,7 @@ namespace Unpasm {
 			if( Ape.Indices.Count == 0 || Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return;
 			Mtx43 M2B = Mesh.Bones[Seg.BoneMtxIndex[0]].ModelToBone;
 			List<int> Seq = new List<int>();
-			foreach( ApeMaterial m in Ape.Materials ) {
+			foreach( ApeMaterial m in _KongMtls( Ape ) ) {
 				int nFirst = (int)m.FirstIndex, nNum = (int)m.NumIndices;
 				for( int k = 0; k < nNum; k++ ) Seq.Add( (int)Ape.Indices[nFirst + k] );
 				if( !TwoSidedSegSum || m.Layers.Count == 0 || m.Layers[0].TwoSided == 0 ) continue;
@@ -2682,13 +2703,13 @@ namespace Unpasm {
 			if( Ape.Indices.Count == 0 ) return;
 			Vec3 Want = Mesh.Segs[s].Sphere.Pos;
 			List<Vec3> All = new List<Vec3>();
-			foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, All );
+			foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, All );
 			if( All.Count == 0 ) return;
 			float fR = IntelSse.Rcp( (float)All.Count );
 			Func<bool> Right = () => {
 				float fX = 0, fY = 0, fZ = 0;
 				List<Vec3> Seq = new List<Vec3>();
-				foreach( ApeMaterial m in Ape.Materials ) _MtlCorners( Ape, m, Seq );
+				foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, Seq );
 				foreach( Vec3 p in Seq ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
 				return (float)(fX * fR) == Want.X && (float)(fY * fR) == Want.Y && (float)(fZ * fR) == Want.Z;
 			};
@@ -2731,16 +2752,17 @@ namespace Unpasm {
 			List<Dictionary<int, Vec3>> CandPos = new List<Dictionary<int, Vec3>>();
 			foreach( _Redo r in Redos ) {
 				int nFirst = (int)r.Mtl.FirstIndex, nNum = (int)r.Mtl.NumIndices;
-				int nAt = Ape.Materials.IndexOf( r.Mtl );
+				List<ApeMaterial> KM = _KongMtls( Ape );
+				int nAt = KM.IndexOf( r.Mtl );
 				if( nAt < 0 || (TwoSidedSegSum && r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0) ) continue;
 				List<List<int[]>> Cands = new List<List<int[]>>();
 				HashSet<string> CandSeen = new HashSet<string>();
 				float fPX = 0, fPY = 0, fPZ = 0;
 				List<Vec3> Before = new List<Vec3>();
-				for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
+				for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, KM[k], Before );
 				foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
 				List<Vec3> After = new List<Vec3>();
-				for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
+				for( int k = nAt + 1; k < KM.Count; k++ ) _MtlCorners( Ape, KM[k], After );
 				Dictionary<int, Vec3> Pos = new Dictionary<int, Vec3>();
 				XbCluster c = r.Cluster;
 				if( Mesh.Bones.Count > 0 ) {
@@ -2826,8 +2848,9 @@ namespace Unpasm {
 			// An undrawn material's triangles: their order is known only by the vertices they bring in, so every order that
 			// brings its vertices in as now, while they are few (gomrescrt01..09: 12 collision-only triangles, the sum their order's)...
 			if( NoDrawSegSum ) {
-				for( int nAt = 0; nAt < Ape.Materials.Count; nAt++ ) {
-					ApeMaterial m = Ape.Materials[nAt];
+				List<ApeMaterial> KM = _KongMtls( Ape );
+				for( int nAt = 0; nAt < KM.Count; nAt++ ) {
+					ApeMaterial m = KM[nAt];
 					int nFirst = (int)m.FirstIndex, nTris = (int)m.NumIndices / 3;
 #if LMTOOLS
 					if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) == "2" ) {
@@ -2841,11 +2864,11 @@ namespace Unpasm {
 					if( (m.Flags & 0x01) == 0 || nTris < 2 || (nTris > 48 && !NoDrawMoves) || (m.Layers.Count > 0 && m.Layers[0].TwoSided != 0) ) continue;
 					float fPX = 0, fPY = 0, fPZ = 0;
 					List<Vec3> Before = new List<Vec3>(), After = new List<Vec3>();
-					for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, Ape.Materials[k], Before );
-					for( int k = nAt + 1; k < Ape.Materials.Count; k++ ) _MtlCorners( Ape, Ape.Materials[k], After );
+					for( int k = 0; k < nAt; k++ ) _MtlCorners( Ape, KM[k], Before );
+					for( int k = nAt + 1; k < KM.Count; k++ ) _MtlCorners( Ape, KM[k], After );
 					foreach( Vec3 p in Before ) { fPX = (float)(fPX + p.X); fPY = (float)(fPY + p.Y); fPZ = (float)(fPZ + p.Z); }
 					HashSet<uint> Seen0 = new HashSet<uint>();
-					for( int k = 0; k < nAt; k++ ) for( int i = 0; i < (int)Ape.Materials[k].NumIndices; i++ ) Seen0.Add( Ape.Indices[(int)Ape.Materials[k].FirstIndex + i] );
+					for( int k = 0; k < nAt; k++ ) for( int i = 0; i < (int)KM[k].NumIndices; i++ ) Seen0.Add( Ape.Indices[(int)KM[k].FirstIndex + i] );
 					uint[][] T = Enumerable.Range( 0, nTris ).Select( t => new[] { Ape.Indices[nFirst + t * 3], Ape.Indices[nFirst + t * 3 + 1], Ape.Indices[nFirst + t * 3 + 2] } ).ToArray();
 					// (the vertices in the order they come in now)
 					List<uint> Seq = new List<uint>();
@@ -2915,17 +2938,18 @@ namespace Unpasm {
 			// No one list's other order gives it: the lists together.  Each searched list's orders found above (right in strips,
 			// first uses, the collision data's order and its own material's sum), one of each, every way while they are few...
 			if( JointSegSum && CandRedo.Count >= 2 ) {
-				int nM = Ape.Materials.Count;
+				List<ApeMaterial> KM = _KongMtls( Ape );
+				int nM = KM.Count;
 				List<Vec3[]>[] Opt = new List<Vec3[]>[nM];
 				int[] anRedo = new int[nM];
 				for( int k = 0; k < nM; k++ ) {
 					List<Vec3> Seq = new List<Vec3>();
-					_MtlCorners( Ape, Ape.Materials[k], Seq );
+					_MtlCorners( Ape, KM[k], Seq );
 					Opt[k] = new List<Vec3[]> { Seq.ToArray() };
 					anRedo[k] = -1;
 				}
 				for( int j = 0; j < CandRedo.Count; j++ ) {
-					int nAt = Ape.Materials.IndexOf( CandRedo[j].Mtl );
+					int nAt = KM.IndexOf( CandRedo[j].Mtl );
 					if( anRedo[nAt] >= 0 ) continue;
 					anRedo[nAt] = j;
 					XbCluster c = CandRedo[j].Cluster;

@@ -5126,6 +5126,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noexactsolve" ) { Decompile.ExactSolve = false; continue; }
 				if( asArgs[i] == "--noskelcorner" ) { StripOrder.SkelCorner = false; continue; }
 				if( asArgs[i] == "--nofuindexcheck" ) { StripOrder.FUIndexCheck = false; continue; }
+				if( asArgs[i] == "--nokongsegorder" ) { Decompile.KongSegOrder = false; continue; }
 				if( asArgs[i] == "--noorphanpartners" ) { Decompile.OrphanPartners = false; continue; }
 				if( asArgs[i] == "--noorphanascend" ) { Decompile.OrphanAscend = false; continue; }
 				if( asArgs[i] == "--noorphansplice" ) { Decompile.OrphanSplice = false; continue; }

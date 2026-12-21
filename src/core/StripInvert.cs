@@ -31,6 +31,8 @@ namespace Unpasm {
 		public static long ScanPerWork = 20;		// (faces looked at by the order's own checks (StripSim.Scan) as one face put into a strip)
 		long _VMs( System.Diagnostics.Stopwatch W, long nWork0 ) { return ClockCaps ? W.ElapsedMilliseconds : (long)((Sim.Work + Sim.Scan / ScanPerWork - nWork0) / WorkPerMs); }
 		public static int[] LastOrd, LastRot;
+		// (the order a search that found none ended on: StripOrder's ring starts go on from it)...
+		public static int[] FailOrd, FailRot;
 		// (LateStart: the search starts from this order, not from its first orders; a start order that is not valid is not searched)...
 		public static int[] StartOrd, StartRot;
 
@@ -974,6 +976,7 @@ namespace Unpasm {
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
 			StripInvert s = new StripInvert();
 			Tried++;
+			FailOrd = null; FailRot = null;
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 			sNote = s.Note;
 			// (not solved: once more from the orders a sweep over the mesh gives, the order a modeller's mesh most likely had)
@@ -1314,7 +1317,7 @@ namespace Unpasm {
 #if LMTOOLS
 			if( !Cur.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVLAST" ) != null ) _DumpLast( Ord, Rot );
 #endif
-			if( !Cur.Solved ) return null;
+			if( !Cur.Solved ) { FailOrd = Ord; FailRot = Rot; return null; }
 			LastOrd = Ord; LastRot = Rot;
 			List<int[]> Out = _Out( Ord, Rot );
 			int[] OrdF = Ord, RotF = Rot;

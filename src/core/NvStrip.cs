@@ -47,6 +47,42 @@ namespace Unpasm {
 		// (LateStartAll: where an order is held to a sum and the first late start found misses it, every other reset point and first
 		// face is tried for one that gives it, the first found kept otherwise: grmmmortr00 seg 7.  --nolatestartall: the first found...)
 		public static bool LateStartAll = true;
+		// (LateRing: a ring strip's first face put at a reset point's start near it; off: grdzzobby00 1783 not solved by it, 19 searches; --latering...)
+		public static bool LateRing = false;
+		public static int LateRingFound;
+		// (an order keeps the collision packets' orders and brings the list's own vertices in in index order, each face turned
+		// as given or, without a collision corner, any way that does: as StripInvert._Valid)
+		static bool _OrderValid( List<int> Ord, int[] Rot, List<int[]> FA, int[][] aInfo, int nLo ) {
+			Dictionary<int, int> Last = new Dictionary<int, int>();
+			HashSet<int> Seen = new HashSet<int>();
+			int nNext = nLo;
+			foreach( int id in Ord ) {
+				int[] f = FA[id];
+				int[] Inf = aInfo[id];
+				if( Inf != null ) {
+					int nLast;
+					if( Last.TryGetValue( Inf[0], out nLast ) && Inf[1] < nLast ) return false;
+					Last[Inf[0]] = Inf[1];
+				}
+				int nNew = f.Count( v => v >= nLo && !Seen.Contains( v ) );
+				if( nNew == 0 ) continue;
+				bool bOK = false;
+				for( int nTurn = 0; nTurn < 3 && !bOK; nTurn++ ) {
+					if( nTurn > 0 && Inf != null ) break;
+					int r = (Rot[id] + nTurn) % 3, n = nNext;
+					bOK = true;
+					HashSet<int> S2 = new HashSet<int>();
+					for( int k = 0; k < 3; k++ ) {
+						int v = f[(r + k) % 3];
+						if( v >= nLo && !Seen.Contains( v ) && S2.Add( v ) ) { if( v != n ) { bOK = false; break; } n++; }
+					}
+				}
+				if( !bOK ) return false;
+				foreach( int v in f ) if( v >= nLo ) Seen.Add( v );
+				nNext += nNew;
+			}
+			return true;
+		}
 		public static int LateStartTried, LateStartFound;
 		public static string InvertNote = "";
 
@@ -465,6 +501,10 @@ namespace Unpasm {
 				nAt += nFaces;
 			}
 			if( nAt != N ) return null;
+#if LMTOOLS
+			bool bLateDiag2 = Environment.GetEnvironmentVariable( "UNPASM_LATEDIAG" ) != null;
+#endif
+			int[] FOrd0 = StripInvert.FailOrd, FRot0 = StripInvert.FailRot;		// (the caller's search, before the ones below)
 			List<int[]> RMiss = null;
 			int[] OrdMiss = null, RotMiss = null;
 			string sMiss = "";
@@ -532,6 +572,93 @@ namespace Unpasm {
 				} finally {
 					StripInvert.StartOrd = null;
 					StripInvert.SweepStart = bSweep;
+				}
+			}
+			// Rings (LateRing): a compiled strip that closes on itself begins at the face its experiment started from (the walk
+			// comes round to it; nothing goes backward), so its first face was the reset face of the round that committed it:
+			// from the order the search ended on, that face put at each reset point's start near it, by moving the faces that
+			// lie between to just after it (earlier start) or it on (later), the order kept valid; the search goes on from
+			// there (grdzzobby00 1783: rings 79..98 and 220..239 broken at 95 and 224)...
+			if( RMiss == null && LateRing && FOrd0 != null && FOrd0.Length == N ) {
+				int[] FOrd = (int[])FOrd0.Clone(), FRot = (int[])FRot0.Clone();
+				List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+				List<int> Rings = new List<int>();
+				int nAt2 = NL;
+				foreach( int[] St in TargetStrips ) {
+					int nFaces = 0;
+					for( int k = 0; k + 2 < St.Length; k++ ) if( St[k] != St[k + 1] && St[k + 1] != St[k + 2] && St[k] != St[k + 2] ) nFaces++;
+					if( nFaces >= 4 && FA[nAt2].Intersect( FA[nAt2 + nFaces - 1] ).Count() == 2 ) Rings.Add( nAt2 );
+					nAt2 += nFaces;
+				}
+				// (every reset point's start: the first round's and the later rounds', meshJump going on)
+				List<int> AllStarts = new List<int>();
+				{
+					float f = 0f;
+					for( int k = 0; k < 30; k++ ) {
+						int p = (int)((double)(N - 1) * f);
+						if( k > 0 && !AllStarts.Contains( p ) ) AllStarts.Add( p );
+						f = (float)(f + 0.1f);
+						if( f > 1.0f ) f = 0.05f;
+					}
+					AllStarts.Sort();
+				}
+				bool bSweepR = StripInvert.SweepStart;
+				StripInvert.SweepStart = false;
+				try {
+					foreach( int t in Rings ) {
+						int q = Array.IndexOf( FOrd, t );
+						if( q < 0 ) continue;
+						// (the nearest start at or before it, and the next after it)
+						List<int> Ps = new List<int>();
+						int pLo = AllStarts.Where( p => p <= q ).DefaultIfEmpty( -1 ).Max(), pHi = AllStarts.Where( p => p > q ).DefaultIfEmpty( -1 ).Min();
+						if( pLo >= 0 && pLo < q ) Ps.Add( pLo );
+						if( pHi >= 0 ) Ps.Add( pHi );
+						foreach( int p in Ps ) {
+							List<int> L2 = FOrd.ToList();
+							if( p < q ) {
+								// (faces before it moved to just after it, nearest first, each only where the order stays valid)
+								for( int i = q - 1; i >= 0 && L2.IndexOf( t ) > p; i-- ) {
+									int id = L2[i];
+									List<int> L3 = L2.ToList();
+									L3.RemoveAt( i );
+									L3.Insert( L3.IndexOf( t ) + 1, id );
+									if( _OrderValid( L3, FRot, FA, aInfoAll, nLo ) ) L2 = L3;
+								}
+							} else {
+								// (faces after it moved to just before it, nearest first, the same way)
+								for( int i = q + 1; i < N && L2.IndexOf( t ) < p; i++ ) {
+									int id = L2[i];
+									List<int> L3 = L2.ToList();
+									L3.RemoveAt( i );
+									L3.Insert( L3.IndexOf( t ), id );
+									if( _OrderValid( L3, FRot, FA, aInfoAll, nLo ) ) L2 = L3;
+								}
+							}
+							LateStartTried++;
+							if( L2.IndexOf( t ) != p || !_OrderValid( L2, FRot, FA, aInfoAll, nLo ) ) {
+#if LMTOOLS
+								if( bLateDiag2 ) Console.WriteLine( "  latediag: ring from face {0} (at {1}): no valid order with it at {2}", t, q, p );
+#endif
+								continue;
+							}
+							StripInvert.StartOrd = L2.ToArray();
+							StripInvert.StartRot = (int[])FRot.Clone();
+							string sN;
+							List<int[]> R = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, InvertBudget, nSeed, Good, out bGood, out sN );
+							StripInvert.StartOrd = null;
+#if LMTOOLS
+							if( bLateDiag2 ) Console.WriteLine( "  latediag: ring from face {0} (at {1}) put at {2}: {3}", t, q, p, sN );
+#endif
+							if( R != null ) {
+								LateStartFound++; LateRingFound++;
+								sNote = "ring start: face " + t + " at " + p;
+								return R;
+							}
+						}
+					}
+				} finally {
+					StripInvert.StartOrd = null;
+					StripInvert.SweepStart = bSweepR;
 				}
 			}
 			if( RMiss != null ) {

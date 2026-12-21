@@ -2893,6 +2893,22 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "striprounds": {
+					// Faces in an order through StripSim a round at a time: each round's reset faces (input places), the experiments'
+					// worths and the strips committed, as input places.  striprounds a,b,c a,b,c ...  (vertices as given, no renumbering)...
+					List<int[]> P = asArgs.Skip( 1 ).Select( x => x.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+					int[] anFV = P.SelectMany( f => f ).ToArray();
+					StripSim Sim = new StripSim();
+					if( !Sim.Init( anFV, P.Count, anFV.Max() ) ) { Console.WriteLine( "degenerate face" ); return 1; }
+					for( int q = 0; ; q++ ) {
+						bool bMore = Sim.Round();
+						if( Sim.RoundBest < 0 ) break;
+						Console.WriteLine( "round {0}: reset {1}; worths {2}; best exp {3}: {4}", q, string.Join( ",", Sim.RoundFaces ), string.Join( " ", Sim.RoundValues.Select( v => v.ToString( "0.##" ) ) ), Sim.RoundBest,
+							string.Join( " ", Sim.RoundExps[Sim.RoundBest].Select( st => "[" + string.Join( " ", Enumerable.Range( 0, st.Count ).Select( i => st.F[i * 4] >= 0 ? st.F[i * 4].ToString() : "*" ) ) + "]" ) ) );
+						if( !bMore ) break;
+					}
+					return 0;
+				}
 				case "striptry": {
 					// Faces in an order through the NvTriStrip port, as pasm feeds it (each vertex the place of its first corner):
 					// striptry a,b,c a,b,c ...  Prints the list and the strips it makes...
@@ -5072,6 +5088,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
 				if( asArgs[i] == "--nolatestart" ) { StripOrder.LateStart = false; continue; }		// (StripInvert: a strip's first face after its second in their packet not tried at a later reset point)
 				if( asArgs[i] == "--nolatestartall" ) { StripOrder.LateStartAll = false; continue; }		// (StripInvert: the first late start found kept, though it misses the sum it is held to)
+				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)

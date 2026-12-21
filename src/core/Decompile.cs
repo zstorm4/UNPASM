@@ -37,6 +37,7 @@
 // 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
 //                      and for one that gives the material's average position (its Sum) and the segment's sphere centre (_SegmentSum).
 // 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
+// 12/21/26 unpasm      Segment 0's model-space positions chosen to give the lightmap UVs pasm makes from them (PasmLmUV.cs, --nolmuvfit).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -680,7 +681,7 @@ namespace Unpasm {
 			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
 			_SegCtxs.Clear();
 			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
-			SphereFit.Fit( Mesh, _FitSegs );
+			_FitSpheresAndLightmapUVs( Mesh, f );
 			_FitSegs.Clear();
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null ) {
@@ -701,6 +702,54 @@ namespace Unpasm {
 				BoneOrder.Apply( f, anWritten );
 			}
 			return f;
+		}
+
+		// The rigid segments' positions for their spheres (SphereFit.cs) and, where pasm made the mesh's lightmap UVs, for those:
+		// pasm makes them from segment 0's model-space positions (PasmLmUV.cs), so of the floats that give a vertex's bone-space
+		// position the one that gives the master's UVs is taken, and held while the spheres are fitted.  Kept where every sphere
+		// that came out right without it still does and more vertices give the master's UVs; else the positions of the fit
+		// without it (--nolmuvfit: always)...
+		static void _FitSpheresAndLightmapUVs( XbMesh Mesh, ApeFile f ) {
+			if( !PasmLmUV.Fit || KeepLightMaps || Mesh.GameCube || _FitSegs.Count == 0 || !PasmLmUV.Has( Mesh ) ) {
+				SphereFit.Fit( Mesh, _FitSegs );
+				return;
+			}
+			Func<Vec3[][]> Snap = () => f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
+			Action<Vec3[][]> Put = a => { for( int s = 0; s < a.Length; s++ ) for( int i = 0; i < a[s].Length; i++ ) f.Segments[s].Verts[i].Pos = a[s][i]; };
+			Vec3[][] Was = Snap();
+			SphereFit.Fit( Mesh, _FitSegs );
+			int nSph0 = SphereFit.RightSpheres( Mesh, _FitSegs );
+			PasmLmUV.Pin( f, Mesh );
+			int nLM0 = PasmLmUV.Right;
+			PasmLmUV.Unpin();
+			if( PasmLmUV.Wrong == 0 ) return;
+			Vec3[][] Plain = Snap();
+			Put( Was );
+			int nLeft;
+			int nMoved = PasmLmUV.FitPositions( f, Mesh, out nLeft );
+			bool bKeep = false;
+			int nSph = 0, nLM = 0;
+			if( nMoved > 0 ) {
+				PasmLmUV.Pin( f, Mesh );
+				SphereFit.Allow = PasmLmUV.Allows;
+				try {
+					SphereFit.Fit( Mesh, _FitSegs );
+				} finally {
+					SphereFit.Allow = null;
+					PasmLmUV.Unpin();
+				}
+				nSph = SphereFit.RightSpheres( Mesh, _FitSegs );
+				PasmLmUV.Pin( f, Mesh );
+				nLM = PasmLmUV.Right;
+				PasmLmUV.Unpin();
+				bKeep = nSph >= nSph0 && nLM > nLM0;
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmuvfit: {0}: spheres right {1} -> {2}, vertices with the master's lightmap UVs {3} -> {4} ({5} moved, {6} left): {7}", Mesh.Name, nSph0, nSph, nLM0, nLM, nMoved, nLeft, bKeep ? "kept" : "not kept" );
+#endif
+			if( bKeep ) { PasmLmUV.Fitted++; return; }
+			PasmLmUV.FitLeft++;
+			Put( Plain );
 		}
 
 		// An FLightInit_t back to an ApeLight_t (the inverse of KongToVisFile.cpp's light conversion for a world's lights, and

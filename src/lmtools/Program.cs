@@ -593,6 +593,8 @@ namespace Unpasm {
 					Console.WriteLine( "  combos: " + string.Join( "  ", Combos.OrderByDescending( kv => kv.Value ).Take( 12 ).Select( kv => kv.Key + "=" + kv.Value ) ) );
 					return 0;
 				}
+				case "lmuvemu":	return LmUvEmu.Run( asArgs );
+				case "lmuvfit":	return LmUvEmu.Fit( asArgs );
 				case "sphemu": {
 					// Does PasmSphere give what pasm made?  Each segment's sphere from the source .ape's corners (pasm's order, two-sided
 					// materials doubled) and each rigid bone's from it, against the compiled mesh.
@@ -5118,6 +5120,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
+				if( asArgs[i] == "--nolmuvfit" ) { PasmLmUV.Fit = false; continue; }		// (no model-space positions chosen for the lightmap UVs pasm makes from them: PasmLmUV.cs)
 				if( asArgs[i] == "--nowidecands" ) { SphereFit.WideMax = 0; continue; }		// (a segment SphereFit leaves not tried again with wide candidates)...
 				if( asArgs[i] == "--noboxinward" ) { SphereFit.BoxInward = 0; continue; }		// (header box: a vertex beyond a side moved a few steps only, as o20)...
 				if( asArgs[i] == "--nopairmoves" ) { SphereFit.PairMoves = false; continue; }

@@ -40,6 +40,9 @@ namespace Unpasm {
 		public static int BoxSideMax = 1024;		// (wide round: a segment's box sides tried as far as the candidates allow, up to this many steps; 4 as o20: --noboxfar)
 		public static int BoxSidePairs = 24;		// (...the nearest this many pairs of sides an axis)
 		public static int Fitted, Left, MeshFitted, MeshLeft;
+		// (a further test on a move: compiled segment, vertex, position; PasmLmUV.Allows keeps the lightmap UVs pasm makes from
+		// segment 0's positions as the master has them)
+		public static Func<int, int, float[], bool> Allow;
 
 		class _Seg {
 			public int S;
@@ -103,6 +106,7 @@ namespace Unpasm {
 					Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
 					if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) continue;
 					if( _bMeshBound && _Rad( PasmSphere.Dist2( _cMesh, new Vec3( q[0], q[1], q[2] ) ) ) > _fMeshR ) continue;
+					if( Allow != null && !Allow( g.S, i, q ) ) continue;
 				}
 				L.Add( q ); Dist.Add( Math.Abs( dx ) + Math.Abs( dy ) + Math.Abs( dz ) );
 			}
@@ -117,12 +121,39 @@ namespace Unpasm {
 						Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
 						if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) break;
 						if( _bMeshBound && _Rad( PasmSphere.Dist2( _cMesh, new Vec3( q[0], q[1], q[2] ) ) ) > _fMeshR ) break;
+						if( Allow != null && !Allow( g.S, i, q ) ) continue;
 						L.Add( q ); Dist.Add( d );
 					}
 				}
 			}
 			int[] anOrder = Enumerable.Range( 0, L.Count ).OrderBy( k => Dist[k] ).ToArray();
 			return g.Cand[i] = anOrder.Select( k => L[k] ).ToList();
+		}
+
+		// How many of the spheres pasm makes from the positions as they stand come out as compiled: each written segment's, and
+		// the mesh header's box and sphere as one (a fit is kept against another by this)...
+		public static int RightSpheres( XbMesh Mesh, List<KeyValuePair<int, ApeSegment>> Written ) {
+			int n = 0;
+			List<Vec3> All = new List<Vec3>();
+			foreach( KeyValuePair<int, ApeSegment> kv in Written ) {
+				ApeSegment Ape = kv.Value;
+				List<Vec3> L = new List<Vec3>();
+				foreach( ApeMaterial m in Ape.Materials ) Decompile.MtlCorners( Ape, m, L );
+				All.AddRange( L );
+				if( L.Count == 0 ) continue;
+				Vec3 c; float fR; bool bBox;
+				PasmSphere.Segment( L, out c, out fR, out bBox );
+				Sphere W = Mesh.Segs[kv.Key].Sphere;
+				if( c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius ) n++;
+			}
+			if( All.Count > 0 ) {
+				Vec3 Min, Max, c; float fR;
+				PasmSphere.Mesh( All, out Min, out Max, out c, out fR );
+				Sphere W = Mesh.BoundSphere;
+				if( Min.X == Mesh.BoxMin.X && Min.Y == Mesh.BoxMin.Y && Min.Z == Mesh.BoxMin.Z && Max.X == Mesh.BoxMax.X && Max.Y == Mesh.BoxMax.Y && Max.Z == Mesh.BoxMax.Z
+					&& c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius ) n++;
+			}
+			return n;
 		}
 
 		// Every segment of a mesh as it will be written, in the compiled segments' order (Key: the compiled segment)...
@@ -262,6 +293,7 @@ namespace Unpasm {
 						if( (p[j2] == _afBoxMin[j2] || p[j2] == _afBoxMax[j2]) && q[j2] != p[j2] ) continue;
 						Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
 						if( b.X != g.Bone[i].X || b.Y != g.Bone[i].Y || b.Z != g.Bone[i].Z ) continue;
+						if( Allow != null && !Allow( g.S, i, q ) ) continue;
 						Best = q; nBest = nD;
 					}
 					if( Best == null ) return false;

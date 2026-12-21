@@ -876,18 +876,20 @@ namespace Unpasm {
 		}
 		// (the face to place next for x: x, or the first face of its packet not yet placed, or, where that may not go yet, the
 		// face to bring the next vertex in; never nHold or a face that waits for it; -1: none)
-		int _PickI( int x, int nNext, int[] RotOut, int nHold, out int nPickTurn ) {
+		// (nSelf: the face being placed, which a hold does not stop; every other face held and not yet placed may not be taken)
+		bool[] _HeldI;
+		int _PickI( int x, int nNext, int[] RotOut, int nSelf, out int nPickTurn ) {
 			int nTurn;
 			nPickTurn = 0;
 			while( _PrevP[x] >= 0 && !_PlacedI[_PrevP[x]] ) x = _PrevP[x];
-			if( x == nHold ) return -1;
+			if( _HeldI[x] && x != nSelf ) return -1;
 			if( _AllowI( x, nNext, RotOut, out nTurn ) ) { nPickTurn = nTurn; return x; }
 			if( nNext > MaxV || _ByVertI[nNext] == null ) return -1;
 			// (the vertex next in index order: brought in by the face on it first in Pref that may go now)
 			int nBest = int.MaxValue, nPick = -1;
 			foreach( int c in _ByVertI[nNext] ) {
 				Sim.Scan++;
-				if( _PlacedI[c] || c == nHold || _RankI[c] >= nBest ) continue;
+				if( _PlacedI[c] || (_HeldI[c] && c != nSelf) || _RankI[c] >= nBest ) continue;
 				if( _AllowI( c, nNext, RotOut, out nTurn ) ) { nBest = _RankI[c]; nPick = c; nPickTurn = nTurn; }
 			}
 			if( nPick >= 0 ) return nPick;
@@ -896,11 +898,15 @@ namespace Unpasm {
 				int c = c0;
 				while( _PrevP[c] >= 0 && !_PlacedI[_PrevP[c]] ) c = _PrevP[c];
 				int[] f = F0[c];
-				if( c != c0 && c != nHold && f[0] < nNext && f[1] < nNext && f[2] < nNext ) { nPickTurn = RotOut[c]; return c; }
+				if( c != c0 && !(_HeldI[c] && c != nSelf) && f[0] < nNext && f[1] < nNext && f[2] < nNext ) { nPickTurn = RotOut[c]; return c; }
 			}
 			return -1;
 		}
 		int[] _Rebuild( int[] Pref, int[] Rot, int[] RotOut, int nHold ) {
+			return _Rebuild( Pref, Rot, RotOut, nHold < 0 ? new int[0] : new[] { nHold } );
+		}
+		// (Holds: the faces moved; each goes no sooner than its place in Pref)
+		int[] _Rebuild( int[] Pref, int[] Rot, int[] RotOut, int[] Holds ) {
 			if( _PrevP == null ) {
 				_PrevP = Enumerable.Repeat( -1, N ).ToArray();
 				foreach( var g in Enumerable.Range( 0, N ).Where( id => Info[id] != null ).GroupBy( id => Info[id][0] ) ) {
@@ -911,25 +917,29 @@ namespace Unpasm {
 				for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { if( _ByVertI[v] == null ) _ByVertI[v] = new List<int>(); _ByVertI[v].Add( id ); }
 				_RankI = new int[N];
 				_PlacedI = new bool[N];
+				_HeldI = new bool[N];
 			}
 			Sim.Scan += N * 2;
 			Array.Copy( Rot, RotOut, N );
-			for( int i = 0; i < N; i++ ) { _RankI[Pref[i]] = i; _PlacedI[i] = false; }
+			for( int i = 0; i < N; i++ ) { _RankI[Pref[i]] = i; _PlacedI[i] = false; _HeldI[i] = false; }
+			foreach( int h in Holds ) _HeldI[h] = true;
 			// (vertices under Lo are in from the start: below nNext means in)
 			int[] Out = new int[N];
 			int nOut = 0, iPref = 0, nNext = Lo;
 			while( nOut < N ) {
 				while( _PlacedI[Pref[iPref]] ) iPref++;
 				int nPick = -1, nPickTurn = 0;
-				if( nHold < 0 || _PlacedI[nHold] ) nPick = _PickI( Pref[iPref], nNext, RotOut, -1, out nPickTurn );
+				bool bHeld = false;
+				foreach( int h in Holds ) if( !_PlacedI[h] ) { bHeld = true; break; }
+				if( !bHeld ) nPick = _PickI( Pref[iPref], nNext, RotOut, -1, out nPickTurn );
 				else {
-					// (the face moved goes no sooner than its place: a face that needs it first waits, the faces after it go on)
+					// (a face moved goes no sooner than its place: a face that needs it first waits, the faces after it go on)
 					for( int i = iPref; i < N && nPick < 0; i++ ) {
 						int x = Pref[i];
 						if( _PlacedI[x] ) continue;
 						Sim.Scan++;
-						nPick = _PickI( x, nNext, RotOut, x == nHold ? -1 : nHold, out nPickTurn );
-						if( x == nHold && nPick < 0 ) break;
+						nPick = _PickI( x, nNext, RotOut, x, out nPickTurn );
+						if( _HeldI[x] && nPick < 0 ) break;
 					}
 				}
 				if( nPick < 0 ) return null;
@@ -961,6 +971,90 @@ namespace Unpasm {
 			}
 			if( Best == null || !_Valid( Best, RotOut ) ) return null;
 			return Best;
+		}
+
+		// Two region starts moved at once (JointSearch): where no one move gets a round right, two of the faces that would do
+		// there are put at two of its reset starts together, the order built again around both (grdzzobby00 cluster 1783: the
+		// rings 79..98 and 220..239 and the list faces 37..40 move together or not at all).  Of the pairs whose places keep the
+		// rounds before as they were and, by the tables, put the round right or fewer faces in the way, the nearest
+		// (JointEvals at most) are run; the first that gets further is taken.  Tried once a wrong round and order, only after
+		// the one-face moves (also rebuilt) find nothing.  Bounded by counts only...
+		public static bool JointSearch = true;
+		public static int JointFaces = 6, JointEvals = 24, JointAim = 6, JointMoves;
+		HashSet<ulong> JointDone = new HashSet<ulong>();
+		int[] _JointMove( int[] Ord, int[] Rot, Res Cur, List<Tab> T, int r, int nOff0, ref int nEvals, int nBudget, HashSet<ulong> Seen, out int[] RotOut, out Res ROut ) {
+			RotOut = null;
+			ROut = null;
+			Tab t = T[r];
+			int[] anPos = new int[N];
+			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+			List<int> W = Enumerable.Range( 0, N ).Where( i => Cur.StrRound[Ord[i]] >= r && t.BestVal[Ord[i]] > 0 && t.BestCons[Ord[i]] ).OrderByDescending( i => t.BestVal[Ord[i]] ).ThenBy( i => i ).Take( JointFaces ).Select( i => Ord[i] ).ToList();
+			int[] S = t.Starts.Where( p => p >= 0 && p < N ).Distinct().OrderBy( p => p ).ToArray();
+			List<KeyValuePair<long, int[][]>> Cands = new List<KeyValuePair<long, int[][]>>();
+			int[] RotT = new int[N];
+			int nNull = 0, nFar = 0, nEarlier = 0, nWay = 0;
+			for( int i1 = 0; i1 < W.Count; i1++ ) for( int i2 = i1 + 1; i2 < W.Count; i2++ ) {
+				int f1 = W[i1], f2 = W[i2];
+				foreach( int s1 in S ) foreach( int s2 in S ) {
+					if( s1 == s2 || (anPos[f1] == s1 && anPos[f2] == s2) ) continue;
+					// (the two put back at their places, the lower first; aimed again where the faces they take along push them off)
+					int a1 = s1, a2 = s2, nBestOff = int.MaxValue;
+					int[] Best = null, BestRot = null;
+					for( int nTry = 0; nTry < JointAim; nTry++ ) {
+						List<int> L = new List<int>( N );
+						foreach( int id in Ord ) if( id != f1 && id != f2 ) L.Add( id );
+						if( a1 < a2 ) { L.Insert( a1, f1 ); L.Insert( a2, f2 ); } else { L.Insert( a2, f2 ); L.Insert( a1, f1 ); }
+						int[] New = _Rebuild( L.ToArray(), Rot, RotT, new[] { f1, f2 } );
+						if( New == null ) break;
+						int p1 = Array.IndexOf( New, f1 ), p2 = Array.IndexOf( New, f2 );
+						int nOffP = Math.Abs( p1 - s1 ) + Math.Abs( p2 - s2 );
+						if( nOffP < nBestOff ) { nBestOff = nOffP; Best = New; BestRot = (int[])RotT.Clone(); }
+						if( nOffP == 0 ) break;
+						int b1 = Math.Max( 0, Math.Min( N - 1, a1 - (p1 - s1) ) ), b2 = Math.Max( 0, Math.Min( N - 1, a2 - (p2 - s2) ) );
+						if( b1 == b2 || (b1 == a1 && b2 == a2) ) break;
+						a1 = b1; a2 = b2;
+					}
+					if( Best == null ) { nNull++; continue; }
+					// (the rounds before as they were, and this one right or fewer in the way, by the tables; or a round before
+					// changed to another right experiment, after those: a ring of a later round put at a start is taken sooner)
+					bool bSame = true, bOther = false;
+					for( int q = 0; q < r && bSame; q++ ) {
+						bool bC;
+						int nO;
+						if( _Winner( _SamplesOf( Best, Cur.StrRound, q, T[q].Starts ), T[q], out bC, out nO ) != Cur.WinFace[q] ) { bSame = false; bOther = bC; }
+					}
+					long nKey;
+					if( !bSame ) {
+						if( !bOther ) { nEarlier++; continue; }
+						nKey = 3000;
+					} else {
+						bool bCons;
+						int nOff;
+						_Winner( _SamplesOf( Best, Cur.StrRound, r, t.Starts ), t, out bCons, out nOff );
+						if( !bCons && nOff >= nOff0 ) { nWay++; continue; }
+						nKey = bCons ? 0 : 1 + nOff;
+					}
+					Cands.Add( new KeyValuePair<long, int[][]>( nKey * 100000000L + nBestOff * 1000000L + Math.Abs( anPos[f1] - s1 ) + Math.Abs( anPos[f2] - s2 ), new[] { Best, BestRot } ) );
+				}
+			}
+			int nRun = 0;
+			foreach( var kv in Cands.OrderBy( c => c.Key ) ) {
+				if( nRun >= JointEvals || nEvals >= nBudget ) break;
+				int[] New = kv.Value[0], NewRot = (int[])kv.Value[1].Clone();
+				if( !_Valid( New, NewRot ) ) continue;
+				if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+				Res Rn = _Eval( New, NewRot, true );
+				nEvals++;
+				nRun++;
+#if LMTOOLS
+				if( Diag2 ) Console.WriteLine( "    inv:     joint (key {0}): wrong round {1} of {2}{3}", kv.Key, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "" );
+#endif
+				if( Rn.Solved || Rn.Bad > Cur.Bad ) { RotOut = NewRot; ROut = Rn; JointMoves++; return New; }
+			}
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   joint: round {0}: {1} faces ({6}), {2} pairs placed, {3} run, none further (no order {4}, off the start {5}, a round before {7}, in the way {8})", r, W.Count, Cands.Count, nRun, nNull, nFar, string.Join( ",", W ), nEarlier, nWay );
+#endif
+			return null;
 		}
 
 		public string Note = "", First = "";
@@ -1283,6 +1377,16 @@ namespace Unpasm {
 						break;
 					}
 					if( nOffN == nOff0 && PlOrd == null ) { PlOrd = New; PlRot = NewRot; PlRes = Rn; PlT = Tn; }
+				}
+				if( !bMoved && bIntroMode && JointSearch && JointDone.Add( _Hash( Ord ) ^ _Hash( Rot ) ^ (ulong)r ) ) {
+					int[] NewRot;
+					Res NewRes;
+					int[] New = _JointMove( Ord, Rot, Cur, T, r, nOff0, ref nEvals, nBudget, Seen, out NewRot, out NewRes );
+					if( New != null ) {
+						Ord = New; Rot = NewRot; Cur = NewRes; T = null;
+						bMoved = true;
+						nPlateau = 0;
+					}
 				}
 				if( !bMoved && PlOrd != null && nPlateau < 40 ) {
 					Ord = PlOrd; Rot = PlRot; Cur = PlRes; T = PlT;

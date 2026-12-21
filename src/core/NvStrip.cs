@@ -34,7 +34,7 @@ namespace Unpasm {
 		static bool s_bInvertDup;
 		public static int LoOverride = -1;
 		public static bool UseInvert = true;
-		public static bool SkelCorner = true;		// (the first-use skeleton takes a face that can go from its collision corner over an earlier one that can't; --noskelcorner)...
+		public static bool SkelCorner = false;		// (off by default since o22: it lost gowrtablet1 and gwdmwpnp101, a valid order that is not the art's; --skelcorner turns it on) (the first-use skeleton takes a face that can go from its collision corner over an earlier one that can't; --noskelcorner)...
 		public static int InvertBudget = 1500;
 		// A list left with the collision data where a strip's first face comes after its second in their collision packet: the
 		// stripper started that strip on the first face, so it stood at a reset point, but the packet puts the second before it,

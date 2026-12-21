@@ -5127,6 +5127,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nounitnormals" ) { PasmNormal.PreferUnit = false; continue; }		// (the first model normal found that compiles the same, whatever its length)
 				if( asArgs[i] == "--noexactsolve" ) { Decompile.ExactSolve = false; continue; }
 				if( asArgs[i] == "--noskelcorner" ) { StripOrder.SkelCorner = false; continue; }
+				if( asArgs[i] == "--skelcorner" ) { StripOrder.SkelCorner = true; continue; }
 				if( asArgs[i] == "--nofuindexcheck" ) { StripOrder.FUIndexCheck = false; continue; }
 				if( asArgs[i] == "--nokongsegorder" ) { Decompile.KongSegOrder = false; continue; }
 				if( asArgs[i] == "--noorphanpartners" ) { Decompile.OrphanPartners = false; continue; }

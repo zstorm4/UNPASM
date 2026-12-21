@@ -94,6 +94,11 @@ namespace Unpasm {
 		public static int[] SplitTest;
 		public static bool SplitDone;
 		public static int[] MoveTest;
+		public static Dictionary<int, int[]> PermTest;
+		public static List<List<float[][]>> LastGroups;
+		public static List<int> LastGroupSeg;
+		public static int EdgeDiag = Environment.GetEnvironmentVariable( "UNPASM_LMUVEDGE" ) != null ? int.Parse( Environment.GetEnvironmentVariable( "UNPASM_LMUVEDGE" ) ) : -1;
+		public static int KongGroupSize( ApeFile f, int g ) { int n = 0; foreach( ApeSegment Seg in f.Segments ) foreach( List<ApeMaterial> G in _KongMtls( Seg ) ) { if( n++ == g ) return G.Sum( m => (int)m.NumIndices / 3 ); } return 0; }
 		public static int KongGroupCount( ApeFile f ) { return f.Segments.Sum( Seg => _KongMtls( Seg ).Count ); }
 #endif
 		static bool _ZeroArea( Corner a, Corner b, Corner c ) {
@@ -108,6 +113,7 @@ namespace Unpasm {
 			List<Tri> Tris = new List<Tri>();
 			List<Corner> All = new List<Corner>();
 			List<List<Tri>> Groups = new List<List<Tri>>();
+			List<int> GroupSeg = new List<int>();
 			for( int s = 0; s < f.Segments.Count; s++ ) {
 				ApeSegment Seg = f.Segments[s];
 				// (one bone for the whole segment, or none: one kong segment)
@@ -147,6 +153,7 @@ namespace Unpasm {
 						}
 					}
 					Groups.Add( Own );
+					GroupSeg.Add( s );
 				}
 			}
 #if LMTOOLS
@@ -158,6 +165,17 @@ namespace Unpasm {
 				g.RemoveRange( SplitTest[1], g.Count - SplitTest[1] );
 				Groups.Insert( SplitTest[2] + 1, Tail );
 				SplitDone = true;
+			}
+			// (each kong material's triangles' corners as walked before any test: lmuvclimb's packets)
+			LastGroups = Groups.Select( g => g.Select( t => t.C.Select( c => new[] { c.X, c.Y, c.Z } ).ToArray() ).ToList() ).ToList();
+			LastGroupSeg = GroupSeg;
+			// (lmuvclimb's orders: kong material g's triangles in the order PermTest[g] gives...)
+			if( PermTest != null ) {
+				foreach( KeyValuePair<int, int[]> kv in PermTest ) {
+					if( kv.Key >= Groups.Count || kv.Value.Length != Groups[kv.Key].Count ) continue;
+					List<Tri> g = Groups[kv.Key];
+					Groups[kv.Key] = kv.Value.Select( i => g[i] ).ToList();
+				}
 			}
 			// (lmuvmove's test: triangle MoveTest[1] of kong material MoveTest[0] moved to place MoveTest[2] in it...)
 			if( MoveTest != null && MoveTest[0] < Groups.Count && MoveTest[1] < Groups[MoveTest[0]].Count && MoveTest[2] < Groups[MoveTest[0]].Count ) {
@@ -223,6 +241,218 @@ namespace Unpasm {
 				}
 			}
 			return ByPlace;
+		}
+
+		// The places of a material's copies (CopyOrder, --nolmcopyorder): a triangle on the same corners as one before it in its material
+		// (gomcbldd_00: a block of 8 faces and its copy, 4 of the copies on the first block's vertices) brings in no vertex, so the
+		// master's first uses do not place it, and the collision data holds it only to its packet's order; but pasm's lightmap
+		// clusters follow BuildConnectivityData's first-come edge links, so where each copy stands decides which copy joins which
+		// neighbour (gomcbldd_00: 564 of 810 corners with the master's lightmap UVs; the copies of mtl 7 as one block after the
+		// first: 810).  Every set of places for a material's copies that keeps them in their order and each collision packet's
+		// faces in the packet's order is tried (up to CopyOrderTries emulations), the one with the most corners right kept where the
+		// stripper still draws the material's compiled list and strips from it (StripOrder.DrawsAs, on the master's vertices the
+		// lightmap UVs give)...
+		public static bool CopyOrder = true;
+		public static int CopyOrderTries = 120000, CopyOrdered;
+		public static int PlaceCopies( ApeFile f, XbMesh m ) {
+			if( !CopyOrder || f.Segments.Count == 0 || f.Segments.Count != m.Segs.Count || !Has( m ) ) return 0;
+			Func<Vec3, Vec3> ToBone = _ToBone( m );
+			// (the master's vertices by place and lightmap UVs)
+			Dictionary<string, int[]> VBOf = new Dictionary<string, int[]>();
+			for( int b = 0; b < m.VBs.Count; b++ ) {
+				XbVB VB = m.VBs[b];
+				if( VB.LMOffset == 0 || VB.LMTCCount == 0 ) continue;
+				for( int i = 0; i < VB.VtxCount; i++ ) {
+					XbMesh.Vertex v = m.GetVertex( b, i );
+					VBOf[_Key( v.Pos, v.U[0], v.V[0] ) + "|" + _UV( v.LMU[0], v.LMV[0] )] = new[] { b, i };
+				}
+			}
+			Func<int> Score = () => {
+				string sWhy;
+				List<Corner> All = Emulate( f, out sWhy );
+				if( All == null ) return -1;
+				int n = 0;
+				foreach( Corner c in All ) {
+					if( !c.Written ) continue;
+					ApeVert av = f.Segments[c.Seg].Verts[c.Vert];
+					if( VBOf.ContainsKey( _Key( ToBone( new Vec3( c.X, c.Y, c.Z ) ), av.U[0], av.V[0] ) + "|" + _UV( c.U, c.V ) ) ) n++;
+				}
+				return n;
+			};
+			int nBase = Score();
+			int nCorners = 0;
+			{ string sWhy; List<Corner> All = Emulate( f, out sWhy ); if( All == null ) return 0; nCorners = All.Count( c => c.Written ); }
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmcopyorder: {0}: corners right {1} of {2}", m.Name, nBase, nCorners );
+#endif
+			if( nBase < 0 || nBase == nCorners ) return 0;
+			// (each collision packet's faces as stored, by their corners' places from the collision triangle's first corner)
+			Func<Vec3, string> PK = v => Math.Round( v.X, 3 ).ToString( System.Globalization.CultureInfo.InvariantCulture ) + "," + Math.Round( v.Y, 3 ).ToString( System.Globalization.CultureInfo.InvariantCulture ) + "," + Math.Round( v.Z, 3 ).ToString( System.Globalization.CultureInfo.InvariantCulture );
+			Dictionary<string, long> PacketOf = new Dictionary<string, long>();
+			Dictionary<long, List<string>> PacketSeq = new Dictionary<long, List<string>>();
+			foreach( XbCollTri t in m.CollTris.OrderBy( t => t.Order ) ) {
+				string sK = PK( m.GetVertex( t.VB, t.Idx[0] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[2] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[1] ).Pos );
+				long n = ((long)t.Tree << 40) | ((long)t.Node << 16) | (uint)t.Packet;
+				PacketOf[sK] = n;
+				List<string> L; if( !PacketSeq.TryGetValue( n, out L ) ) PacketSeq[n] = L = new List<string>();
+				L.Add( sK );
+			}
+			// (the master's faces by their corners' places: the vertex sets on each)
+			Dictionary<string, HashSet<string>> FacesOn = new Dictionary<string, HashSet<string>>();
+			foreach( XbMaterial Mtl in m.Materials ) foreach( XbCluster c in Mtl.Clusters ) {
+				foreach( int[] F in m.Triangles( c ) ) {
+					string sK = string.Join( "|", F.Select( i => PK( m.GetVertex( c.VB, i ).Pos ) ).OrderBy( x => x, StringComparer.Ordinal ) );
+					HashSet<string> H; if( !FacesOn.TryGetValue( sK, out H ) ) FacesOn[sK] = H = new HashSet<string>();
+					H.Add( c.VB + ":" + string.Join( ",", F.OrderBy( i => i ) ) );
+				}
+			}
+			int nChanged = 0;
+			ApeSegment Seg = f.Segments[0];
+			foreach( List<ApeMaterial> Group in _KongMtls( Seg ) ) {
+				// (a kong material of one .ape material, one-sided, every triangle with area: its triangles are the walk's)
+				if( Group.Count != 1 ) continue;
+				ApeMaterial am = Group[0];
+				if( am.Layers.Count > 0 && am.Layers[0].TwoSided != 0 ) continue;
+				int nTris = (int)am.NumIndices / 3;
+				if( nTris < 2 ) continue;
+				uint[][] T = Enumerable.Range( 0, nTris ).Select( t => new[] { Seg.Indices[(int)am.FirstIndex + t * 3], Seg.Indices[(int)am.FirstIndex + t * 3 + 1], Seg.Indices[(int)am.FirstIndex + t * 3 + 2] } ).ToArray();
+				Func<uint, string> CK = i => PK( ToBone( Seg.Verts[(int)i].Pos ) );
+				Func<uint, Corner> CC = i => new Corner { X = Seg.Verts[(int)i].Pos.X, Y = Seg.Verts[(int)i].Pos.Y, Z = Seg.Verts[(int)i].Pos.Z };
+				if( T.Any( t => _ZeroArea( CC( t[0] ), CC( t[1] ), CC( t[2] ) ) ) ) continue;
+				string[] Key = T.Select( t => CK( t[0] ) + "|" + CK( t[1] ) + "|" + CK( t[2] ) ).ToArray();
+				// (copies: on the same corners as triangles before them, more of them than the master has faces on different vertices
+				// there (gomcbldd_00 mtl 7: 13 and its copy 17 each on vertices of their own, placed by their first uses; 65 and 69 both on
+				// 293, 294, 295: 69 free))
+				Func<string, string> SetOf = sK => string.Join( "|", sK.Split( '|' ).OrderBy( x => x, StringComparer.Ordinal ) );
+				List<int> Copies = new List<int>();
+				foreach( IGrouping<string, int> G in Enumerable.Range( 0, nTris ).GroupBy( t => Key[t] ) ) {
+					HashSet<string> On;
+					int nDistinct = FacesOn.TryGetValue( SetOf( G.Key ), out On ) ? On.Count : 1;
+					int nFree = G.Count() - Math.Max( 1, nDistinct );
+					if( nFree > 0 ) Copies.AddRange( G.Skip( G.Count() - nFree ) );
+				}
+				Copies.Sort();
+#if LMTOOLS
+				if( Copies.Count > 0 && Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmcopyorder: {0}: a material of {1} triangles, copies {2}", m.Name, nTris, string.Join( " ", Copies ) );
+#endif
+				if( Copies.Count == 0 || Copies.Count > 6 ) continue;
+				List<int> Rest = Enumerable.Range( 0, nTris ).Where( t => !Copies.Contains( t ) ).ToList();
+				HashSet<string> Mine = new HashSet<string>( Key );
+				Func<int[], bool> PacketsKept = Q => {
+					Dictionary<long, int> At = new Dictionary<long, int>();
+					foreach( int t in Q ) {
+						long n;
+						if( !PacketOf.TryGetValue( Key[t], out n ) ) continue;
+						int k; At.TryGetValue( n, out k );
+						List<string> L = PacketSeq[n];
+						while( k < L.Count && !Mine.Contains( L[k] ) ) k++;
+						if( k >= L.Count || L[k] != Key[t] ) return false;
+						At[n] = k + 1;
+					}
+					return true;
+				};
+				uint[] Was = Seg.Indices.Skip( (int)am.FirstIndex ).Take( nTris * 3 ).ToArray();
+				Action<int[]> Put = Q => { for( int q = 0; q < Q.Length; q++ ) for( int k = 0; k < 3; k++ ) Seg.Indices[(int)am.FirstIndex + q * 3 + k] = T[Q[q]][k]; };
+				int nBest = Score();
+				int[] Best = null;
+				// (the copies by collision packet: a packet keeps its own in their order, copies of different packets may stand in any order)
+				List<List<int>> Chains = Copies.GroupBy( t => { long n; return PacketOf.TryGetValue( Key[t], out n ) ? n : -1 - (long)t; } ).Select( G => G.ToList() ).ToList();
+				int[] Slots = new int[Copies.Count], SlotTri = new int[Copies.Count], ChainAt = new int[Chains.Count];
+				int nTried = 0;
+				Action<int, int> Rec = null;
+				Rec = ( k, nFrom ) => {
+					if( nTried >= CopyOrderTries || nBest == nCorners ) return;
+					if( k == Copies.Count ) {
+						int[] Q = new int[nTris];
+						int r = 0, c = 0;
+						for( int q = 0; q < nTris; q++ ) Q[q] = (c < Copies.Count && Slots[c] == q) ? SlotTri[c++] : Rest[r++];
+						if( !PacketsKept( Q ) ) return;
+						Put( Q );
+						nTried++;
+						int n = Score();
+						if( n > nBest ) {
+							bool bDraws = _DrawsAsMaster( f, m, am, ToBone, VBOf );
+#if LMTOOLS
+							if( n == nCorners && Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmcopyorder:   {0} right, stripper {1} ({2}): {3}", n, bDraws ? "draws as compiled" : "not as compiled", s_DrawWhy, string.Join( " ", Q ) );
+#endif
+							if( bDraws ) { nBest = n; Best = Q; }
+						}
+						return;
+					}
+					for( int q = nFrom; q <= nTris - (Copies.Count - k); q++ ) {
+						Slots[k] = q;
+						for( int ch = 0; ch < Chains.Count; ch++ ) {
+							if( ChainAt[ch] >= Chains[ch].Count ) continue;
+							SlotTri[k] = Chains[ch][ChainAt[ch]++];
+							Rec( k + 1, q + 1 );
+							ChainAt[ch]--;
+						}
+					}
+				};
+				Rec( 0, 0 );
+				if( Best != null ) {
+					Put( Best );
+					nChanged++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmcopyorder: {0}: a material's {1} copies placed again ({2} orders): corners right {3} of {4}: {5}", m.Name, Copies.Count, nTried, nBest, nCorners, string.Join( " ", Best ) );
+#endif
+				} else {
+					for( int q = 0; q < Was.Length; q++ ) Seg.Indices[(int)am.FirstIndex + q] = Was[q];
+				}
+			}
+			CopyOrdered += nChanged;
+			return nChanged;
+		}
+		// (does the stripper draw the compiled list and strips of the material from its triangles as walked, on the master's vertices
+		// that the emulated lightmap UVs pick: false where a corner has none or no compiled list holds those faces)
+		static string s_DrawWhy;
+		static bool _DrawsAsMaster( ApeFile f, XbMesh m, ApeMaterial am, Func<Vec3, Vec3> ToBone, Dictionary<string, int[]> VBOf ) {
+			s_DrawWhy = "";
+			string sWhy;
+			List<Corner> All = Emulate( f, out sWhy );
+			if( All == null ) return false;
+			// (the material's corners: Emulate walks the kong materials in order, so find this one's run by its vertices in segment 0)
+			ApeSegment Seg = f.Segments[0];
+			int nTris = (int)am.NumIndices / 3;
+			Dictionary<int, Corner> ByVert = new Dictionary<int, Corner>();
+			List<int[]> P = new List<int[]>();
+			int nVB = -1;
+			// (corners of the material's triangles in order: All holds each triangle's corners in the walk; match them by vertex run)
+			for( int i = 0; i + nTris * 3 <= All.Count; i += 3 ) {
+				bool bAt = true;
+				for( int k = 0; k < nTris * 3 && bAt; k++ ) if( All[i + k].Seg != 0 || All[i + k].Vert != (int)Seg.Indices[(int)am.FirstIndex + k] ) bAt = false;
+				if( !bAt ) continue;
+				for( int t = 0; t < nTris; t++ ) {
+					int[] F = new int[3];
+					for( int k = 0; k < 3; k++ ) {
+						Corner c = All[i + t * 3 + k];
+						ApeVert av = Seg.Verts[c.Vert];
+						int[] bi;
+						if( !VBOf.TryGetValue( _Key( ToBone( new Vec3( c.X, c.Y, c.Z ) ), av.U[0], av.V[0] ) + "|" + _UV( c.U, c.V ), out bi ) ) { s_DrawWhy = "a corner on no vertex"; return false; }
+						if( nVB >= 0 && bi[0] != nVB ) return false;
+						nVB = bi[0];
+						F[k] = bi[1];
+					}
+					P.Add( F );
+				}
+				break;
+			}
+			if( P.Count != nTris ) { s_DrawWhy = "material not found in the walk"; return false; }
+			Func<int[], string> SetKey = a => string.Join( ",", a.OrderBy( v => v ) );
+			List<string> Want = P.Select( SetKey ).OrderBy( x => x ).ToList();
+			foreach( XbMaterial Mtl in m.Materials ) {
+				foreach( XbCluster c in Mtl.Clusters ) {
+					if( c.VB != nVB ) continue;
+					List<int[]> VT = m.Triangles( c );
+					if( VT.Count != P.Count || !VT.Select( SetKey ).OrderBy( x => x ).SequenceEqual( Want ) ) continue;
+					List<int[]> ListFaces = VT.Take( c.ListTriCount ).ToList(), StripFaces = VT.Skip( c.ListTriCount ).ToList();
+					s_DrawWhy = "list at " + c.ListStart;
+					if( P.Count * 3 < 36 ) return StripFaces.Count == 0 && Enumerable.Range( 0, P.Count ).All( t => P[t].SequenceEqual( ListFaces[t] ) );
+					return StripOrder.DrawsAs( P, ListFaces, StripFaces );
+				}
+			}
+			s_DrawWhy = "no compiled list with those faces";
+			return false;
 		}
 
 		// Does the mesh hold lightmap UVs pasm made (a vertex buffer with them)?
@@ -419,6 +649,9 @@ namespace Unpasm {
 						}
 					}
 					if( nNum != 2 ) continue;
+#if LMTOOLS
+					if( EdgeDiag >= 0 && (i == EdgeDiag || j == EdgeDiag) ) Console.WriteLine( "    lmedge: {0} edge {1} <- {2} edge {3} (matches {4}, {5})", i, _EdgeOf( m0 ), j, _EdgeOf( m1 ), p.EdgeMatches + 1, q.EdgeMatches + 1 );
+#endif
 					p.Edge[_EdgeOf( m0 )] = q; p.EdgeMatches++;
 					q.Edge[_EdgeOf( m1 )] = p; q.EdgeMatches++;
 				}

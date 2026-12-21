@@ -680,6 +680,8 @@ namespace Unpasm {
 			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
 			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
 			_SegCtxs.Clear();
+			// (copies of a triangle put where pasm's lightmap clusters give the master's lightmap UVs: PasmLmUV.PlaceCopies)
+			if( !KeepLightMaps && !Mesh.GameCube ) PasmLmUV.PlaceCopies( f, Mesh );
 			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
 			_FitSpheresAndLightmapUVs( Mesh, f );
 			_FitSegs.Clear();

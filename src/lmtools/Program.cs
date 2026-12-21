@@ -5147,6 +5147,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--nocollonlypackets" ) { Decompile.CollOnlyPacketOrder = false; continue; }		// (undrawn collision materials by collision setting only, not by their packets' order)
 				if( asArgs[i] == "--nocollonlyshared" ) { Decompile.CollOnlySharedIn = false; continue; }		// (an undrawn group's order: vertices of the undrawn groups written before not taken as in)
+				if( asArgs[i] == "--nolmcopyorder" ) { PasmLmUV.CopyOrder = false; continue; }		// (copies of a triangle left where the decompile put them, not placed by the lightmap UVs)
 				if( asArgs[i] == "--nocollonlyfirst" ) { Decompile.CollOnlyFirst = false; continue; }		// (a drawn material's first vertex for an undrawn group's place counted with the vertices the group shares, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }

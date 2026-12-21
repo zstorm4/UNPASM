@@ -84,6 +84,11 @@ namespace Unpasm {
 			return nRight;
 		}
 
+		static bool _SameTri( float[][] a, float[][] b ) {
+			for( int k = 0; k < 3; k++ ) for( int j = 0; j < 3; j++ ) if( a[k][j] != b[k][j] ) return false;
+			return true;
+		}
+
 		public static int Run( string[] asArgs ) {
 			bool bDiag = Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null;
 			int nMeshes = 0, nWhole = 0, nSkipped = 0;
@@ -113,6 +118,157 @@ namespace Unpasm {
 					PasmLmUV.SplitTest = null;
 					foreach( string sL in Out ) Console.WriteLine( sL );
 					Console.WriteLine( "  {0}: {1} splits better than none ({2} right)", sName, Out.Count, nBase );
+					continue;
+				}
+				// (UNPASM_LMUVPERM=<g>:<i> <i>...;<g>:...: those kong materials' triangles walked in that order for the run below)
+				string sPerm = Environment.GetEnvironmentVariable( "UNPASM_LMUVPERM" );
+				if( sPerm != null ) {
+					PasmLmUV.PermTest = new Dictionary<int, int[]>();
+					foreach( string sP in sPerm.Split( ';' ) ) { string[] a = sP.Split( ':' ); PasmLmUV.PermTest[int.Parse( a[0] )] = a[1].Trim().Split( ' ' ).Select( int.Parse ).ToArray(); }
+				}
+				// (UNPASM_LMUVCLIMB=<g>,<g>...: the triangle orders of those kong materials climbed one move at a time (a triangle to
+				// another place, the best move each round) while more corners come right; the orders found are printed...)
+				string sClimb = Environment.GetEnvironmentVariable( "UNPASM_LMUVCLIMB" );
+				if( sClimb != null ) {
+					int[] anG = sClimb.Split( ',' ).Select( int.Parse ).ToArray();
+					if( PasmLmUV.PermTest == null ) PasmLmUV.PermTest = new Dictionary<int, int[]>();
+					foreach( int g in anG ) if( !PasmLmUV.PermTest.ContainsKey( g ) ) PasmLmUV.PermTest[g] = Enumerable.Range( 0, PasmLmUV.KongGroupSize( f, g ) ).ToArray();
+					int nBest = _Score( f, m, false );
+					Console.WriteLine( "  climb: start {0}", nBest );
+					// (each triangle's collision packet in the compiled mesh, by its corners' positions from the first: a move must keep every
+					// packet's triangles in their order, as GenerateNode's stable partition kept the art's; -1: no collision triangle)
+					Dictionary<string, long> PacketOf = new Dictionary<string, long>();
+					Dictionary<string, string> OrderOf = new Dictionary<string, string>();
+					Func<Vec3, string> PK = v => Math.Round( v.X, 3 ) + "," + Math.Round( v.Y, 3 ) + "," + Math.Round( v.Z, 3 );
+					foreach( XbCollTri t in m.CollTris ) {
+						string sK = PK( m.GetVertex( t.VB, t.Idx[0] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[2] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[1] ).Pos );
+						PacketOf[sK] = ((long)t.Tree << 40) | ((long)t.Node << 16) | (uint)t.Packet;
+						string sO; OrderOf[sK] = OrderOf.TryGetValue( sK, out sO ) ? sO + "/" + t.Order : t.Order.ToString();
+					}
+					Dictionary<int, long[]> Pk = new Dictionary<int, long[]>();
+					foreach( int g in anG ) {
+						XbSeg Seg = m.Segs[PasmLmUV.LastGroupSeg[g]];
+						Pk[g] = PasmLmUV.LastGroups[g].Select( c => {
+							string sK = string.Join( "|", c.Select( x => { Vec3 p = new Vec3( x[0], x[1], x[2] ); if( Seg.BoneMtxCount >= 1 && Seg.BoneMtxIndex[0] < m.Bones.Count ) p = Decompile.PasmToBone( m.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p ); return PK( p ); } ) );
+							long n; return PacketOf.TryGetValue( sK, out n ) ? n : -1L;
+						} ).ToArray();
+						if( Environment.GetEnvironmentVariable( "UNPASM_LMUVTRIS" ) != null ) {
+							for( int i = 0; i < PasmLmUV.LastGroups[g].Count; i++ ) {
+								float[][] c = PasmLmUV.LastGroups[g][i];
+								string sK = string.Join( "|", c.Select( x => { Vec3 p = new Vec3( x[0], x[1], x[2] ); if( Seg.BoneMtxCount >= 1 && Seg.BoneMtxIndex[0] < m.Bones.Count ) p = Decompile.PasmToBone( m.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p ); return PK( p ); } ) );
+								string sO; OrderOf.TryGetValue( sK, out sO );
+								Console.WriteLine( "  climb: material {0} tri {1}: order {2} {3}", g, i, sO ?? "-", string.Join( " ", c.Select( x => x[0] + "," + x[1] + "," + x[2] ) ) );
+							}
+						}
+						Console.WriteLine( "  climb: material {0} packets: {1}", g, string.Join( " ", Pk[g].Select( n => n < 0 ? "-" : (n >> 40) + "." + ((n >> 16) & 0xffffff) + "." + (n & 0xffff) ) ) );
+					}
+					bool bKeep = Environment.GetEnvironmentVariable( "UNPASM_LMUVFREE" ) == null;
+					// (each packet's triangles as stored, by their corners: an order keeps the packets when each packet's triangles come in
+					// it as the packet holds them; copies on the same corners stand for each other)
+					Dictionary<long, List<string>> PacketSeq = new Dictionary<long, List<string>>();
+					foreach( XbCollTri t in m.CollTris.OrderBy( t => t.Order ) ) {
+						long n = ((long)t.Tree << 40) | ((long)t.Node << 16) | (uint)t.Packet;
+						List<string> L; if( !PacketSeq.TryGetValue( n, out L ) ) PacketSeq[n] = L = new List<string>();
+						L.Add( PK( m.GetVertex( t.VB, t.Idx[0] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[2] ).Pos ) + "|" + PK( m.GetVertex( t.VB, t.Idx[1] ).Pos ) );
+					}
+					Dictionary<int, string[]> TriKey = new Dictionary<int, string[]>();
+					foreach( int g in anG ) {
+						XbSeg Seg = m.Segs[PasmLmUV.LastGroupSeg[g]];
+						TriKey[g] = PasmLmUV.LastGroups[g].Select( c => string.Join( "|", c.Select( x => { Vec3 p = new Vec3( x[0], x[1], x[2] ); if( Seg.BoneMtxCount >= 1 && Seg.BoneMtxIndex[0] < m.Bones.Count ) p = Decompile.PasmToBone( m.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p ); return PK( p ); } ) ) ).ToArray();
+					}
+					Func<int, int[], bool> PacketsKept = ( g, Q ) => {
+						if( !bKeep ) return true;
+						Dictionary<long, int> At = new Dictionary<long, int>();
+						foreach( int i in Q ) {
+							long n = Pk[g][i]; if( n < 0 ) continue;
+							int k; At.TryGetValue( n, out k );
+							// (the packet holds the other materials' triangles too, in material order: skip those not of this material)
+							List<string> L = PacketSeq[n];
+							while( k < L.Count && !TriKey[g].Contains( L[k] ) ) k++;
+							if( k >= L.Count || L[k] != TriKey[g][i] ) return false;
+							At[n] = k + 1;
+						}
+						return true;
+					};
+					// (UNPASM_LMUVPLACE=<g>:<i> <i>...: those triangles of material g (by their index in its order now) put back at every set of
+					// places that keeps them in their order, the rest kept in theirs: the best printed (copies whose place no first use shows)...)
+					string sPlace = Environment.GetEnvironmentVariable( "UNPASM_LMUVPLACE" );
+					if( sPlace != null ) {
+						int g = int.Parse( sPlace.Split( ':' )[0] );
+						int[] anMove = sPlace.Split( ':' )[1].Trim().Split( ' ' ).Select( int.Parse ).ToArray();
+						int[] P0 = PasmLmUV.PermTest[g];
+						int[] Mv = anMove.Select( i => P0[i] ).ToArray();
+						List<int> Rest = P0.Where( ( x, i ) => !anMove.Contains( i ) ).ToList();
+						int nTotal = Rest.Count + Mv.Length, nTried = 0, nPlaceBest = nBest;
+						int[] Best = null;
+						int[] Slots = new int[Mv.Length];
+						Action<int, int> Rec = null;
+						Rec = ( k, nFrom ) => {
+							if( k == Mv.Length ) {
+								int[] Q = new int[nTotal];
+								int r = 0, mI = 0;
+								for( int q = 0; q < nTotal; q++ ) Q[q] = (mI < Mv.Length && Slots[mI] == q) ? Mv[mI++] : Rest[r++];
+								if( !PacketsKept( g, Q ) ) return;
+								PasmLmUV.PermTest[g] = Q;
+								int n = _Score( f, m, false );
+								nTried++;
+								if( n > nPlaceBest || (n == nPlaceBest && Environment.GetEnvironmentVariable( "UNPASM_LMUVALL" ) != null) ) { if( n > nPlaceBest ) Best = Q; nPlaceBest = n; Console.WriteLine( "  place: {0} right: {1}:{2}", n, g, string.Join( " ", Q ) ); }
+								return;
+							}
+							for( int q = nFrom; q <= nTotal - (Mv.Length - k); q++ ) { Slots[k] = q; Rec( k + 1, q + 1 ); }
+						};
+						Rec( 0, 0 );
+						PasmLmUV.PermTest[g] = Best ?? P0;
+						if( Best != null ) nBest = nPlaceBest;
+						Console.WriteLine( "  place: {0} orders tried, best {1}", nTried, nBest );
+					}
+					// (UNPASM_LMUVWALK=<n>: then n random moves of one or two triangles (seed 1), each kept when no corner is lost)
+					string sWalk = Environment.GetEnvironmentVariable( "UNPASM_LMUVWALK" );
+					if( sWalk != null ) {
+						Random Rnd = new Random( 1 );
+						int nWalk = int.Parse( sWalk );
+						for( int w = 0; w < nWalk; w++ ) {
+							Dictionary<int, int[]> Was = PasmLmUV.PermTest.ToDictionary( kv => kv.Key, kv => kv.Value );
+							int nMoves = 1 + Rnd.Next( 2 );
+							bool bOK = true;
+							for( int k = 0; k < nMoves; k++ ) {
+								int g = anG[Rnd.Next( anG.Length )];
+								List<int> Q = PasmLmUV.PermTest[g].ToList();
+								if( Q.Count < 2 ) { bOK = false; break; }
+								int i = Rnd.Next( Q.Count ), j = Rnd.Next( Q.Count );
+								int x = Q[i]; Q.RemoveAt( i ); Q.Insert( j, x );
+								if( !PacketsKept( g, Q.ToArray() ) ) { bOK = false; break; }
+								PasmLmUV.PermTest[g] = Q.ToArray();
+							}
+							int n = bOK ? _Score( f, m, false ) : -1;
+							if( n >= nBest ) {
+								if( n > nBest ) Console.WriteLine( "  walk {0}: {1} right: {2}", w, n, string.Join( ";", PasmLmUV.PermTest.Select( kv => kv.Key + ":" + string.Join( " ", kv.Value ) ) ) );
+								nBest = n;
+							} else {
+								PasmLmUV.PermTest = Was;
+							}
+						}
+					}
+					for( int nRound = 0; nRound < 200; nRound++ ) {
+						int[] Best = null; int nBestG = -1, nNew = nBest;
+						foreach( int g in anG ) {
+							int[] P = PasmLmUV.PermTest[g];
+							for( int i = 0; i < P.Length; i++ ) for( int j = 0; j < P.Length; j++ ) {
+								if( i == j ) continue;
+								List<int> Q = P.ToList(); int x = Q[i]; Q.RemoveAt( i ); Q.Insert( j, x );
+								if( !PacketsKept( g, Q.ToArray() ) ) continue;
+								PasmLmUV.PermTest[g] = Q.ToArray();
+								int n = _Score( f, m, false );
+								if( n > nNew ) { nNew = n; Best = Q.ToArray(); nBestG = g; }
+							}
+							PasmLmUV.PermTest[g] = P;
+						}
+						if( Best == null ) break;
+						PasmLmUV.PermTest[nBestG] = Best;
+						nBest = nNew;
+						Console.WriteLine( "  climb: round {0}: material {1} order {2}: {3} right", nRound, nBestG, string.Join( " ", Best ), nBest );
+					}
+					PasmLmUV.PermTest = null;
 					continue;
 				}
 				// (UNPASM_LMUVMOVE=1: every triangle of every kong material moved to every other place in it, PasmLmUV.MoveTest; the

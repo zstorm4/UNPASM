@@ -137,9 +137,11 @@ namespace Unpasm {
 			List<Vec3> All = new List<Vec3>();
 			foreach( KeyValuePair<int, ApeSegment> kv in Written ) {
 				ApeSegment Ape = kv.Value;
-				List<Vec3> L = new List<Vec3>();
-				foreach( ApeMaterial m in Ape.Materials ) Decompile.MtlCorners( Ape, m, L );
-				All.AddRange( L );
+				List<Vec3> L = new List<Vec3>(), LA = new List<Vec3>();
+				// (the segment's sum in pasm's AddMatToSeg order, KongSegOrder; the header's as before)...
+				foreach( ApeMaterial m in Decompile.KongMtls( Ape ) ) Decompile.MtlCorners( Ape, m, L );
+				foreach( ApeMaterial m in Ape.Materials ) Decompile.MtlCorners( Ape, m, LA );
+				All.AddRange( LA );
 				if( L.Count == 0 ) continue;
 				Vec3 c; float fR; bool bBox;
 				PasmSphere.Segment( L, out c, out fR, out bBox );

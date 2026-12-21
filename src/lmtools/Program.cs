@@ -627,7 +627,7 @@ namespace Unpasm {
 							if( bR ) nR++;
 							if( !bC || !bR ) {
 								bAll = false;
-								if( bDiag ) Console.WriteLine( "  {0} seg {1} ({2} corners, {3}): centre steps {4} {5} {6} radius steps {7} (emulated {8:R} compiled {9:R})", sName, nSeg, Corners.Count, bBox ? "box" : "average", Steps( c.X, w.Pos.X ), Steps( c.Y, w.Pos.Y ), Steps( c.Z, w.Pos.Z ), Steps( fR, w.Radius ), fR, w.Radius );
+								if( bDiag ) Console.WriteLine( "  {0} seg {1} ({2} corners, {3}): centre steps {4} {5} {6} radius steps {7} (emulated {8:R} compiled {9:R}; compiled centre {10:R} {11:R} {12:R})", sName, nSeg, Corners.Count, bBox ? "box" : "average", Steps( c.X, w.Pos.X ), Steps( c.Y, w.Pos.Y ), Steps( c.Z, w.Pos.Z ), Steps( fR, w.Radius ), fR, w.Radius, w.Pos.X, w.Pos.Y, w.Pos.Z );
 								if( bDiag && bBox ) {
 									// (the box's sides on each axis off, and other ways to their middle: hi - d, (lo + hi) * 0.5 in floats, exact)
 									Vec3 bc; float fBoxR; Vec3 Mn, Mx;
@@ -3205,6 +3205,79 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "segmtlperm": {
+					// Which orders of a segment's materials give the compiled segment centre (average spheres only): every order of the
+					// .ape segment's materials, put through AddMatToSeg's sort (opaque before translucent, then by order number), each
+					// distinct Kong order summed as pasm sums it; "keeps" = the meshes' materials still met first in the same order
+					// (AllocateMLMaterial walks segments and their Kong materials in turn, so the compiled material order holds)...
+					// segmtlperm <APE folder> <folder of raw compiled .ape> [mesh...]
+					HashSet<int> Transl = new HashSet<int> { 2, 5, 8, 16, 18, 20, 21, 22, 23, 29, 30, 31 };
+					Func<float, float, long> St = ( x, y ) => { long ix = BitConverter.ToInt32( BitConverter.GetBytes( x ), 0 ), iy = BitConverter.ToInt32( BitConverter.GetBytes( y ), 0 ); if( ix < 0 ) ix = int.MinValue - ix; if( iy < 0 ) iy = int.MinValue - iy; return ix - iy; };
+					Func<List<ApeMaterial>, List<ApeMaterial>> KongSort = Ms => {
+						List<ApeMaterial> L = new List<ApeMaterial>();
+						foreach( ApeMaterial m in Ms ) {
+							bool bT = Transl.Contains( m.Commands.ShaderNum );
+							int nAt = L.Count;
+							for( int j = 0; j < L.Count; j++ ) {
+								bool bTT = Transl.Contains( L[j].Commands.ShaderNum );
+								if( bT ? (bTT && m.Commands.OrderNum > L[j].Commands.OrderNum) : (bTT || m.Commands.OrderNum > L[j].Commands.OrderNum) ) { nAt = j; break; }
+							}
+							L.Insert( nAt, m );
+						}
+						return L;
+					};
+					foreach( string sFile in Directory.GetFiles( asArgs[2], "*.ape" ).OrderBy( f => f, StringComparer.OrdinalIgnoreCase ) ) {
+						string sName = Path.GetFileNameWithoutExtension( sFile );
+						if( asArgs.Length > 3 && !asArgs.Skip( 3 ).Contains( sName, StringComparer.OrdinalIgnoreCase ) ) continue;
+						string sApe = Path.Combine( asArgs[1], sName + ".ape" );
+						if( !File.Exists( sApe ) ) continue;
+						XbMesh m;
+						try { m = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue ); } catch( Exception ) { continue; }
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
+						if( f.Segments.Count != m.Segs.Count ) continue;
+						// (the meshes' materials in the order first met, by kind)
+						Func<int, List<ApeMaterial>, List<string>> FirstMet = ( nSegAt, KOrder ) => {
+							List<string> Seen = new List<string>();
+							for( int s = 0; s < f.Segments.Count; s++ ) foreach( ApeMaterial a in (s == nSegAt ? KOrder : KongSort( f.Segments[s].Materials )) ) { string k = LmData._KindKey( a ); if( !Seen.Contains( k ) ) Seen.Add( k ); }
+							return Seen;
+						};
+						for( int nSeg = 0; nSeg < m.Segs.Count; nSeg++ ) {
+							ApeSegment Seg = f.Segments[nSeg];
+							int n = Seg.Materials.Count;
+							if( n < 2 || n > 8 ) continue;
+							List<Vec3> C0 = new List<Vec3>();
+							List<ApeMaterial> K0 = KongSort( Seg.Materials );
+							foreach( ApeMaterial a in K0 ) Decompile.MtlCorners( Seg, a, C0 );
+							if( C0.Count == 0 ) continue;
+							Vec3 c; float fR; bool bBox;
+							PasmSphere.Segment( C0, out c, out fR, out bBox );
+							if( bBox ) continue;
+							Vec3 w = m.Segs[nSeg].Sphere.Pos;
+							if( c.X == w.X && c.Y == w.Y && c.Z == w.Z ) continue;
+							string sFirst0 = string.Join( "\n", FirstMet( -1, null ) );
+							HashSet<string> Done = new HashSet<string>();
+							int nOrders = 0, nHit = 0, nHitKeep = 0, nKeep = 0;
+							List<string> Ex = new List<string>();
+							int[] P = Enumerable.Range( 0, n ).ToArray();
+							Func<bool> Next = () => { int i = n - 2; while( i >= 0 && P[i] >= P[i + 1] ) i--; if( i < 0 ) return false; int j = n - 1; while( P[j] <= P[i] ) j--; int t = P[i]; P[i] = P[j]; P[j] = t; Array.Reverse( P, i + 1, n - i - 1 ); return true; };
+							do {
+								List<ApeMaterial> K = KongSort( P.Select( i => Seg.Materials[i] ).ToList() );
+								string sKey = string.Join( ",", K.Select( a => Seg.Materials.IndexOf( a ) ) );
+								if( !Done.Add( sKey ) ) continue;
+								nOrders++;
+								bool bKeep = string.Join( "\n", FirstMet( nSeg, K ) ) == sFirst0;
+								if( bKeep ) nKeep++;
+								List<Vec3> C = new List<Vec3>();
+								foreach( ApeMaterial a in K ) Decompile.MtlCorners( Seg, a, C );
+								Vec3 cc = PasmSphere.Average( C );
+								if( cc.X == w.X && cc.Y == w.Y && cc.Z == w.Z ) { nHit++; if( bKeep ) { nHitKeep++; if( Ex.Count < 6 ) Ex.Add( sKey ); } }
+							} while( Next() );
+							Console.WriteLine( "{0} seg {1}: {2} materials, now {3} steps {4} {5} {6}; Kong orders {7}, keeping the material order {8}; giving the centre {9}, of them keeping {10}{11}",
+								sName, nSeg, n, string.Join( ",", K0.Select( a => Seg.Materials.IndexOf( a ) ) ), St( c.X, w.X ), St( c.Y, w.Y ), St( c.Z, w.Z ), nOrders, nKeep, nHit, nHitKeep, Ex.Count > 0 ? ": " + string.Join( " ", Ex ) : "" );
+						}
+					}
+					return 0;
+				}
 				case "segrand": {
 					// A segment's sphere centre as pasm sums it (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris: every corner
 					// in Kong order, materials in turn, a two-sided material's turned copies after its own, times rcp of the count),
@@ -5167,6 +5240,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noboxfar" ) { SphereFit.BoxSideMax = 4; continue; }		// (a segment box's sides 4 steps at most, as o20)...
 				if( asArgs[i] == "--nobigboxfar" ) { SphereFit.BigBoxFar = false; continue; }		// (a big box segment's sides not tried with the wide candidates)...
 				if( asArgs[i] == "--nofinalrestore" ) { Decompile.FinalRestore = false; continue; }		// (a list's known order left as a segment search not kept found it, as before 12/20)...
+				if( asArgs[i] == "--nomtlsumsegkeep" ) { Decompile.MtlSumSegKeep = false; continue; }		// (a material sum pass order kept even where it loses its segment's sum)...
 				if( asArgs[i] == "--nomtlsegjoint" ) { Decompile.MtlSegJoint = false; continue; }		// (a material's order that loses its segment's sum not tried with the segment walked again)...
 				if( asArgs[i] == "--nomeshradwide" ) { SphereFit.MeshRadiusWide = false; continue; }		// (the header radius not tried with the wide candidates)...
 				if( asArgs[i] == "--noposorder" ) { Decompile.PosOrder = false; continue; }

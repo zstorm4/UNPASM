@@ -2137,6 +2137,37 @@ namespace Unpasm {
 		}
 		// A material of several display lists whose sum the orders found do not give: each of its searched lists again, now that
 		// the others' orders are known, held to the material's sum and to its segment's where the segment has it...
+		public static bool MtlSumSegKeep = true;		// (--nomtlsumsegkeep)
+		// (a segment's sum as pasm takes it from the .ape as it stands: its Kong materials' corners, two-sided copies after)...
+		static bool _SegSumRight( XbMesh Mesh, int s, ApeSegment Ape ) {
+			List<Vec3> All = new List<Vec3>();
+			foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, All );
+			if( All.Count == 0 ) return true;
+			float fR = IntelSse.Rcp( (float)All.Count ), fX = 0, fY = 0, fZ = 0;
+			foreach( Vec3 p in All ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+			Vec3 W = Mesh.Segs[s].Sphere.Pos;
+			return (float)(fX * fR) == W.X && (float)(fY * fR) == W.Y && (float)(fZ * fR) == W.Z;
+		}
+		// (signed float steps per axis from the segment's wanted centre to its sum as the .ape stands)...
+		static long[] _SegSumSteps( XbMesh Mesh, int s, ApeSegment Ape ) {
+			List<Vec3> All = new List<Vec3>();
+			foreach( ApeMaterial m in _KongMtls( Ape ) ) _MtlCorners( Ape, m, All );
+			if( All.Count == 0 ) return new long[3];
+			float fR = IntelSse.Rcp( (float)All.Count ), fX = 0, fY = 0, fZ = 0;
+			foreach( Vec3 p in All ) { fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+			Vec3 W = Mesh.Segs[s].Sphere.Pos;
+			return new[] { _FStepsL( (float)(fX * fR), W.X ), _FStepsL( (float)(fY * fR), W.Y ), _FStepsL( (float)(fZ * fR), W.Z ) };
+		}
+		static long _FStepsL( float fGot, float fWant ) {
+			long a = BitConverter.ToInt32( BitConverter.GetBytes( fGot ), 0 ), b = BitConverter.ToInt32( BitConverter.GetBytes( fWant ), 0 );
+			if( a < 0 ) a = int.MinValue - a;
+			if( b < 0 ) b = int.MinValue - b;
+			return a - b;
+		}
+		static bool _NotFurther( long[] an, long[] an0 ) {
+			for( int j = 0; j < 3; j++ ) if( Math.Abs( an[j] ) > Math.Abs( an0[j] ) ) return false;
+			return true;
+		}
 		static void _MaterialSumPass( XbMesh Mesh ) {
 			foreach( XbMaterial m in Mesh.Materials ) {
 				if( m.Clusters.Count < 2 || _MtlSumRight( Mesh, m, null, null ) != 0 ) continue;
@@ -2151,7 +2182,21 @@ namespace Unpasm {
 						if( Check == null ) continue;
 						List<int[]> WasOrder;
 						_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
-						_ExtraSum = bNow ? Check : ( Order => true );
+						// (a segment without its sum yet (SphereFit may still move its positions to it) is held not to get further off
+						// on any axis: gormlftpoly segment 16, x 12 steps off here and put right by SphereFit, was taken 205 steps
+						// off in z by its list's order for material 1, out of the positions' reach)...
+						long[] anSeg0 = !bNow && MtlSumSegKeep ? _SegSumSteps( Mesh, x.Seg, x.Ape ) : null;
+						Func<List<int[]>, bool> NotFar = null;
+						if( anSeg0 != null ) {
+							StripInvert.SumSpec Sp = _SegCheckSpec;
+							NotFar = O => {
+								float fX = Sp.SX, fY = Sp.SY, fZ = Sp.SZ;
+								foreach( int[] f in O ) foreach( int i in f ) { Vec3? q = Sp.PosOf( i ); if( q == null ) return false; fX = (float)(fX + q.Value.X); fY = (float)(fY + q.Value.Y); fZ = (float)(fZ + q.Value.Z); }
+								foreach( Vec3 q in Sp.After ) { fX = (float)(fX + q.X); fY = (float)(fY + q.Y); fZ = (float)(fZ + q.Z); }
+								return _NotFurther( new[] { _FStepsL( (float)(fX * Sp.Mul), Sp.Want.X ), _FStepsL( (float)(fY * Sp.Mul), Sp.Want.Y ), _FStepsL( (float)(fZ * Sp.Mul), Sp.Want.Z ) }, anSeg0 );
+							};
+						}
+						_ExtraSum = bNow ? Check : ( NotFar ?? ( Order => true ) );
 						_ExtraSpec = bNow ? _SegCheckSpec : null;
 						List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
 						s_bMaterialPass = true;
@@ -2159,16 +2204,31 @@ namespace Unpasm {
 						s_bMaterialPass = false;
 						_ExtraSum = null; _ExtraSpec = null;
 						ApartTris.Clear();
+						// (an order the search hands back is not always one it held to the segment's sum: kept only if the segment that
+						// had its sum still has it, as written.  gormlftpoly material 1 from segment 16's list: the material right, the
+						// segment 12 / 1 / 205 steps off; the restored known orders (_PutFinal) let the pass see the material wrong)...
+						List<uint> WasIdx = null;
+						bool bSegKept = true;
 						if( bOK && T2.Count * 3 == nNum && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
+							WasIdx = x.Ape.Indices.GetRange( nFirst, nNum );
 							_WriteRedo( x.Ape.Indices, r, T2 );
+							if( bNow && MtlSumSegKeep && !_SegSumRight( Mesh, x.Seg, x.Ape ) ) bSegKept = false;
+							if( anSeg0 != null && !_NotFurther( _SegSumSteps( Mesh, x.Seg, x.Ape ), anSeg0 ) ) bSegKept = false;
+						}
+						if( WasIdx != null && bSegKept ) {
 							bDone = true;
 #if LMTOOLS
 							if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  mtlsum: {0} material {1}: put right by the list of segment {2} searched again", Mesh.Name, Mesh.Materials.IndexOf( m ), x.Seg );
 #endif
-						} else if( WasOrder != null ) {
-							_FinalOrder[r.Cluster] = WasOrder;
 						} else {
-							_FinalOrder.Remove( r.Cluster );
+							if( WasIdx != null ) {
+								for( int k = 0; k < nNum; k++ ) x.Ape.Indices[nFirst + k] = WasIdx[k];
+#if LMTOOLS
+								if( Environment.GetEnvironmentVariable( "UNPASM_SEGDIAG" ) != null ) Console.WriteLine( "  mtlsum: {0} material {1}: the order found loses segment {2}'s sum: not kept", Mesh.Name, Mesh.Materials.IndexOf( m ), x.Seg );
+#endif
+							}
+							if( WasOrder != null ) _FinalOrder[r.Cluster] = WasOrder;
+							else _FinalOrder.Remove( r.Cluster );
 						}
 					}
 				}

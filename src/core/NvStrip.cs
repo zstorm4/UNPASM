@@ -44,6 +44,9 @@ namespace Unpasm {
 		// 1305, 1659: strip face 97 at reset point 68 commits the strip 97..114, 79..96, 61..78; with 98 put before it, at 79 or
 		// 91 it still does).  --nolatestart: off...
 		public static bool LateStart = true;
+		// (LateStartAll: where an order is held to a sum and the first late start found misses it, every other reset point and first
+		// face is tried for one that gives it, the first found kept otherwise: grmmmortr00 seg 7.  --nolatestartall: the first found...)
+		public static bool LateStartAll = true;
 		public static int LateStartTried, LateStartFound;
 		public static string InvertNote = "";
 
@@ -462,6 +465,9 @@ namespace Unpasm {
 				nAt += nFaces;
 			}
 			if( nAt != N ) return null;
+			List<int[]> RMiss = null;
+			int[] OrdMiss = null, RotMiss = null;
+			string sMiss = "";
 			// (the first round's reset points: FindGoodResetPoint's tenths of the way, meshJump counted in float)
 			List<int> Resets = new List<int>();
 			float fJump = 0f;
@@ -479,7 +485,12 @@ namespace Unpasm {
 				aP[t] = new[] { -0x7000000 - t, 0, It[2] };
 				bool bG;
 				string sN;
-				if( StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aP, InvertBudget, nSeed, null, out bG, out sN ) == null ) continue;
+				List<int[]> RF = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aP, InvertBudget, nSeed, null, out bG, out sN );
+#if LMTOOLS
+				bool bLateDiag = Environment.GetEnvironmentVariable( "UNPASM_LATEDIAG" ) != null;
+				if( bLateDiag ) Console.WriteLine( "  latediag: face {0} (packet place {1}) after {2} ({3}): its place freed: {4}", t, It[1], u, Iu[1], sN );
+#endif
+				if( RF == null ) continue;
 				List<int> L = StripInvert.LastOrd.ToList();
 				int[] aRot = (int[])StripInvert.LastRot.Clone();
 				// (its packet's faces put where the packet has them: those before it in the packet just before it, those after just after)
@@ -503,10 +514,19 @@ namespace Unpasm {
 						StripInvert.StartRot = (int[])aRot.Clone();
 						List<int[]> R = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, InvertBudget, nSeed, Good, out bGood, out sN );
 						StripInvert.StartOrd = null;
-						if( R != null ) {
+#if LMTOOLS
+						if( bLateDiag ) Console.WriteLine( "  latediag:   at reset point {0} (freed order has it at {1}): {2}{3}", p, nFrom, sN, R != null ? (Good == null ? "" : bGood ? " [sum]" : " [no sum]") : "" );
+#endif
+						if( R == null ) continue;
+						if( Good == null || bGood || !LateStartAll ) {
 							LateStartFound++;
 							sNote = "late start: face " + t + " at reset point " + p + ", after " + u;
 							return R;
+						}
+						// (found without the sum: kept, and the other reset points and first faces tried for one with it)
+						if( RMiss == null ) {
+							RMiss = R; OrdMiss = StripInvert.LastOrd; RotMiss = StripInvert.LastRot;
+							sMiss = "late start: face " + t + " at reset point " + p + ", after " + u + " (no other with the sum)";
 						}
 					}
 				} finally {
@@ -514,7 +534,13 @@ namespace Unpasm {
 					StripInvert.SweepStart = bSweep;
 				}
 			}
-			return null;
+			if( RMiss != null ) {
+				LateStartFound++;
+				StripInvert.LastOrd = OrdMiss; StripInvert.LastRot = RotMiss;
+				bGood = false;
+				sNote = sMiss;
+			}
+			return RMiss;
 		}
 
 		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && _LastScore( R ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect); }

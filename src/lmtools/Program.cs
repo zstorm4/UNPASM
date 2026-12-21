@@ -5071,6 +5071,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--noinvert" ) { Decompile.Invert = false; continue; }		// (the triangle order without StripInvert)
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
 				if( asArgs[i] == "--nolatestart" ) { StripOrder.LateStart = false; continue; }		// (StripInvert: a strip's first face after its second in their packet not tried at a later reset point)
+				if( asArgs[i] == "--nolatestartall" ) { StripOrder.LateStartAll = false; continue; }		// (StripInvert: the first late start found kept, though it misses the sum it is held to)
+				if( asArgs[i] == "--nosegfinalrestore" ) { Decompile.SegFinalRestore = false; continue; }		// (_SegmentSum: a list's order searched again and not kept leaves its new order as the known one for the materials' sums)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)

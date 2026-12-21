@@ -1877,6 +1877,10 @@ namespace Unpasm {
 			public List<uint[]> Tris, Written;		// (where repeats were written on copies of their vertices: the order as written, and its indices)
 		}
 		public static bool RedoCopies = true;
+		// (SegFinalRestore: _SegmentSum puts back the known orders (_FinalOrder) of the lists it searched again and did not keep, as it
+		// puts back their indices; else the materials' sum passes after it summed an order not written: grmmmortr00 material 0,
+		// "put right" by the port with list 1659's rejected order, DIFF in pasm.  --nosegfinalrestore: as before...)
+		public static bool SegFinalRestore = true;
 		// A searched list's new order into the .ape: as it is, or where its repeated triangles were written on copies of their
 		// vertices, each repeat in turn (in the new order) on the next of its written copies...
 		static void _WriteRedo( List<uint> Idx, _Redo r, List<uint[]> T2 ) {
@@ -2746,6 +2750,13 @@ namespace Unpasm {
 					return;
 				}
 			}
+			// (the lists' known orders as they stand: a list searched again and not kept has them back, for the materials' sums after)
+			Dictionary<XbCluster, List<int[]>> FinalWas = new Dictionary<XbCluster, List<int[]>>();
+			foreach( _Redo r in Redos ) { List<int[]> L; FinalWas[r.Cluster] = _FinalOrder.TryGetValue( r.Cluster, out L ) ? L : null; }
+			Action RestoreFinal = () => {
+				if( !SegFinalRestore ) return;
+				foreach( var kv in FinalWas ) { if( kv.Value != null ) _FinalOrder[kv.Key] = kv.Value; else _FinalOrder.Remove( kv.Key ); }
+			};
 			// (for the lists together, below: each list's other orders that are right in all but the segment's sum)
 			List<_Redo> CandRedo = new List<_Redo>();
 			List<List<List<int[]>>> CandOrders = new List<List<List<int[]>>>();
@@ -2836,7 +2847,7 @@ namespace Unpasm {
 				_ExtraSum = null; _ExtraSpec = null;
 				ApartTris.Clear();
 				if( Cands.Count > 0 ) { CandRedo.Add( r ); CandOrders.Add( Cands ); CandPos.Add( Pos ); }
-				if( !bOK || T2.Count * 3 != nNum ) continue;
+				if( !bOK || T2.Count * 3 != nNum ) { RestoreFinal(); continue; }
 				List<uint> Was = Ape.Indices.GetRange( nFirst, nNum );
 				_WriteRedo( Ape.Indices, r, T2 );
 				if( Right() ) {
@@ -2844,6 +2855,7 @@ namespace Unpasm {
 					return;
 				}
 				for( int k = 0; k < nNum; k++ ) Ape.Indices[nFirst + k] = Was[k];
+				RestoreFinal();
 			}
 			// An undrawn material's triangles: their order is known only by the vertices they bring in, so every order that
 			// brings its vertices in as now, while they are few (gomrescrt01..09: 12 collision-only triangles, the sum their order's)...
@@ -3008,6 +3020,7 @@ namespace Unpasm {
 						return;
 					}
 					for( int k = 0; k < WasAll.Count; k++ ) Ape.Indices[k] = WasAll[k];
+					RestoreFinal();
 				}
 			}
 			// (still left: the lists' legal orders walked, all together: _SegWalkJoint)

@@ -5080,6 +5080,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--workperms" && i + 1 < asArgs.Length ) { StripInvert.WorkPerMs = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (StripInvert: stripper work counted as one millisecond)
 				if( asArgs[i] == "--nohiddenswap" ) { StripInvert.HiddenSwap = false; continue; }		// (StripInvert reads list ties without the swaps' hidden degenerate faces, as o18)
 				if( asArgs[i] == "--noindexcheck" ) { StripOrder.IndexCheck = false; continue; }		// (an order of the other searches right by its drawn faces is kept though its strips' indices differ, as o21)
+				if( asArgs[i] == "--nointrosearch" ) { StripInvert.IntroSearch = false; continue; }		// (StripInvert: no third search with the order built again around a moved face, as o21)
 				if( asArgs[i] == "--nohiddenlearn" ) { StripInvert.HiddenLearn = false; continue; }		// (no hidden swap face learnt from an experiment's small strip where no list face is odd, as o20)...
 				if( asArgs[i] == "--norefinefaceorder" ) { StripOrder.RefineFaceOrder = false; continue; }		// (Refine: a packet whose order does not hold whole is left as it is, as before)
 				if( asArgs[i] == "--noflipinvert" ) { Decompile.FlipInvert = false; continue; }		// (faces to flip: no StripInvert order with them turned back the art's way, as before)

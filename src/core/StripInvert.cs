@@ -843,6 +843,124 @@ namespace Unpasm {
 			return New;
 		}
 
+		// A face to another place with the order built again around it (IntroSearch): which face brings each vertex in is chosen
+		// anew.  The VB's numbering fixes only that the vertices come in in index order, not which of the faces on a vertex
+		// brings it in; _Shift keeps every face that brings one in where it was (gomsshuttl1 cluster 18: a region's first face
+		// has to sit at a reset place, and the faces it would need first in are pinned by the vertices they bring in).  Here the
+		// order wanted (Pref) is followed face by face: the first face of it not yet placed goes next where it may (its packet's
+		// faces before it placed, the vertices it brings in the next ones); where it may not, the vertex next in index order is
+		// brought in by the face on it that comes first in Pref and may go now.  So a face moved later stops bringing its
+		// vertices in (the next face on them does), and one moved earlier takes the faces that bring its vertices in along.
+		// The order Pref is, where valid, comes out unchanged.  Bounded by counts only...
+		public static bool IntroSearch = true;
+		public static int IntroAim = 3, IntroFaces = 48, IntroMoves;
+		int[] _PrevP, _RankI;
+		bool[] _PlacedI;
+		List<int>[] _ByVertI;
+		bool _AllowI( int c, int nNext, int[] Rot, out int nTurn ) {
+			nTurn = Rot[c];
+			if( _PrevP[c] >= 0 && !_PlacedI[_PrevP[c]] ) return false;
+			int[] f = F0[c];
+			if( f[0] < nNext && f[1] < nNext && f[2] < nNext ) return true;
+			for( int t = 0; t < 3; t++ ) {
+				int r = RotFix[c] >= 0 ? RotFix[c] : (Rot[c] + t) % 3;
+				int n = nNext;
+				bool b = true;
+				for( int k = 0; k < 3; k++ ) { int v = f[(r + k) % 3]; if( v >= nNext ) { if( v != n ) { b = false; break; } n++; } }
+				if( b ) { nTurn = r; return true; }
+				if( RotFix[c] >= 0 ) break;
+			}
+			return false;
+		}
+		// (the face to place next for x: x, or the first face of its packet not yet placed, or, where that may not go yet, the
+		// face to bring the next vertex in; never nHold or a face that waits for it; -1: none)
+		int _PickI( int x, int nNext, int[] RotOut, int nHold, out int nPickTurn ) {
+			int nTurn;
+			nPickTurn = 0;
+			while( _PrevP[x] >= 0 && !_PlacedI[_PrevP[x]] ) x = _PrevP[x];
+			if( x == nHold ) return -1;
+			if( _AllowI( x, nNext, RotOut, out nTurn ) ) { nPickTurn = nTurn; return x; }
+			if( nNext > MaxV || _ByVertI[nNext] == null ) return -1;
+			// (the vertex next in index order: brought in by the face on it first in Pref that may go now)
+			int nBest = int.MaxValue, nPick = -1;
+			foreach( int c in _ByVertI[nNext] ) {
+				Sim.Scan++;
+				if( _PlacedI[c] || c == nHold || _RankI[c] >= nBest ) continue;
+				if( _AllowI( c, nNext, RotOut, out nTurn ) ) { nBest = _RankI[c]; nPick = c; nPickTurn = nTurn; }
+			}
+			if( nPick >= 0 ) return nPick;
+			// (none may: the first of a packet before one of them, where it brings nothing in)
+			foreach( int c0 in _ByVertI[nNext].Where( c => !_PlacedI[c] ).OrderBy( c => _RankI[c] ) ) {
+				int c = c0;
+				while( _PrevP[c] >= 0 && !_PlacedI[_PrevP[c]] ) c = _PrevP[c];
+				int[] f = F0[c];
+				if( c != c0 && c != nHold && f[0] < nNext && f[1] < nNext && f[2] < nNext ) { nPickTurn = RotOut[c]; return c; }
+			}
+			return -1;
+		}
+		int[] _Rebuild( int[] Pref, int[] Rot, int[] RotOut, int nHold ) {
+			if( _PrevP == null ) {
+				_PrevP = Enumerable.Repeat( -1, N ).ToArray();
+				foreach( var g in Enumerable.Range( 0, N ).Where( id => Info[id] != null ).GroupBy( id => Info[id][0] ) ) {
+					List<int> S = g.OrderBy( id => Info[id][1] ).ToList();
+					for( int i = 1; i < S.Count; i++ ) _PrevP[S[i]] = S[i - 1];
+				}
+				_ByVertI = new List<int>[MaxV + 1];
+				for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { if( _ByVertI[v] == null ) _ByVertI[v] = new List<int>(); _ByVertI[v].Add( id ); }
+				_RankI = new int[N];
+				_PlacedI = new bool[N];
+			}
+			Sim.Scan += N * 2;
+			Array.Copy( Rot, RotOut, N );
+			for( int i = 0; i < N; i++ ) { _RankI[Pref[i]] = i; _PlacedI[i] = false; }
+			// (vertices under Lo are in from the start: below nNext means in)
+			int[] Out = new int[N];
+			int nOut = 0, iPref = 0, nNext = Lo;
+			while( nOut < N ) {
+				while( _PlacedI[Pref[iPref]] ) iPref++;
+				int nPick = -1, nPickTurn = 0;
+				if( nHold < 0 || _PlacedI[nHold] ) nPick = _PickI( Pref[iPref], nNext, RotOut, -1, out nPickTurn );
+				else {
+					// (the face moved goes no sooner than its place: a face that needs it first waits, the faces after it go on)
+					for( int i = iPref; i < N && nPick < 0; i++ ) {
+						int x = Pref[i];
+						if( _PlacedI[x] ) continue;
+						Sim.Scan++;
+						nPick = _PickI( x, nNext, RotOut, x == nHold ? -1 : nHold, out nPickTurn );
+						if( x == nHold && nPick < 0 ) break;
+					}
+				}
+				if( nPick < 0 ) return null;
+				int[] g = F0[nPick];
+				int nNew = 0;
+				for( int k = 0; k < 3; k++ ) if( g[k] >= nNext ) nNew++;
+				RotOut[nPick] = nPickTurn;
+				_PlacedI[nPick] = true;
+				Out[nOut++] = nPick;
+				nNext += nNew;
+			}
+			return Out;
+		}
+		// (face at place a wanted at place b: the order built again, aimed again where the faces it takes along push it past b)
+		int[] _IntroMove( int[] Ord, int a, int b, int[] Rot, int[] RotOut ) {
+			int id = Ord[a], nAim = b;
+			int[] Best = null;
+			int nBestOff = int.MaxValue;
+			int[] RotT = new int[N];
+			for( int nTry = 0; nTry < IntroAim; nTry++ ) {
+				int[] New = _Rebuild( _Move( Ord, a, nAim ), Rot, RotT, id );
+				if( New == null ) break;
+				int p = Array.IndexOf( New, id );
+				if( Math.Abs( p - b ) < nBestOff ) { nBestOff = Math.Abs( p - b ); Best = New; Array.Copy( RotT, RotOut, N ); }
+				if( p == b ) break;
+				int nAim2 = Math.Max( 0, Math.Min( N - 1, nAim - (p - b) ) );
+				if( nAim2 == nAim ) break;
+				nAim = nAim2;
+			}
+			if( Best == null || !_Valid( Best, RotOut ) ) return null;
+			return Best;
+		}
+
 		public string Note = "", First = "";
 		public static bool SweepStart = true;
 		public static int SweepSolved;
@@ -1017,10 +1135,19 @@ namespace Unpasm {
 			int[] Ord0 = Ord, Rot0 = Rot;
 			Res Cur0 = Cur;
 			int nBudgetAll = nBudget;
-			for( int nMode = 0; nMode < 2 && !Cur.Solved; nMode++ ) {
-			if( nMode == 1 ) { Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0; }
-			nBudget = nBudgetAll * (nMode + 1) / 2;
-			long nMaxMs = (long)MaxMs * (nMode + 1) / 2;
+			// ...and, still not solved, a third time (IntroSearch) from the further of the two, with the order also built again
+			// around a moved face (_IntroMove): the lists the first two solve are solved as before...
+			int[] OrdM0 = null, RotM0 = null;
+			Res CurM0 = null;
+			for( int nMode = 0; nMode < (IntroSearch ? 3 : 2) && !Cur.Solved; nMode++ ) {
+			if( nMode == 1 ) { OrdM0 = Ord; RotM0 = Rot; CurM0 = Cur; Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0; }
+			if( nMode == 2 ) {
+				if( CurM0.Better( Cur ) ) { Ord = OrdM0; Rot = RotM0; Cur = CurM0; }
+				T = null; nStuck = 0; nPlateau = 0;
+			}
+			nBudget = nMode == 2 ? nEvals + nBudgetAll / 2 : nBudgetAll * (nMode + 1) / 2;
+			long nMaxMs = nMode == 2 ? _VMs( Watch, nWork0 ) + MaxMs / 2 : (long)MaxMs * (nMode + 1) / 2;
+			bool bIntroMode = nMode == 2;
 			while( !Cur.Solved && nEvals < nBudget && _VMs( Watch, nWork0 ) < nMaxMs ) {
 				nIter++;
 				if( Cur.Bad > Cur.Rounds ) {
@@ -1062,11 +1189,29 @@ namespace Unpasm {
 				List<KeyValuePair<long, int[]>> Cands = new List<KeyValuePair<long, int[]>>();
 				int[] RotTry = new int[N];
 				_Intro( Ord );
+				// (IntroSearch: the faces that would do that round, and the reset faces in their way, also moved with the order built
+				// again around them, to the starts and the places by them)
+				bool[] abIntro = null;
+				if( bIntroMode ) {
+					abIntro = new bool[N];
+					foreach( int id in Enumerable.Range( 0, N ).Where( i => Cur.StrRound[Ord[i]] >= r && T[r].BestVal[Ord[i]] > 0 && T[r].BestCons[Ord[i]] ).OrderByDescending( i => T[r].BestVal[Ord[i]] ).ThenBy( i => i ).Take( IntroFaces ) ) abIntro[id] = true;
+					foreach( int id in Smp0 ) abIntro[anPos[id]] = true;
+				}
 				for( int a = 0; a < N; a++ ) {
+					for( int nKind = 0; nKind < (abIntro != null && abIntro[a] ? 2 : 1); nKind++ ) {
+					int[] ShiftNew = null;
 					foreach( int b in To ) {
 						if( a == b ) continue;
-						int[] New = _Shift( Ord, a, b, Rot, RotTry );
+						int[] New = nKind == 0 ? _Shift( Ord, a, b, Rot, RotTry ) : _IntroMove( Ord, a, b, Rot, RotTry );
+#if LMTOOLS
+						if( nKind == 1 && Diag2 && T[r].BestCons[Ord[a]] ) Console.WriteLine( "    intro: {0}@{1} to {2}: {3}", Ord[a], a, b, New == null ? "none" : "at " + Array.IndexOf( New, Ord[a] ) + ", samples " + string.Join( ",", _SamplesOf( New, Cur.StrRound, r, T[r].Starts ) ) + "; before: " + string.Join( " ", Enumerable.Range( Math.Max( 0, b - 8 ), 10 ).Select( i => New[i] + (Cur.StrRound[New[i]] < r ? "-" : "") ) ) );
+#endif
 						if( New == null ) continue;
+						if( nKind == 1 ) {
+							// (only where it is not what _Shift gives)
+							ShiftNew = _Shift( Ord, a, b, Rot, new int[N] );
+							if( ShiftNew != null && ShiftNew.SequenceEqual( New ) ) continue;
+						}
 						bool bSame = true, bOther = false;
 						for( int q = 0; q < r && bSame; q++ ) {
 							List<int> S = _SamplesOf( New, Cur.StrRound, q, T[q].Starts );
@@ -1087,7 +1232,8 @@ namespace Unpasm {
 							if( !bCons && nOff == nOff0 ) { if( S.SequenceEqual( Smp0 ) ) continue; nKey = 2500; }
 							else nKey = bCons ? 0 : 1 + nOff;
 						}
-						Cands.Add( new KeyValuePair<long, int[]>( nKey * 100000L + Math.Abs( a - b ), new[] { a, b } ) );
+						Cands.Add( new KeyValuePair<long, int[]>( nKey * 100000L + Math.Abs( a - b ), new[] { a, b, nKind } ) );
+					}
 					}
 				}
 				bool bMoved = false;
@@ -1099,12 +1245,13 @@ namespace Unpasm {
 					if( nTried >= (nMode == 1 ? 40 : 60) || nEvals >= nBudget ) break;
 					if( nMode == 1 && kv.Key >= 2500 * 100000L ) break;
 					int[] NewRot = new int[N];
-					int[] New = _Shift( Ord, kv.Value[0], kv.Value[1], Rot, NewRot );
+					int[] New = kv.Value[2] == 0 ? _Shift( Ord, kv.Value[0], kv.Value[1], Rot, NewRot ) : _IntroMove( Ord, kv.Value[0], kv.Value[1], Rot, NewRot );
 					if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
 					Res Rn = _Eval( New, NewRot, true );
 					nEvals++;
 					nTried++;
-					if( Diag2 && nIter <= 2 ) Console.WriteLine( "    inv:     move {0}@{1} to {2} (key {3}): wrong round {4} of {5}{6}", Ord[kv.Value[0]], kv.Value[0], kv.Value[1], kv.Key / 100000, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "" );
+					if( Diag2 && (nIter <= 2 || bIntroMode) ) Console.WriteLine( "    inv:     move {0}@{1} to {2}{7} (key {3}): wrong round {4} of {5}{6}", Ord[kv.Value[0]], kv.Value[0], kv.Value[1], kv.Key / 100000, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "", kv.Value[2] == 1 ? " rebuilt" : "" );
+					if( kv.Value[2] == 1 && (Rn.Solved || Rn.Bad > Cur.Bad) ) IntroMoves++;
 					if( Rn.Solved || Rn.Bad > Cur.Bad ) {
 						Ord = New; Rot = NewRot; Cur = Rn; T = null;
 						bMoved = true;

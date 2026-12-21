@@ -90,6 +90,12 @@ namespace Unpasm {
 			return L;
 		}
 
+#if LMTOOLS
+		public static int[] SplitTest;
+		public static bool SplitDone;
+		public static int[] MoveTest;
+		public static int KongGroupCount( ApeFile f ) { return f.Segments.Sum( Seg => _KongMtls( Seg ).Count ); }
+#endif
 		static bool _ZeroArea( Corner a, Corner b, Corner c ) {
 			Func<Corner, Corner, bool> Short = ( p, q ) => { double x = F( p.X - q.X ), y = F( p.Y - q.Y ), z = F( p.Z - q.Z ); return F( x * x + y * y + z * z ) < 0.00000001f; };
 			return Short( a, b ) || Short( b, c ) || Short( c, a );
@@ -101,6 +107,7 @@ namespace Unpasm {
 			sWhy = null;
 			List<Tri> Tris = new List<Tri>();
 			List<Corner> All = new List<Corner>();
+			List<List<Tri>> Groups = new List<List<Tri>>();
 			for( int s = 0; s < f.Segments.Count; s++ ) {
 				ApeSegment Seg = f.Segments[s];
 				// (one bone for the whole segment, or none: one kong segment)
@@ -139,9 +146,29 @@ namespace Unpasm {
 							Own.Add( new Tri { C = new[] { Dup( o[1] ), Dup( o[0] ), Dup( o[2] ) }, HasLM = bHasLM, Written = bWritten } );
 						}
 					}
-					Tris.AddRange( Own );
+					Groups.Add( Own );
 				}
 			}
+#if LMTOOLS
+			// (lmuvsplit's test: the last triangles of kong material SplitTest[0] from SplitTest[1] on walked after material SplitTest[2],
+			// as a kong material of its own would be (one the compiled mesh merged by the lightmap flags, MLMesh::AddMaterial)...)
+			SplitDone = false;
+			if( SplitTest != null && SplitTest[0] < Groups.Count && SplitTest[2] < Groups.Count && SplitTest[1] < Groups[SplitTest[0]].Count ) {
+				List<Tri> g = Groups[SplitTest[0]], Tail = g.GetRange( SplitTest[1], g.Count - SplitTest[1] );
+				g.RemoveRange( SplitTest[1], g.Count - SplitTest[1] );
+				Groups.Insert( SplitTest[2] + 1, Tail );
+				SplitDone = true;
+			}
+			// (lmuvmove's test: triangle MoveTest[1] of kong material MoveTest[0] moved to place MoveTest[2] in it...)
+			if( MoveTest != null && MoveTest[0] < Groups.Count && MoveTest[1] < Groups[MoveTest[0]].Count && MoveTest[2] < Groups[MoveTest[0]].Count ) {
+				List<Tri> g = Groups[MoveTest[0]];
+				Tri t = g[MoveTest[1]];
+				g.RemoveAt( MoveTest[1] );
+				g.Insert( MoveTest[2], t );
+				SplitDone = true;
+			}
+#endif
+			foreach( List<Tri> g in Groups ) Tris.AddRange( g );
 			foreach( Tri t in Tris ) All.AddRange( t.C );
 			if( Tris.Count == 0 ) return All;
 			_Bounds( Tris );
@@ -505,6 +532,13 @@ namespace Unpasm {
 				if( h < 6 ) { float fS = F( 6.0 / h ); for( int a = 0; a < 3; a++ ) v1[a] = F( (double)v1[a] * fS ); h = 6; }
 				int x, y;
 				if( !_AllocBlock( anAlloc, w, h, out x, out y, nW, nH ) ) return false;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_LMUVCLUST" ) != null ) {
+					int nTris = 0; for( Tri t = Head; t != null; t = t.Next ) nTris++;
+					List<string> Mem = new List<string>(); for( Tri t = Head; t != null; t = t.Next ) Mem.Add( Tris.IndexOf( t ) + "[" + string.Join( ";", t.C.Select( c => c.X.ToString( "R" ) + "," + c.Y.ToString( "R" ) + "," + c.Z.ToString( "R" ) ) ) + "]e" + string.Join( ",", t.Edge.Select( q => q == null ? "-" : Tris.IndexOf( q ).ToString() ) ) );
+					Console.WriteLine( "    lmcluster: map {0}x{1} head tri {2} axis {6}: {7} tris, block {8}x{9} at {10},{11}: {12}", nW, nH, Tris.IndexOf( Head ), 0, 0, 0, nAxis, nTris, w, h, x, y, string.Join( " ", Mem ) );
+				}
+#endif
 				for( Tri t = Head; t != null; t = t.Next ) {
 					foreach( Corner c in t.C ) {
 						c.Min = mn; c.V0 = v0; c.V1 = v1; c.PX = x; c.PY = y; c.NW = nW; c.NH = nH;

@@ -879,13 +879,17 @@ namespace Unpasm {
 					return 0;
 				}
 				case "vtx": {
-					// One VB vertex at full precision: vtx <mst> <mesh> <vb> <index>...
+					// VB vertices at full precision, every UV set: vtx <mst> <mesh> <vb> <index>...
 					using( Mst Master = new Mst( asArgs[1] ) ) {
 						XbMesh Mesh = XbMesh.Read( Master, Master.Find( asArgs[2] + ".ape" ) );
-						XbMesh.Vertex x = Mesh.GetVertex( int.Parse( asArgs[3] ), int.Parse( asArgs[4] ) );
-						double fLen = Math.Sqrt( x.Norm.X * x.Norm.X + x.Norm.Y * x.Norm.Y + x.Norm.Z * x.Norm.Z );
-						Console.WriteLine( "pos {0:R} {1:R} {2:R}  norm {3:R} {4:R} {5:R} (length {6:R})  uv {7:R} {8:R}  color {9:x8}",
-							x.Pos.X, x.Pos.Y, x.Pos.Z, x.Norm.X, x.Norm.Y, x.Norm.Z, fLen, x.U[0], x.V[0], x.ARGB );
+						for( int nArg = 4; nArg < asArgs.Length; nArg++ ) {
+							XbMesh.Vertex x = Mesh.GetVertex( int.Parse( asArgs[3] ), int.Parse( asArgs[nArg] ) );
+							double fLen = Math.Sqrt( x.Norm.X * x.Norm.X + x.Norm.Y * x.Norm.Y + x.Norm.Z * x.Norm.Z );
+							Console.WriteLine( "{10}: pos {0:R} {1:R} {2:R}  norm {3:R} {4:R} {5:R} (length {6:R})  uv {7:R} {8:R}  color {9:x8}{11}",
+								x.Pos.X, x.Pos.Y, x.Pos.Z, x.Norm.X, x.Norm.Y, x.Norm.Z, fLen, x.U[0], x.V[0], x.ARGB, asArgs[nArg],
+								string.Concat( Enumerable.Range( 1, Mesh.VBs[int.Parse( asArgs[3] )].TCCount > 1 ? Mesh.VBs[int.Parse( asArgs[3] )].TCCount - 1 : 0 ).Select( k => "  uv" + k + " " + x.U[k].ToString( "R" ) + " " + x.V[k].ToString( "R" ) ) )
+								+ string.Concat( Enumerable.Range( 0, x.LMU.Length ).Select( k => "  lm" + k + " " + x.LMU[k].ToString( "R" ) + " " + x.LMV[k].ToString( "R" ) ) ) );
+						}
 					}
 					return 0;
 				}

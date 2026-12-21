@@ -57,6 +57,33 @@ namespace Unpasm {
 		// lmuvemu <APE folder> <folder of raw compiled .ape> [mesh...]: every mesh with lightmap UVs; each kong corner pasm writes
 		// (its bone-space position and first UV set found among the compiled vertices) against the compiled vertices' lightmap
 		// UVs; UNPASM_LMUVDIAG=1 lists the corners that differ...
+		// (right corners of one emulation against the compiled mesh; -1 when the split asked for does not exist)
+		static int _Score( ApeFile f0, XbMesh m, bool bDiag ) {
+			ApeFile f = f0;
+			string sWhy;
+			List<PasmLmUV.Corner> Corners = PasmLmUV.Emulate( f, out sWhy );
+			if( Corners == null ) return -1;
+			HashSet<string> Compiled = new HashSet<string>();
+			for( int b = 0; b < m.VBs.Count; b++ ) {
+				XbVB VB = m.VBs[b];
+				if( VB.LMOffset == 0 || VB.LMTCCount == 0 ) continue;
+				for( int i = 0; i < VB.VtxCount; i++ ) {
+					XbMesh.Vertex v = m.GetVertex( b, i );
+					Compiled.Add( _Key( v.Pos, v.U[0], v.V[0] ) + "|" + _Bits( v.LMU[0] ) + "," + _Bits( v.LMV[0] ) );
+				}
+			}
+			int nRight = 0;
+			foreach( PasmLmUV.Corner c in Corners ) {
+				if( !c.Written ) continue;
+				XbSeg Seg = m.Segs[c.Seg];
+				Vec3 p = new Vec3( c.X, c.Y, c.Z );
+				if( Seg.BoneMtxCount >= 1 && Seg.BoneMtxIndex[0] < m.Bones.Count ) p = Decompile.PasmToBone( m.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p );
+				ApeVert av = f.Segments[c.Seg].Verts[c.Vert];
+				if( Compiled.Contains( _Key( p, av.U[0], av.V[0] ) + "|" + _Bits( c.U ) + "," + _Bits( c.V ) ) ) nRight++;
+			}
+			return nRight;
+		}
+
 		public static int Run( string[] asArgs ) {
 			bool bDiag = Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null;
 			int nMeshes = 0, nWhole = 0, nSkipped = 0;
@@ -70,6 +97,48 @@ namespace Unpasm {
 				if( !m.VBs.Exists( vb => vb.LMOffset != 0 && vb.LMTCCount > 0 ) ) continue;
 				ApeFile f = ApeFile.Read( File.ReadAllBytes( sApe ) );
 				string sWhy;
+				// (UNPASM_LMUVSPLIT=1: every kong material's tail from each triangle on walked after each later material, PasmLmUV.SplitTest;
+				// the splits that put more corners right than none are listed...)
+				if( Environment.GetEnvironmentVariable( "UNPASM_LMUVSPLIT" ) != null ) {
+					PasmLmUV.SplitTest = null;
+					int nBase = _Score( f, m, false );
+					int nGroups = PasmLmUV.KongGroupCount( f );
+					List<string> Out = new List<string>();
+					for( int g = 0; g < nGroups; g++ ) for( int k = 1; k < 400; k++ ) for( int p = g; p < nGroups; p++ ) {
+						PasmLmUV.SplitTest = new[] { g, k, p };
+						int n = _Score( f, m, false );
+						if( n < 0 || !PasmLmUV.SplitDone ) break;
+						if( n > nBase ) Out.Add( string.Format( "    split: material {0} from {1} after {2}: {3} right (none: {4})", g, k, p, n, nBase ) );
+					}
+					PasmLmUV.SplitTest = null;
+					foreach( string sL in Out ) Console.WriteLine( sL );
+					Console.WriteLine( "  {0}: {1} splits better than none ({2} right)", sName, Out.Count, nBase );
+					continue;
+				}
+				// (UNPASM_LMUVMOVE=1: every triangle of every kong material moved to every other place in it, PasmLmUV.MoveTest; the
+				// moves that put more corners right than none are listed...)
+				if( Environment.GetEnvironmentVariable( "UNPASM_LMUVMOVE" ) != null ) {
+					PasmLmUV.MoveTest = null;
+					int nBase = _Score( f, m, false );
+					int nGroups = PasmLmUV.KongGroupCount( f );
+					List<string> Out = new List<string>();
+					for( int g = 0; g < nGroups; g++ ) for( int i = 0; i < 400; i++ ) {
+						bool bAny = false;
+						for( int j = 0; j < 400; j++ ) {
+							if( j == i ) continue;
+							PasmLmUV.MoveTest = new[] { g, i, j };
+							int n = _Score( f, m, false );
+							if( !PasmLmUV.SplitDone ) break;
+							bAny = true;
+							if( n > nBase ) Out.Add( string.Format( "    move: material {0} triangle {1} to {2}: {3} right (none: {4})", g, i, j, n, nBase ) );
+						}
+						if( !bAny && i > 0 ) break;
+					}
+					PasmLmUV.MoveTest = null;
+					foreach( string sL in Out ) Console.WriteLine( sL );
+					Console.WriteLine( "  {0}: {1} moves better than none ({2} right)", sName, Out.Count, nBase );
+					continue;
+				}
 				List<PasmLmUV.Corner> Corners = PasmLmUV.Emulate( f, out sWhy );
 				if( Corners == null || f.Segments.Count != m.Segs.Count ) {
 					nSkipped++;
@@ -118,6 +187,24 @@ namespace Unpasm {
 						float[] best = L.OrderBy( a => Math.Abs( _Steps( a[0], c.U ) ) + Math.Abs( _Steps( a[1], c.V ) ) ).First();
 						Console.WriteLine( "    seg {0} vert {1} ({2:R} {3:R} {4:R}): emulated {5:R} {6:R}, compiled {7:R} {8:R} (steps {9} {10})", c.Seg, c.Vert, c.X, c.Y, c.Z, c.U, c.V, best[0], best[1], _Steps( c.U, best[0] ), _Steps( c.V, best[1] ) );
 					}
+				}
+				// (UNPASM_LMUVCLUST: each cluster, by its block, in the order allocated (its corners' order), with its corners right)
+				if( Environment.GetEnvironmentVariable( "UNPASM_LMUVCLUST" ) != null ) {
+					List<string> Order = new List<string>();
+					Dictionary<string, int[]> Count = new Dictionary<string, int[]>();
+					for( int k = 0; k < Corners.Count; k++ ) {
+						PasmLmUV.Corner c = Corners[k];
+						string sB = c.PX + "," + c.PY;
+						int[] a;
+						if( !Count.TryGetValue( sB, out a ) ) { Count[sB] = a = new int[3]; Order.Add( sB ); a[2] = k / 3; }
+						a[0]++;
+						XbSeg Seg = m.Segs[c.Seg];
+						Vec3 p = new Vec3( c.X, c.Y, c.Z );
+						if( Seg.BoneMtxCount >= 1 && Seg.BoneMtxIndex[0] < m.Bones.Count ) p = Decompile.PasmToBone( m.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p );
+						ApeVert av = f.Segments[c.Seg].Verts[c.Vert];
+						if( Compiled.ContainsKey( _Key( p, av.U[0], av.V[0] ) + "|" + _Bits( c.U ) + "," + _Bits( c.V ) ) ) a[1]++;
+					}
+					foreach( string sB in Order ) Console.WriteLine( "    block at {0}: first tri {1}, corners {2}, right {3}", sB, Count[sB][2], Count[sB][0], Count[sB][1] );
 				}
 				int nVtxRight = Compiled.Where( kv => Seen.Contains( kv.Key ) ).Sum( kv => kv.Value );
 				nMeshes++;

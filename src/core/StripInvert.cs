@@ -70,26 +70,44 @@ namespace Unpasm {
 		}
 
 		// A valid order: the vertices from Lo up first used in index order, and the collision packets' orders kept.  A face
-		// free to turn that brings in two or three is turned so that they come in order...
+		// free to turn that brings in two or three is turned so that they come in order.  (The vertices from Lo up a valid
+		// beginning has brought in are just those under the next one, so a vertex is in where it is under nNext; each packet's
+		// last place is kept by a number a packet, stamped a call)...
 		int[] _Seen;
 		int _nSeen;
-		Dictionary<int, int> _Last = new Dictionary<int, int>();
+		int[][] _PkInfo;
+		int[] _PkIdx, _PkLast, _PkStamp;
+		int _nPkStamp;
 		bool _Valid( int[] Ord, int[] Rot ) {
-			_nSeen++;
 			Sim.Scan += N;
+			if( _PkInfo != Info ) {
+				_PkInfo = Info;
+				_PkIdx = new int[N];
+				Dictionary<int, int> Idx = new Dictionary<int, int>();
+				for( int id = 0; id < N; id++ ) {
+					_PkIdx[id] = -1;
+					if( Info[id] == null ) continue;
+					int n;
+					if( !Idx.TryGetValue( Info[id][0], out n ) ) Idx[Info[id][0]] = n = Idx.Count;
+					_PkIdx[id] = n;
+				}
+				_PkLast = new int[Idx.Count];
+				_PkStamp = new int[Idx.Count];
+			}
+			_nPkStamp++;
 			int nNext = Lo;
-			_Last.Clear();
 			for( int i = 0; i < N; i++ ) {
 				int id = Ord[i];
 				int[] f = F0[id];
-				int[] Inf = Info[id];
-				if( Inf != null ) {
-					int nLast;
-					if( _Last.TryGetValue( Inf[0], out nLast ) && Inf[1] < nLast ) return false;
-					_Last[Inf[0]] = Inf[1];
+				int pk = _PkIdx[id];
+				if( pk >= 0 ) {
+					int nAt = Info[id][1];
+					if( _PkStamp[pk] == _nPkStamp && nAt < _PkLast[pk] ) return false;
+					_PkStamp[pk] = _nPkStamp;
+					_PkLast[pk] = nAt;
 				}
 				int nNew = 0;
-				for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && _Seen[f[k]] != _nSeen ) nNew++;
+				for( int k = 0; k < 3; k++ ) if( f[k] >= nNext ) nNew++;
 				if( nNew == 0 ) continue;
 				int r = Rot[id];
 				bool bOK = false;
@@ -98,7 +116,7 @@ namespace Unpasm {
 					bOK = true;
 					for( int k = 0; k < 3; k++ ) {
 						int v = f[(r + k) % 3];
-						if( v >= Lo && _Seen[v] != _nSeen ) { if( v != n ) { bOK = false; break; } n++; }
+						if( v >= nNext ) { if( v != n ) { bOK = false; break; } n++; }
 					}
 					if( bOK ) break;
 					if( RotFix[id] >= 0 ) return false;
@@ -106,7 +124,6 @@ namespace Unpasm {
 				}
 				if( !bOK ) return false;
 				Rot[id] = r;
-				for( int k = 0; k < 3; k++ ) if( f[k] >= Lo ) _Seen[f[k]] = _nSeen;
 				nNext += nNew;
 			}
 			return true;

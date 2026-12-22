@@ -2505,7 +2505,7 @@ namespace Unpasm {
 #else
 		static bool _JointDiag = false;
 #endif
-		public static int MtlJointStates = 20000, MtlJointSolved, MtlJointLeft, MtlJointLegs = 2, MtlJointLegMul = 4;
+		public static int MtlJointStates = 20000, MtlJointSolved, MtlJointLeft, MtlJointLegs = 0, MtlJointLegMul = 4;
 		static int s_nWalkLegal;
 		static bool s_bCollectOnly;
 		static void _MaterialJointPass( XbMesh Mesh ) {

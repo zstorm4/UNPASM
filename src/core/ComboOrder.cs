@@ -357,7 +357,7 @@ namespace Unpasm {
 						}
 					}
 					sNote += string.Format( "{0}{1} changes, {2} sums right, {3} of {4} legal, {5} kept", nRound > 0 ? "; " : "", G.Count, nHit, nLegal, nChecked, L.Found.Count );
-					if( anNext == null || G.Count == 0 ) break;
+					if( anNext == null || G.Count == 0 || G.Count > 5000 ) break;		// (a list this free has combinations enough from one order: gf_shield02, 40 minutes)
 					anBase = anNext;
 				}
 			} );

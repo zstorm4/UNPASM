@@ -37,6 +37,7 @@
 // 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
 //                      and for one that gives the material's average position (its Sum) and the segment's sphere centre (_SegmentSum).
 // 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
+// 12/22/26 3DS port    A mesh from its saved order (MeshOrders.cs), with nothing searched (_bPlain, PlainMesh, PlainRight).
 // 12/21/26 unpasm      Segment 0's model-space positions chosen to give the lightmap UVs pasm makes from them (PasmLmUV.cs, --nolmuvfit).
 //////////////////////////////////////////////////////////////////////////////////////
 
@@ -641,7 +642,63 @@ namespace Unpasm {
 			return c;
 		}
 
+		// (from its saved order when there is one that is right for it, MeshOrders.cs; else searched)
 		public static ApeFile Mesh( XbMesh Mesh, out string sAid ) {
+			return MeshOrders.Replay( Mesh, out sAid ) ?? _MeshOf( Mesh, out sAid );
+		}
+
+		// The mesh with nothing searched: every display list in its compiled order, the positions and normals by the plain
+		// transform.  What the saved orders are the difference from (MeshOrders.cs); PlainDone() after it...
+		static bool _bPlain;
+		class _PlainList { public XbCluster C; public List<uint[]> Tris; }		// (a display list's triangles as .ape vertices, in Triangles( C )'s order)
+		static List<_PlainList> _PlainLists = new List<_PlainList>();
+		public static ApeFile PlainMesh( XbMesh Mesh, out string sAid ) {
+			PlainDone();
+			int[] an = { ColorNudges, OrphansUncovered, FlipsWritten, FlipsLeft, FacesKeptApart, CopiesWritten };
+			_bPlain = true;
+			try {
+				return _MeshOf( Mesh, out sAid );
+			} finally {
+				_bPlain = false;
+				ColorNudges = an[0]; OrphansUncovered = an[1]; FlipsWritten = an[2]; FlipsLeft = an[3]; FacesKeptApart = an[4]; CopiesWritten = an[5];
+			}
+		}
+		public static int PlainLists { get { return _PlainLists.Count; } }
+		public static void PlainDone() {
+			_PlainLists.Clear();
+			_SegCtxs.Clear();
+			_FitSegs.Clear();
+			_FinalOrder.Clear();
+		}
+		// What is right in f, the plain mesh with an order put in: the display lists the stripper draws as compiled, the
+		// materials whose average position comes out as compiled, the spheres (each segment's, the header's)...
+		public static int[] PlainRight( XbMesh Mesh, ApeFile f ) {
+			int nLists = 0;
+			_FinalOrder.Clear();
+			if( f.Segments.Count == Mesh.Segs.Count ) {
+				foreach( _PlainList L in _PlainLists ) {
+					List<int[]> VBTris = Mesh.Triangles( L.C );
+					Dictionary<uint, int> ToVB = new Dictionary<uint, int>();
+					for( int t = 0; t < VBTris.Count; t++ ) for( int k = 0; k < 3; k++ ) ToVB[L.Tris[t][k]] = VBTris[t][k];
+					Func<IEnumerable<uint[]>, string> Key = T => string.Join( ";", T.Select( t => string.Join( ",", t.OrderBy( n => n ) ) ).OrderBy( x => x, StringComparer.Ordinal ) );
+					string sKey = Key( L.Tris );
+					ApeSegment g = f.Segments[L.C.Seg];
+					foreach( ApeMaterial m in g.Materials ) {
+						if( m.NumIndices != VBTris.Count * 3 ) continue;
+						List<uint[]> T = MeshOrders.TrisOf( g, m );
+						if( Key( T ) != sKey ) continue;
+						List<int[]> P = T.Select( t => t.Select( n => ToVB[n] ).ToArray() ).ToList();
+						if( StripOrder.DrawsAs( P, VBTris.Take( L.C.ListTriCount ).ToList(), VBTris.Skip( L.C.ListTriCount ).ToList() ) ) nLists++;
+						_FinalOrder[L.C] = P;
+						break;
+					}
+				}
+			}
+			int nMtls = Mesh.Materials.Count( m => m.Clusters.Count > 0 && _MtlSumRight( Mesh, m, null, null ) == 1 );
+			return new[] { nLists, nMtls, SphereFit.RightSpheres( Mesh, _FitSegs ) };
+		}
+
+		static ApeFile _MeshOf( XbMesh Mesh, out string sAid ) {
 			ApeFile f = new ApeFile();
 			f.Name = Mesh.Name;
 			f.WorldFile = 0;
@@ -663,7 +720,7 @@ namespace Unpasm {
 			foreach( XbLight x in Mesh.Lights ) {
 				f.Lights.Add( Light( x, x.ParentBone >= 0 && x.ParentBone < Mesh.Bones.Count ? Mesh.Bones[x.ParentBone].Name : "", true ) );
 			}
-			_BoxSides( Mesh );
+			if( !_bPlain ) _BoxSides( Mesh );
 			_bObjectMesh = true;
 			int nCollLOD;
 #if LMTOOLS
@@ -678,6 +735,11 @@ namespace Unpasm {
 			_afBoxCur = null;
 			_SegBoxCur.Clear();
 			_NoDrawPackets.Clear();
+			if( _bPlain ) {
+				int[] anPlain = BoneOrder.Solve( Mesh );
+				if( anPlain != null ) BoneOrder.Apply( f, anPlain );
+				return f;
+			}
 #if LMTOOLS
 			_ResumeRest( Mesh, f );
 			if( _ResumeApe == null )
@@ -1469,7 +1531,7 @@ namespace Unpasm {
 				}
 
 				// The drawn materials in the order the art's segment had them (SegMtlOrder)...
-				if( SegMtlOrder && (s > 0 || SegMtlOrderLOD) && !KeepLightMaps && !Mesh.GameCube && Ape.Materials.Count > 1 ) _SegMaterialOrder( Mesh, s, Ape, VertMap, UnitMtl, PrevSegVerts );
+				if( SegMtlOrder && !_bPlain && (s > 0 || SegMtlOrderLOD) && !KeepLightMaps && !Mesh.GameCube && Ape.Materials.Count > 1 ) _SegMaterialOrder( Mesh, s, Ape, VertMap, UnitMtl, PrevSegVerts );
 
 				// Collision-only triangles (no render triangle on the same corners): materials that aren't drawn
 				// (APE_MAT_FLAGS_NO_DRAW), wound back the way the art had them (collision winds the other way)...
@@ -1795,8 +1857,8 @@ namespace Unpasm {
 #if LMTOOLS
 				if( _ResumeApe == null )
 #endif
-				if( SumOrder && (Redos.Count > 0 || (NoDrawAlone && NoDrawSegSum)) && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
-				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
+				if( SumOrder && !_bPlain && (Redos.Count > 0 || (NoDrawAlone && NoDrawSegSum)) && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
+				if( SumNudge && !_bPlain && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
 				if( Ape.Materials.Count > 0 && !KeepLightMaps && Mesh.Bones.Count > 0 && !Mesh.GameCube ) _FitSegs.Add( new KeyValuePair<int, ApeSegment>( s, Ape ) );
 				if( SumOrder && MultiSum && Redos.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _SegCtxs.Add( new _SegCtx { Seg = s, Ape = Ape, Redos = Redos } );
 				if( Ape.Materials.Count > 0 ) {
@@ -3914,6 +3976,7 @@ namespace Unpasm {
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
+			if( _bPlain ) { _PlainLists.Add( new _PlainList { C = Cluster, Tris = Tris.Select( t => (uint[])t.Clone() ).ToList() } ); return false; }
 			if( abFlip == null ) abFlip = new bool[Tris.Count];
 #if LMTOOLS
 			// (UNPASM_ONLYCLUSTER=<list start>[,...]: only those display lists are searched: to try one list alone)
@@ -5162,8 +5225,8 @@ namespace Unpasm {
 			ApeVert v = new ApeVert();
 			if( bRigid && nSegBone >= 0 ) {
 				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
-				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
-				if( BoxSnap && !Mesh.GameCube ) v.Pos = _SnapToBox( Mesh, Mesh.Bones[nSegBone].ModelToBone, x.Pos, v.Pos, Mesh.Segs.IndexOf( Seg ) );
+				v.Pos = _bPlain ? _Xform( m, x.Pos ) : _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
+				if( !_bPlain && BoxSnap && !Mesh.GameCube ) v.Pos = _SnapToBox( Mesh, Mesh.Bones[nSegBone].ModelToBone, x.Pos, v.Pos, Mesh.Segs.IndexOf( Seg ) );
 				v.Norm = _Rotate( m, x.Norm );
 				// Unit again: the Max exporter normalized every normal (DoExport.cpp FNormalize), and a bone matrix with a
 				// little scale in it lengthens it here, which pasm keeps (gocff_asmbl's 1.000122: vertices it then
@@ -5174,7 +5237,7 @@ namespace Unpasm {
 				}
 				// ...and the one pasm brings back to exactly the compiled normal, where there is one (PasmNormal.cs: its
 				// rsqrtss steps sit right where a unit normal lands, so the last bit decides 1.00000 or 1.00024 long)...
-				if( ExactNormals && !Mesh.GameCube && fLen > 0 ) {
+				if( ExactNormals && !_bPlain && !Mesh.GameCube && fLen > 0 ) {
 					if( _NormRowsMesh != Mesh || _nNormRowsBone != nSegBone ) {
 						_NormRowsMesh = Mesh; _nNormRowsBone = nSegBone;
 						_aNormRows = PasmNormal.Rows( m );

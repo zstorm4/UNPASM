@@ -17,6 +17,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/11/26 unpasm      Created: the recovered data moved to its own repository.
 // 12/17/26 unpasm      The Animations folder (the animations' saved search results) taken when the repository has one.
+// 12/22/26 3DS port    The Meshes folder (the meshes' solved orders) the same.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -33,7 +34,7 @@ namespace Unpasm {
 		public const string BRANCH = "main";
 		const string STAMP = "download.txt";				// (in the data folder: the commit held, and when it was fetched)
 		static readonly string[] PARTS = { "Worlds", "Tables" };	// (the repository's folders that unpasm reads)
-		static readonly string[] OPTIONAL_PARTS = { "Animations" };	// (and those it reads when the repository has them: AnimHints.cs)
+		static readonly string[] OPTIONAL_PARTS = { "Animations", "Meshes" };	// (and those it reads when the repository has them: AnimHints.cs, MeshOrders.cs)
 
 		// The newest data into DataFiles.Root, when it isn't there already. Returns a line for the screen and the log...
 		public static string Update( bool bForce ) {

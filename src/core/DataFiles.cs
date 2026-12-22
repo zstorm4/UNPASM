@@ -16,6 +16,7 @@
 // 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (_LmPass, _LmTexel, _StandIns).
 // 12/11/26 unpasm      One copy for unpasm and lmtools: lmtools' paths (LMTOOLS) as the development tool's; Blender's layout.
 // 12/17/26 unpasm      Animations: the folder of the animations' saved search results.
+// 12/22/26 3DS port    Meshes: the folder of the object meshes' solved orders (lmtools: meshes --orders <folder>).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -59,6 +60,8 @@ namespace Unpasm {
 		public static string ScriptIncludes { get { return Path.Combine( Root, "Script Includes" ); } }
 		// Animations\*.txt: the animations' saved search results (AnimHints.cs); the step works without them, slower...
 		public static string Animations { get { return Path.Combine( Root, "Animations" ); } }
+		// Meshes\<mesh>.txt: the object meshes' solved orders (MeshOrders.cs); the step works without them, in hours...
+		public static string Meshes { get { return Path.Combine( Root, "Meshes" ); } }
 		static string _Table( string sName, string sVariable ) { return Path.Combine( Root, "Tables", sName ); }
 #endif
 		// Tables\pasmlayout.csv: the folder of pasm's local folder each file goes to (OutLayout.cs)...

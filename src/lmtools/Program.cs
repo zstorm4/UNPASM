@@ -139,6 +139,7 @@ namespace Unpasm {
 					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
 					return n;
 				}
+				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
@@ -5133,7 +5134,8 @@ namespace Unpasm {
 				StripOrder.SumSolved, StripOrder.SumLeft, StripOrder.FromVBSearch, StripOrder.FromVBSearchColl, StripOrder.VBSearchLeft, StripOrder.VBSkeletonNone,
 				Decompile.SegSumSolved, Decompile.SegSumLeft,
 				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft, StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun, StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved,
-				SphereFit.Fitted, SphereFit.Left, SphereFit.MeshFitted, SphereFit.MeshLeft, SphereFit.BoxFitted, SphereFit.BoxLeft };
+				SphereFit.Fitted, SphereFit.Left, SphereFit.MeshFitted, SphereFit.MeshLeft, SphereFit.BoxFitted, SphereFit.BoxLeft,
+				MeshOrders.Used, MeshOrders.NotUsed };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -5151,6 +5153,7 @@ namespace Unpasm {
 			if( a.Length > 42 ) StripInvert.SweepSolved += a[42];
 			if( a.Length > 46 ) { SphereFit.Fitted += a[43]; SphereFit.Left += a[44]; SphereFit.MeshFitted += a[45]; SphereFit.MeshLeft += a[46]; }
 			if( a.Length > 48 ) { SphereFit.BoxFitted += a[47]; SphereFit.BoxLeft += a[48]; }
+			if( a.Length > 50 ) { MeshOrders.Used += a[49]; MeshOrders.NotUsed += a[50]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -5232,6 +5235,7 @@ namespace Unpasm {
 			string sClaimDir = null, sChildNo = null;
 			HashSet<string> Wanted = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			for( int i = 3; i < asArgs.Length; i++ ) {
+				if( asArgs[i] == "--orders" && i + 1 < asArgs.Length ) { MeshOrders.Folder = asArgs[++i]; continue; }		// (a folder "meshorders" wrote: each mesh with a file there put back, not searched: MeshOrders.cs)
 				if( asArgs[i] == "--nocollorder" ) { Decompile.CollOrder = false; continue; }		// (the triangle order without the collision data's: StripOrder.Refine)
 				if( asArgs[i] == "--noinvert" ) { Decompile.Invert = false; continue; }		// (the triangle order without StripInvert)
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
@@ -5575,6 +5579,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: lists with two same faces left by the search, searched again with their collision triangles exchanged where a round is wrong: {0} solved of {1} ({2} exchanges kept)", StripInvert.TwinSolved, StripInvert.TwinLists, StripInvert.TwinRelabels );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );
+			MeshOrders.PrintCounts();
 			return nFailed > 0 ? 2 : 0;
 		}
 

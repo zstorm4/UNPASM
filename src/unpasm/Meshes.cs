@@ -10,6 +10,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (meshes).
 // 12/10/26 unpasm      The meshes shared out among processes of this exe, one a core (Child, _RunChildren): the same files.
+// 12/22/26 3DS port    Each mesh from its saved order in the recovered data's Meshes folder, when it has one (MeshOrders.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -39,6 +40,8 @@ namespace Unpasm {
 		static int _Run( string sMst, string sOut, string sClaimDir, string sChildNo ) {
 			int nWritten = 0, nFailed = 0, nAids = 0, nStandIns = 0;
 			bool bGameCube = false;
+			// (the solved orders in the recovered data, when it has them: hours of search saved, the same files)
+			MeshOrders.Folder = Directory.Exists( DataFiles.Meshes ) ? DataFiles.Meshes : null;
 			using( Mst Master = new Mst( sMst ) ) {
 				bGameCube = Master.IsGameCube;
 				// Which worlds place each mesh (their mesh shapes: the objects compiled and lightmapped with the level)...
@@ -211,6 +214,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: strip triangles drawn flipped from the art's winding: {0} written the art's way, {1} left out of collision", Decompile.FlipsWritten, Decompile.FlipsLeft );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );
+			MeshOrders.PrintCounts();
 			return nFailed > 0 ? 2 : 0;
 		}
 
@@ -218,13 +222,14 @@ namespace Unpasm {
 		static int[] _Counts() {
 			return new[] { Decompile.ExactMisses, Decompile.ExactWide, Decompile.ColorNudges, Decompile.OrphansUncovered, StripOrder.Solved, StripOrder.Already,
 				StripOrder.Unsolved, StripOrder.FromVB, StripOrder.FUSolved, StripOrder.FULeft, Decompile.FlipsWritten, Decompile.FlipsLeft,
-				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten };
+				StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart, Decompile.CopiesWritten, MeshOrders.Used, MeshOrders.NotUsed };
 		}
 		static void _AddCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
 			StripOrder.Solved += a[4]; StripOrder.Already += a[5]; StripOrder.Unsolved += a[6]; StripOrder.FromVB += a[7];
 			StripOrder.FUSolved += a[8]; StripOrder.FULeft += a[9]; Decompile.FlipsWritten += a[10]; Decompile.FlipsLeft += a[11];
 			StripOrder.WindingFixed += a[12]; StripOrder.WindingLeft += a[13]; Decompile.FacesKeptApart += a[14]; Decompile.CopiesWritten += a[15];
+			MeshOrders.Used += a[16]; MeshOrders.NotUsed += a[17];
 		}
 
 		// A mesh taken by this child, when no other process has it yet...

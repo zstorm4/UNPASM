@@ -18,6 +18,7 @@ https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files at runtime (
   Worlds\<world>.txt   one file for each of the 58 worlds: 44 campaign worlds and 14 multiplayer worlds (we01-we15)
   Tables\              the small tables the steps read (at the end of this file)
   Animations\          what the animations' 30 fps rebuild found (at the end of this file); optional
+  Meshes\              the object meshes' solved orders (at the end of this file); optional
   Script Includes\     the script include library (at the end of this file)
   README.txt           this file
 
@@ -388,6 +389,19 @@ A line is used only for an animation with those compiled bytes (the name is for 
 it is kept only when unpasm's port of pasm compiles it back to those bytes: a wrong line costs time, never a wrong
 file. Without this folder, or for an animation with no line, unpasm searches for a limited number of steps.
 Lines starting with # are comments. `lmtools mtx30 <mst> -hints <file>` writes the lines.
+
+Meshes\
+-------
+Meshes\<mesh>.txt: what the mesh step's searches found for that mesh (its triangles' order and first corners, its
+materials' order, and by how many float steps its positions and normals differ from the plain transform's), so that they
+are put back in seconds instead of searched for in hours. Numbers of triangles and steps only, no value of the master.
+  base   the SHA-1 of the mesh as unpasm decompiles it with no search: another master, or another unpasm, and the
+         file is not used
+  out    the SHA-1 of the .ape it gives
+  right  how many display lists, material averages and spheres come out as compiled (checked again each time)
+Where any of the three fails, or without this folder, unpasm searches the mesh as before.
+`lmtools meshorders <mst> <APE folder> <Meshes folder>` writes the files from a full run's output; src\core\MeshOrders.cs
+describes the lines.
 
 Script Includes\
 ----------------

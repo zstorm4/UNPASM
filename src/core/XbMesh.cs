@@ -274,9 +274,11 @@ namespace Unpasm {
 		public static XbMesh Read( Mst Master, MstEntry Entry ) {
 			XbMesh Mesh = Read( Master.Read( Entry ), Master.ApeVersion );
 			Mesh.GameCube = Master.IsGameCube;
+			Mesh.EntryName = Entry.Base;
 			return Mesh;
 		}
 
+		public string EntryName;	// (the master entry's; the name in the mesh itself can be empty)
 		public bool GameCube;	// from a GameCube master (GcMesh.cs): another stripper's strips, and buffers of unpasm's making
 		// The number that tells one compiled buffer from another: a GameCube one's vertices are in several here, its collision's
 		// in one of their own...

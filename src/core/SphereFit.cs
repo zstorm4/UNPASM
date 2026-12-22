@@ -33,13 +33,17 @@ namespace Unpasm {
 		public static int WideMax = 1024;		// (a segment left: each axis alone up to this many steps while the bone-space position holds; --nowidecands)
 		public static int WideVerts = 256;		// (...for segments of up to this many vertices: the search's time)
 		static bool s_bWide;
+		public static int CellSteps = 256;		// (a segment still left: positions along each of the bone's axes through the vertex's bone-space float, this many a side; 0: --nocellcands)
+		public static int CellVerts = 4096;		// (...for segments of up to this many vertices)
+		public static long CellSidePairs = 4000000;	// (...a segment's box sides at the values those give, where the two sides' values are no more than this many pairs: a side near zero takes thousands of its own steps to move the centre one: grdkkrunk00 seg 3)
+		static bool s_bCell;
 		public static int BoxInward = 4096;		// (header box: model-space steps in from a side tried for a vertex beyond it; 0: off)
 		public static long Exhaust = 3000000;			// (combinations tried one by one for a small segment)
 		public static int Tries = 60000;				// (moves of the search for the average)
 		public static bool PairMoves = true;			// (where single moves leave the sum, a second search moving two vertices at once every other try: --nopairmoves)
 		public static int BoxSideMax = 1024;		// (wide round: a segment's box sides tried as far as the candidates allow, up to this many steps; 4 as o20: --noboxfar)
 		public static int BoxSidePairs = 24;		// (...the nearest this many pairs of sides an axis)
-		public static int Fitted, Left, MeshFitted, MeshLeft;
+		public static int Fitted, Left, MeshFitted, MeshLeft, CellFitted;
 		// (a further test on a move: compiled segment, vertex, position; PasmLmUV.Allows keeps the lightmap UVs pasm makes from
 		// segment 0's positions as the master has them)
 		public static Func<int, int, float[], bool> Allow;
@@ -126,8 +130,68 @@ namespace Unpasm {
 					}
 				}
 			}
+			if( s_bCell ) _CellCands( g, i, L, Dist );
 			int[] anOrder = Enumerable.Range( 0, L.Count ).OrderBy( k => Dist[k] ).ToArray();
 			return g.Cand[i] = anOrder.Select( k => L[k] ).ToList();
+		}
+
+		// (cell, after the near and wide ones failed: a bone-space float is a cell of model space, one float step of each of
+		// the vertex's bone-space coordinates thick along the bone's axes.  Where the vertex is near the model's origin and far
+		// from its bone's, the model floats are much finer than the cell, and it holds many of them along the bone's axes, on
+		// a slant the single-axis moves miss wherever the bone is turned: gorrdrslat seg 3's furthest vertex, whose cell is
+		// two steps of the radius long.  Along each bone axis both ways, CellSteps positions a side over one step of that
+		// bone-space coordinate, each rounded to the model's floats (and its neighbours a step round where that misses the cell))
+		static void _CellCands( _Seg g, int i, List<float[]> L, List<int> Dist ) {
+			float[] p = g.P[i];
+			Mtx43 m = g.M2B;
+			// (the inverse of the rotation: column a is the model-space move that changes bone coordinate a alone)
+			double[,] A = { { m.Right.X, m.Up.X, m.Front.X }, { m.Right.Y, m.Up.Y, m.Front.Y }, { m.Right.Z, m.Up.Z, m.Front.Z } };
+			double fDet = A[0, 0] * (A[1, 1] * A[2, 2] - A[1, 2] * A[2, 1]) - A[0, 1] * (A[1, 0] * A[2, 2] - A[1, 2] * A[2, 0]) + A[0, 2] * (A[1, 0] * A[2, 1] - A[1, 1] * A[2, 0]);
+			if( Math.Abs( fDet ) < 1e-12 ) return;
+			double[,] Inv = new double[3, 3];
+			for( int r = 0; r < 3; r++ ) for( int c = 0; c < 3; c++ ) {
+				int r1 = (r + 1) % 3, r2 = (r + 2) % 3, c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+				Inv[c, r] = (A[r1, c1] * A[r2, c2] - A[r1, c2] * A[r2, c1]) / fDet;
+			}
+			HashSet<Tuple<float, float, float>> Seen = new HashSet<Tuple<float, float, float>>();
+			foreach( float[] q in L ) Seen.Add( Tuple.Create( q[0], q[1], q[2] ) );
+			float[] afBone = { g.Bone[i].X, g.Bone[i].Y, g.Bone[i].Z };
+			Func<float[], bool> Holds = q => {
+				Vec3 b = Decompile.PasmToBone( g.M2B, new Vec3( q[0], q[1], q[2] ) );
+				return b.X == g.Bone[i].X && b.Y == g.Bone[i].Y && b.Z == g.Bone[i].Z;
+			};
+			for( int a = 0; a < 3; a++ ) {
+				double fCell = _Ulp( afBone[a] );
+				for( int nSign = -1; nSign <= 1; nSign += 2 ) {
+					float[] Last = p;
+					for( int k = 1; k <= CellSteps; k++ ) {
+						double t = nSign * fCell * k / CellSteps;
+						float[] q0 = { (float)(p[0] + t * Inv[0, a]), (float)(p[1] + t * Inv[1, a]), (float)(p[2] + t * Inv[2, a]) };
+						if( q0[0] == Last[0] && q0[1] == Last[1] && q0[2] == Last[2] ) continue;
+						Last = q0;
+						float[] q = null;
+						if( Holds( q0 ) ) q = q0;
+						else {
+							for( int n = 0; n < 27 && q == null; n++ ) {
+								if( n == 13 ) continue;
+								float[] q1 = { _Step( q0[0], n % 3 - 1 ), _Step( q0[1], n / 3 % 3 - 1 ), _Step( q0[2], n / 9 - 1 ) };
+								if( Holds( q1 ) ) q = q1;
+							}
+						}
+						if( q == null ) continue;
+						bool bOK = true;
+						for( int j = 0; j < 3 && bOK; j++ ) {
+							if( q[j] < _afBoxMin[j] || q[j] > _afBoxMax[j] ) bOK = false;
+							if( (p[j] == _afBoxMin[j] || p[j] == _afBoxMax[j]) && q[j] != p[j] ) bOK = false;
+						}
+						if( !bOK ) continue;
+						if( !Seen.Add( Tuple.Create( q[0], q[1], q[2] ) ) ) continue;
+						if( _bMeshBound && _Rad( PasmSphere.Dist2( _cMesh, new Vec3( q[0], q[1], q[2] ) ) ) > _fMeshR ) continue;
+						if( Allow != null && !Allow( g.S, i, q ) ) continue;
+						L.Add( q ); Dist.Add( WideMax + Reach + k );
+					}
+				}
+			}
 		}
 
 		// How many of the spheres pasm makes from the positions as they stand come out as compiled: each written segment's, and
@@ -289,7 +353,29 @@ namespace Unpasm {
 					if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: big, box sides with the wide candidates: {2}", Mesh.Name, g.S, bDone ? "put right" : "left" );
 #endif
 				}
+				if( !bDone && CellSteps > 0 && g.Used.Length <= CellVerts ) {
+					// (again with the cell candidates: _CellCands)
+					g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length];
+					s_bWide = WideMax > Reach && g.Used.Length <= WideVerts;
+					s_bCell = true;
+					sHow = null;
+					if( _Average( g, W ) ) sHow = "average, cell";
+					else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); if( _Box( g, W, false ) ) sHow = "box, cell"; }
+					if( sHow == null && BoxSideMax > 4 ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); if( _Box( g, W, true ) ) sHow = "box, cell sides"; }
+					s_bWide = false; s_bCell = false;
+					g.Cand = new List<float[]>[g.P.Length];
+					bDone = false;
+					if( sHow != null ) {
+						PasmSphere.Segment( _Corners( g ), out c, out fR, out bBox );
+						bDone = c.X == W.Pos.X && c.Y == W.Pos.Y && c.Z == W.Pos.Z && fR == W.Radius;
+					}
+					if( bDone ) CellFitted++;
 #if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: cell candidates: {2}", Mesh.Name, g.S, bDone ? "put right (" + sHow + ")" : "left" );
+#endif
+				}
+#if LMTOOLS
+				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _RadiusDiag( Mesh, g, W ); }
 				if( !bDone && _bDiag && !bBox && g.Used.Length > WideVerts ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _Feasible( Mesh, g, W ); }
 #endif
 				if( !bDone ) { g.P = Was; Left++; continue; }
@@ -299,10 +385,33 @@ namespace Unpasm {
 		}
 
 #if LMTOOLS
+		// (diagnostic, an average segment left: the vertices furthest from the wanted centre, the radius each gives in steps
+		// from the wanted one, and the least and greatest its candidates give: near, wide, deep)
+		static void _RadiusDiag( XbMesh Mesh, _Seg g, Sphere W ) {
+			Func<float[], long> R = q => _Steps( _Rad( PasmSphere.Dist2( W.Pos, new Vec3( q[0], q[1], q[2] ) ) ), W.Radius );
+			int n = 0;
+			foreach( int i in g.Used.OrderByDescending( i => PasmSphere.Dist2( W.Pos, new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] ) ) ).Take( 8 ) ) {
+				g.Cand = new List<float[]>[g.P.Length];
+				s_bWide = false; List<float[]> A = _Cands( g, i );
+				g.Cand = new List<float[]>[g.P.Length];
+				s_bWide = true; List<float[]> B = _Cands( g, i ); s_bWide = false;
+				g.Cand = new List<float[]>[g.P.Length];
+				List<float[]> D = _DeepCands( g, i );
+				s_bCell = true; List<float[]> E = _Cands( g, i ); s_bCell = false;
+				g.Cand = new List<float[]>[g.P.Length];
+				Console.WriteLine( "    spherefit radius: {0} seg {1} vertex {2} ({3:R} {4:R} {5:R}) bone ({6:R} {7:R} {8:R}){9}: radius {10} steps; near {11} candidates {12}..{13}, wide {14} {15}..{16}, deep {17} {18}..{19}; cell {21} {22}..{23}; corners {20}",
+					Mesh.Name, g.S, i, g.P[i][0], g.P[i][1], g.P[i][2], g.Bone[i].X, g.Bone[i].Y, g.Bone[i].Z, g.Frozen[i] ? " frozen" : "", R( g.P[i] ),
+					A.Count, A.Min( R ), A.Max( R ), B.Count, B.Min( R ), B.Max( R ), D.Count, D.Min( R ), D.Max( R ), g.Seq.Count( x => x == i ), E.Count, E.Min( R ), E.Max( R ) );
+				n++;
+			}
+			Mtx43 m = g.M2B;
+			Console.WriteLine( "    spherefit radius: {0} seg {1} model to bone: right {2:R} {3:R} {4:R} up {5:R} {6:R} {7:R} front {8:R} {9:R} {10:R} pos {11:R} {12:R} {13:R}; mesh box {14:R} {15:R} {16:R} .. {17:R} {18:R} {19:R}", Mesh.Name, g.S,
+				m.Right.X, m.Right.Y, m.Right.Z, m.Up.X, m.Up.Y, m.Up.Z, m.Front.X, m.Front.Y, m.Front.Z, m.Pos.X, m.Pos.Y, m.Pos.Z, _afBoxMin[0], _afBoxMin[1], _afBoxMin[2], _afBoxMax[0], _afBoxMax[1], _afBoxMax[2] );
+		}
 		// (diagnostic, a big average segment left: per axis, the sums that give the centre, the sum now, and the least and
 		// greatest sums the vertices' candidates (near and wide) can reach, every corner moved with its vertex, summed exactly)
 		static void _Feasible( XbMesh Mesh, _Seg g, Sphere W ) {
-			s_bWide = true;
+			s_bWide = true; s_bCell = CellSteps > 0;
 			g.Cand = new List<float[]>[g.P.Length];
 			float fRcp = IntelSse.Rcp( (float)g.Seq.Length );
 			float[] afW = { W.Pos.X, W.Pos.Y, W.Pos.Z };
@@ -336,7 +445,7 @@ namespace Unpasm {
 					Mesh.Name, g.S, j, afW[j], (float)(fNow * fRcp), _Steps( (float)(fNow * fRcp), afW[j] ), fWantLo, fWantHi, bAny ? "" : " (none found)", fNow, fExact, fMin, fMax,
 					(fMin - fExact) / fUlpS, (fMax - fExact) / fUlpS, ((double)fWantLo - fNow) / fUlpS, ((double)fWantHi - fNow) / fUlpS, nFree, Uses.Count );
 			}
-			s_bWide = false;
+			s_bWide = false; s_bCell = false;
 			g.Cand = new List<float[]>[g.P.Length];
 		}
 #endif
@@ -734,7 +843,25 @@ namespace Unpasm {
 					long nLo0 = Math.Max( _Steps( fLoMin, afLo[j] ), -BoxSideMax ), nLo1 = Math.Min( _Steps( fLoMax, afLo[j] ), BoxSideMax );
 					long nHi0 = Math.Max( _Steps( fHiMin, afHi[j] ), -BoxSideMax ), nHi1 = Math.Min( _Steps( fHiMax, afHi[j] ), BoxSideMax );
 					List<float[]> Far = new List<float[]>();
-					for( long dLo = nLo0; dLo <= nLo1; dLo++ ) for( long dHi = nHi0; dHi <= nHi1; dHi++ ) {
+					// (cell: the sides at the values the candidates have, however many steps away: a vertex must be on each)
+					bool bVals = false;
+					if( s_bCell ) {
+						SortedSet<float> LoV = new SortedSet<float> { afLo[j] }, HiV = new SortedSet<float> { afHi[j] };
+						foreach( int i in g.Used ) {
+							if( g.Frozen[i] ) continue;
+							foreach( float[] q in _Cands( g, i ) ) { if( q[j] <= fLoMax ) LoV.Add( q[j] ); if( q[j] >= fHiMin ) HiV.Add( q[j] ); }
+						}
+						if( (long)LoV.Count * HiV.Count <= CellSidePairs ) {
+							bVals = true;
+							foreach( float fLo in LoV ) foreach( float fHi in HiV ) {
+								long dLo = _Steps( fLo, afLo[j] ), dHi = _Steps( fHi, afHi[j] );
+								if( fLo < _afBoxMin[j] || fHi > _afBoxMax[j] || fLo > fHi ) continue;
+								if( (afLo[j] == _afBoxMin[j] && dLo != 0) || (afHi[j] == _afBoxMax[j] && dHi != 0) ) continue;
+								if( (float)(fLo + (float)((float)(fHi - fLo) * 0.5f)) == afW[j] ) Far.Add( new[] { fLo, fHi, (float)(Math.Abs( dLo ) + Math.Abs( dHi )), (float)dLo, (float)dHi } );
+							}
+						}
+					}
+					if( !bVals ) for( long dLo = nLo0; dLo <= nLo1; dLo++ ) for( long dHi = nHi0; dHi <= nHi1; dHi++ ) {
 						float fLo = _Step( afLo[j], (int)dLo ), fHi = _Step( afHi[j], (int)dHi );
 						if( fLo < _afBoxMin[j] || fHi > _afBoxMax[j] || fLo > fHi ) continue;
 						if( (afLo[j] == _afBoxMin[j] && dLo != 0) || (afHi[j] == _afBoxMax[j] && dHi != 0) ) continue;

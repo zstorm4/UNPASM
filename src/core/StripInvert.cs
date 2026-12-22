@@ -1222,6 +1222,43 @@ namespace Unpasm {
 			return R;
 		}
 
+		// Twins by the output: where the order as it stands, run through the stripper whole, gives the compiled strips and the
+		// compiled list's faces corner for corner, the faces of the list are named by the places the stripper wrote them at (each
+		// keeps its collision triangle: the same faces in the same places); kept where the order is still valid and gets further...
+		bool _TwinByOutput( ref int[] Ord, ref int[] Rot, ref Res Cur, ref int nEvals ) {
+			int[] anFV = _FV( Ord, Rot );
+			Sim.Init( anFV, N, MaxVS );
+			while( Sim.Round() ) { }
+			Sim.Finish();
+			nEvals++;
+			if( Sim.OutStrips.Count != TStrips.Count || Sim.OutList.Count != NList ) return false;
+			for( int i = 0; i < TStrips.Count; i++ ) if( !Sim.OutStrips[i].SequenceEqual( TStrips[i] ) ) return false;
+			int[] OrdN = (int[])Ord.Clone(), RotN = (int[])Rot.Clone(), NameN = (int[])_TwName.Clone();
+			int[][] InfoN = (int[][])Info.Clone();
+			bool bAny = false;
+			for( int i = 0; i < NList; i++ ) {
+				int p = Sim.OutList[i];
+				if( anFV[p * 3] != FS[i][0] || anFV[p * 3 + 1] != FS[i][1] || anFV[p * 3 + 2] != FS[i][2] ) return false;
+				int nWas = Ord[p];
+				if( nWas >= NList ) return false;
+				if( nWas == i ) continue;
+				bAny = true;
+				OrdN[p] = i;
+				RotN[i] = 0;
+				InfoN[i] = Info[nWas];
+				NameN[i] = _TwName[nWas];
+			}
+			if( !bAny ) return false;
+			int[][] InfoO = Info;
+			Info = InfoN;
+			Res Rn = _Valid( OrdN, RotN ) ? _Eval( OrdN, RotN, true ) : null;
+			if( Rn != null ) nEvals++;
+			if( Rn == null || !Rn.Better( Cur ) ) { Info = InfoO; return false; }
+			Ord = OrdN; Rot = RotN; Cur = Rn; _TwName = NameN;
+			TwinRelabels++;
+			return true;
+		}
+
 		// Twins at a wrong round: each pair with a face not yet in a strip before it (those of the wrong round first, 48 at most) has
 		// its collision triangles exchanged and changes places in the order; the first exchange that gets the order further is
 		// kept and the pairs tried again.  Returns the exchanges kept...
@@ -1244,7 +1281,7 @@ namespace Unpasm {
 					int[] FixN = (int[])RotFix.Clone();
 					bool bFits = true;
 					foreach( int x in new[] { a, b } ) {
-						int nFix = Array.IndexOf( F0[x], InfoN[x][2] );
+						int nFix = InfoN[x] != null ? Array.IndexOf( F0[x], InfoN[x][2] ) : -1;
 						if( x < NList ) nFix = 0;		// (a list face is written as it went in)
 						FixN[x] = nFix;
 						if( nFix >= 0 && (x == a ? nRa : nRb) != nFix ) bFits = false;
@@ -1321,11 +1358,10 @@ namespace Unpasm {
 			}
 			int[] Rot = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
 			_Twins = new List<int[]>();
-			if( TwinRelabel && aInfo != null && !DupOwn ) {
-				// (faces with a collision triangle on the same corners the same way round, groups of up to 6: every pair)
+			if( TwinRelabel && !DupOwn ) {
+				// (faces on the same corners the same way round, groups of up to 6: every pair)
 				Dictionary<long, List<int>> ByKey = new Dictionary<long, List<int>>();
 				for( int id = 0; id < N; id++ ) {
-					if( Info[id] == null ) continue;
 					int[] f = F0[id];
 					int m = f[0] <= f[1] && f[0] <= f[2] ? 0 : f[1] <= f[2] ? 1 : 2;
 					long nKey = ((long)f[m] << 42) | ((long)f[(m + 1) % 3] << 21) | (long)f[(m + 2) % 3];
@@ -1495,6 +1531,13 @@ namespace Unpasm {
 				}
 				if( m_bTwin && _Twins.Count > 0 && _TwTried != Cur ) {
 					_TwTried = Cur;
+					if( _TwinByOutput( ref Ord, ref Rot, ref Cur, ref nEvals ) ) {
+						if( Diag ) Console.WriteLine( "    inv:   twins: named by the output: {0}", Cur.Solved ? "solved" : "round " + Cur.Bad + " of " + Cur.Rounds );
+						T = null;
+						Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
+						if( Cur.Solved ) break;
+						continue;
+					}
 					int nTw = _TwinTry( ref Ord, ref Rot, ref Cur, ref nEvals );
 					if( nTw > 0 ) {
 						T = null;

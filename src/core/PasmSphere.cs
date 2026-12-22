@@ -30,6 +30,7 @@ namespace Unpasm {
 		static int _EnvInt( string s, int nDefault ) { int n; return int.TryParse( Environment.GetEnvironmentVariable( s ), out n ) ? n : nDefault; }
 
 		public const float FUDGE = 1.001f;
+		public static bool UnroundedTie = true;
 
 		// fmath_Sqrt: rsqrtss, then rcpss...
 		public static float FastSqrt( float f ) { return IntelSse.Rcp( IntelSse.Rsqrt( f ) ); }
@@ -81,7 +82,13 @@ namespace Unpasm {
 			Box( Corners, out cBox, out fBox, out Min, out Max );
 			Centre = Average( Corners );
 			fRadius = AverageRadius( Corners, Centre );
-			bBox = fBox < fRadius;
+			// (pasm.exe 0x405A9D-0x405AB6: the box's radius against the average's still on the x87 stack, the square root
+			// times 1.001 not yet rounded to a float; differs from the rounded one on an exact tie only.  --nospheretie)
+			if( UnroundedTie ) {
+				float fMax = 0;
+				foreach( Vec3 p in Corners ) { float f = Dist2( Centre, p ); if( f > fMax ) fMax = f; }
+				bBox = (double)fBox < (double)(float)Math.Sqrt( (double)fMax ) * FUDGE;
+			} else bBox = fBox < fRadius;
 			if( bBox ) { Centre = cBox; fRadius = fBox; }
 		}
 

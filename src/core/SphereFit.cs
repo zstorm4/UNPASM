@@ -376,7 +376,7 @@ namespace Unpasm {
 				}
 #if LMTOOLS
 				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _RadiusDiag( Mesh, g, W ); }
-				if( !bDone && _bDiag && !bBox && g.Used.Length > WideVerts ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _Feasible( Mesh, g, W ); }
+				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _Feasible( Mesh, g, W ); }
 #endif
 				if( !bDone ) { g.P = Was; Left++; continue; }
 				Fitted++;

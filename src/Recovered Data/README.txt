@@ -279,6 +279,10 @@ These are applied after the decompile, in file order, each through ApeTris.Run.
       Corners 1 and 2 swapped and normals negated.
   #! apetris -drop <segment> <m> <t,...>
       Triangles removed.
+  #! apetris -step <segment> <m> <t> <corner> <x|y|z> <n>
+      That corner's vertex moved n floats along the axis (n < 0: toward minus), for every triangle on it: a corner
+      pasm's own cut left one float short of the others on a vis cell's plane, so that pasm files the sliver in the
+      next volume. None in the shipped files.
   #! apetris -vertrad <segment> <m> <t,...>
       Triangles moved into a *vertrad copy of the material, with black colours.
   #! apetris -nolmblockbox <segment> <m> x0 x1 z0 z1 [y0 y1]

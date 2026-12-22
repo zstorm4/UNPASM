@@ -1695,6 +1695,29 @@ namespace Unpasm {
 							// differently, every changed byte now retail's (their bound spheres: pasm grows them in triangle order)...
 							if( !T3.Any( t => _ZeroAreaTri( Ape.Verts, t ) ) && Longest( T3 ) < 0.25 * Longest( T ) ) T = T3;		// (squared lengths: under half as long)
 						}
+						// (A run that is flat four-cornered faces, four vertices each with one normal: the exporter's two triangles a face,
+						// 0 1 2 and 2 3 0.  grmrrata_00's 24 vertices are the six faces of a box kept in LOD 1, where pasm makes no
+						// collision of it: as 22 slivers they gave the segment 66 corners for the 36 its average position was made of...)
+						if( OrphanQuads && V.Count >= 4 && V.Count % 4 == 0 && T.Count == V.Count - 2 && V.Distinct().Count() == V.Count ) {
+							List<int[]> T4 = new List<int[]>();
+							bool bQuads = true;
+							for( int k = 0; k + 3 < V.Count && bQuads; k += 4 ) {
+								Vec3 N = Ape.Verts[V[k]].Norm, P = Ape.Verts[V[k]].Pos;
+								for( int j = 1; j < 4 && bQuads; j++ ) {
+									Vec3 Nj = Ape.Verts[V[k + j]].Norm, Pj = Ape.Verts[V[k + j]].Pos;
+									if( _Dist2( N, Nj ) > 1e-6 ) bQuads = false;
+									double fOff = (Pj.X - P.X) * (double)N.X + (Pj.Y - P.Y) * (double)N.Y + (Pj.Z - P.Z) * (double)N.Z;
+									if( Math.Abs( fOff ) > 1e-3 ) bQuads = false;
+								}
+								int[] tA = { V[k], V[k + 1], V[k + 2] }, tB = { V[k + 2], V[k + 3], V[k] };
+								if( _ZeroAreaTri( Ape.Verts, tA ) || _ZeroAreaTri( Ape.Verts, tB ) ) bQuads = false;
+								T4.Add( tA ); T4.Add( tB );
+							}
+							if( bQuads ) { T = T4; OrphanQuadRuns++; }
+#if LMTOOLS
+							if( bQuads && Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null ) Console.WriteLine( "  orphandiag: {0} seg {1}: a run of {2} vertices as {3} four-cornered faces", Mesh.Name, s, V.Count, V.Count / 4 );
+#endif
+						}
 						// pasm drops a triangle with an edge under 1e-4 as it loads the APE, before adding its vertices
 						// (ApeToKongFormat.cpp IsZeroAreaTri()), so a vertex in none that passes (a run of one or two,
 						// grdmrusty00's 1602-1603 and 1605) gets one of its own: with others of the run, else vertices
@@ -2826,6 +2849,8 @@ namespace Unpasm {
 		}
 		public static bool TwoSidedSegSum = true;
 		public static bool CollOnlyPlace = true;
+		public static bool OrphanQuads = true;		// (a run of vertices pasm kept without triangles that is flat four-cornered faces written as the exporter's two triangles a face: --noorphanquads...)
+		public static int OrphanQuadRuns;
 		public static bool CollOnlyFirst = true;		// (a drawn material's first vertex for an undrawn group's place: not one the group shares; --nocollonlyfirst...)
 		public static int CollOnlyPlaced, CollOnlySorted;
 		// A rigid segment's sphere centre is the sum of its corners' model-space positions, of which the mesh holds the bone-space

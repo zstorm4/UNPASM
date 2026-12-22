@@ -38,6 +38,7 @@ namespace Unpasm {
 		public static int ComboChecks = 1000;			// (combinations put to the stripper a round)
 		public static int ComboKeep = 256;				// (orders of one list kept for a search over several lists)
 		public static int ComboClimb = 1200000;			// (changes tried a climb, one after the other: --nocomboclimb)
+		public static int ComboSweeps = 2;				// (times through the lists, each on another seed)
 		public static int ComboClimbs = 16;				// (climbs a mesh at most, each way through the phases)
 		static int s_nClimbs;
 		public static int ComboTol = 6;					// (steps, over the three axes, a segment may be taken off for a material's sum where SphereFit then puts it right)
@@ -577,7 +578,7 @@ namespace Unpasm {
 			var Rs = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) && r.Mtl.NumIndices >= 36 ).Select( r => new KeyValuePair<_SegCtx, _Redo>( x, r ) ) ).OrderByDescending( q => q.Value.Mtl.NumIndices ).Take( ComboClimbLists ).ToList();
 			Dictionary<_SegCtx, uint[]> Was = Ctxs.ToDictionary( x => x, x => x.Ape.Indices.ToArray() );
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
-			for( int nSweep = 0; nSweep < 2; nSweep++ ) {
+			for( int nSweep = 0; nSweep < ComboSweeps; nSweep++ ) {
 				foreach( var kv in Rs ) {
 					_CList L = _MakeCList( Mesh, kv.Key, kv.Value );
 					if( L == null ) continue;
@@ -588,7 +589,7 @@ namespace Unpasm {
 					// (Near holds only orders nearer than any before)
 					int[] anO = L.Found.Count > 0 ? L.Found[0] : L.Near.Count > 0 ? L.Near[0].Value : null;
 					if( anO == null ) continue;
-					if( !_WriteCombo( Mesh, L, anO ) || (bSegNow && !_SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) { nSweep = 2; break; }
+					if( !_WriteCombo( Mesh, L, anO ) || (bSegNow && !_SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) { nSweep = ComboSweeps; break; }
 					if( _MtlSumRight( Mesh, m, null, null ) == 1 ) return true;
 				}
 			}
@@ -666,7 +667,7 @@ namespace Unpasm {
 						if( ComboClimb > 0 && !bDone ) {
 							Func<_CList, bool> OwnOff = l => l.M.Clusters.Count == 1 && _MtlSumRight( Mesh, l.M, null, null ) == 0;
 							_Redo[] aRedo = Ls.Where( l => l.N >= 12 && (bSeg || OwnOff( l )) ).OrderBy( l => OwnOff( l ) ? 0 : 1 ).ThenByDescending( l => l.N ).Select( l => l.R ).ToArray();
-							for( int nSweep = 0; nSweep < (bSeg ? 2 : 1) && !bDone; nSweep++ ) {
+							for( int nSweep = 0; nSweep < (bSeg ? ComboSweeps : 1) && !bDone; nSweep++ ) {
 								bool bMoved = false;
 								foreach( _Redo r in aRedo ) {
 									_CList L = _MakeCList( Mesh, x, r );
@@ -684,7 +685,7 @@ namespace Unpasm {
 									bMoved = true;
 									if( L.Found.Count > 0 && bSeg ) break;
 								}
-								if( !bMoved && nSweep > 0 ) break;
+								if( !bMoved ) continue;
 								bDone = bSeg ? _SegSumRight( Mesh, x.Seg, x.Ape ) : true;
 								if( bSeg && !bDone && Mesh.Bones.Count > 0 ) {
 									Vec3[][] PosNow = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();

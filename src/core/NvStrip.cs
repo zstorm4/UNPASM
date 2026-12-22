@@ -1051,7 +1051,13 @@ namespace Unpasm {
 					StripInvert.DupOwn = nPassD >= 2;
 					bool bGoodI;
 					string sNote;
-					List<int[]> RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
+					StripInvert.WideNow = true;
+					List<int[]> RI;
+					try {
+						RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
+					} finally {
+						StripInvert.WideNow = false;
+					}
 					StripInvert.DupOwn = false;
 					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
 					if( RI == null && nPassD == 0 && LateStart ) {

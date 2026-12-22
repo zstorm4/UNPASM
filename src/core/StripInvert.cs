@@ -21,6 +21,11 @@ namespace Unpasm {
 	class StripInvert {
 		public static int Tried, Found, NoOrder, SumFound, DragBad;
 		public static bool Diag, Diag2;
+#if LMTOOLS
+		static int s_nDiagIters = Environment.GetEnvironmentVariable( "UNPASM_INVDIAGITERS" ) != null ? int.Parse( Environment.GetEnvironmentVariable( "UNPASM_INVDIAGITERS" ) ) : 2;
+#else
+		const int s_nDiagIters = 2;
+#endif
 		public static int MaxMs = 20000, WalkTries = 6000;
 		// The search's time limit (MaxMs) is counted in work, not read off the clock, so a run on a busy machine gives the files
 		// a run on an idle one gives: a "millisecond" is WorkPerMs faces put into strips or set up by the stripper (StripSim.Work,
@@ -47,6 +52,12 @@ namespace Unpasm {
 		public static bool TwinRelabel = true;
 		public static int TwinRelabels, TwinLists, TwinSolved;
 		bool m_bTwin;
+		// (WideSearch: a list the searches above leave is searched once more, the furthest order first and with moves they do not
+		// try: _WideBeam, _WidePairs, _TurnFirst; lists they solve are solved as before; --nowidesearch: off...)
+		public static bool WideNow;		// (set by StripOrder for its own two searches of a list, with the collision data and without: not for the searches LateStart and the others make on the way)
+		public static bool WideSearch = true, WideSweep = false;		// (WideSweep: also from the sweep's first orders; off: none of the three lists it was built on needs it)
+		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 600, TurnFirstAll = 7, TurnFirstRuns = 2500;
+		bool m_bWide, m_bTurned, m_bOff;
 		List<int[]> _Twins;
 		int[] _TwName;			// (by a face's name now: the name it was given, StripOrder's)
 		Res _TwTried;
@@ -419,6 +430,10 @@ namespace Unpasm {
 				if( pr[0] > pr[1] ) bNew = true;		// (this run had them the other way round)
 			}
 			StripPred = P;
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv: strips' order: committed as compiled strips {0}; to come before: {1}", string.Join( " ", anIs ), string.Join( " ", Pairs.Select( pr => anIs[pr[0]] + "<" + anIs[pr[1]] ) ) );
+			if( Diag ) Console.WriteLine( "    inv: strips' order: out as compiled strips {0}; list out as {1}", string.Join( " ", Sim.OutStrips.Select( o => { int j; return TIdx.TryGetValue( _Hash( o ), out j ) ? j.ToString() : "?"; } ) ), string.Join( " ", Sim.OutList.Select( q => Ord[q] ) ) );
+#endif
 			return bNew;
 		}
 		int[][] ListPred;
@@ -650,6 +665,7 @@ namespace Unpasm {
 		class Res {
 			public bool Solved;
 			public int Bad, Sub, Rounds;
+			public int Off = -1;				// (WideSearch: at the wrong round, the experiments in the way of the best right one, as _Winner counts them; 1000 more: none right)
 			public int[] StrRound;				// (by face: the round that put it in a strip)
 			public List<int[]> Samples = new List<int[]>();		// (by round: the reset faces, in order)
 			public List<int> WinFace = new List<int>(), WinExp = new List<int>();
@@ -673,7 +689,30 @@ namespace Unpasm {
 						R.WinExp.Add( Sim.RoundBest % 6 );
 						foreach( ushort id in W.F ) if( id != 0xffff ) R.StrRound[id] = nRound;
 					}
-					if( !_Cons( W, Ord, InTemp, true ) ) { R.Bad = nRound; R.Rounds = nRound + 1; return R; }
+					if( !_Cons( W, Ord, InTemp, true ) ) {
+						R.Bad = nRound; R.Rounds = nRound + 1;
+						if( m_bOff ) {
+							// (each reset face's best experiment, the first of the most: right or not)
+							int nSmp = Sim.RoundExps.Count / 6;
+							float fCons = -1;
+							float[] afBest = new float[nSmp];
+							bool[] abCons = new bool[nSmp];
+							for( int k = 0; k < nSmp; k++ ) {
+								int nB = k * 6;
+								for( int j = 1; j < 6; j++ ) if( Sim.RoundValues[k * 6 + j] > Sim.RoundValues[nB] ) nB = k * 6 + j;
+								afBest[k] = Sim.RoundValues[nB];
+								abCons[k] = _Cons( Sim.RoundExps[nB], Ord, InTemp, false );
+								if( abCons[k] && afBest[k] > fCons ) fCons = afBest[k];
+							}
+							bool bPast = false;
+							R.Off = fCons < 0 ? 1000 : 0;
+							for( int k = 0; k < nSmp; k++ ) {
+								if( abCons[k] && afBest[k] == fCons ) bPast = true;
+								if( !abCons[k] && (afBest[k] > fCons || (afBest[k] == fCons && !bPast)) ) R.Off++;
+							}
+						}
+						return R;
+					}
 					nRound++;
 				}
 				if( !bMore ) break;
@@ -826,6 +865,166 @@ namespace Unpasm {
 					}
 				}
 				if( !bMore ) break;
+			}
+		}
+#endif
+
+#if LMTOOLS
+		// (lab, UNPASM_INVSTARTFILE: from an order towards the art's, by the search's own moves: each round, the first single move
+		// (a face put after or before its neighbour in the art's order, or at its place there, alone, dragged or rebuilt; or turned
+		// as in the art) that gets the order further; where none does, the first face not at its art place put there)...
+		int[] m_ArtOrd, m_ArtRot;
+		int _ArtOff( int[] anPos, int[] R ) {
+			int n = 0;
+			for( int i = 1; i < N; i++ ) if( anPos[m_ArtOrd[i]] != anPos[m_ArtOrd[i - 1]] + 1 ) n++;
+			for( int f = 0; f < N; f++ ) if( R[f] != m_ArtRot[f] ) n++;
+			return n;
+		}
+		bool _ArtReplay( int[] Ord0, int[] Rot0, List<int[]> Ops, bool bPrint ) {
+			int[] O = (int[])Ord0.Clone(), R = (int[])Rot0.Clone();
+			if( !_Valid( O, R ) ) return false;
+			m_bOff = true;
+			Res Cur = bPrint ? _Eval( O, R, true ) : null;
+			foreach( int[] op in Ops ) {
+				int f = op[0], nKind = op[1], i = op[2];
+				int[] anPos = new int[N];
+				for( int q = 0; q < N; q++ ) anPos[O[q]] = q;
+				_Intro( O );
+				int[] anIntroWas = (int[])_IntroN.Clone();
+				int[] New, NewRot = (int[])R.Clone();
+				string sKind;
+				int a = anPos[f], b = a;
+				if( nKind == 3 ) {
+					New = O; NewRot[f] = m_ArtRot[f];
+					if( !_Valid( New, NewRot ) ) return false;
+					sKind = "turned";
+				} else {
+					if( nKind == 0 ) { if( i == 0 ) b = 0; else { int p = anPos[m_ArtOrd[i - 1]]; b = p < a ? p + 1 : p; } }
+					else if( nKind == 1 ) { if( i == N - 1 ) b = N - 1; else { int q = anPos[m_ArtOrd[i + 1]]; b = q > a ? q - 1 : q; } }
+					else b = i;
+					if( a == b ) continue;
+					New = _Move( O, a, b );
+					if( _Valid( New, NewRot ) ) sKind = "alone";
+					else {
+						NewRot = new int[N];
+						New = _Shift( O, a, b, R, NewRot );
+						if( New != null ) sKind = "dragged";
+						else { New = _IntroMove( O, a, b, R, NewRot ); sKind = "rebuilt"; }
+					}
+					if( New == null ) return false;
+				}
+				if( bPrint ) {
+					Res Rn = _Eval( New, NewRot, true );
+					_Intro( New );
+					List<Tab> T = Cur.Bad <= Cur.Rounds ? _Tables( O, R, Cur.Bad ) : null;
+					string sNear = "";
+					if( T != null && T.Count > Cur.Bad ) {
+						// (how far its new place is from the nearest reset start of the wrong round, and from the nearest reset face)
+						int nS = T[Cur.Bad].Starts.Min( st => Math.Abs( st - b ) );
+						int nF = _SamplesOf( O, Cur.StrRound, Cur.Bad, T[Cur.Bad].Starts ).Min( id => Math.Abs( anPos[id] - b ) );
+						sNear = string.Format( "; {0} from a reset start, {1} from a reset face; the tables: {2}", nS, nF, T[Cur.Bad].BestCons[f] ? "it would do" : "it would not do" );
+					}
+					Console.WriteLine( "    artwalk:   needed: face {0} ({1}brings {2} in, then {3}) {4} -> {5} of {6} {7}: round {8} -> {9}{10}{11}", f, Info[f] == null ? "no collision triangle, " : "", anIntroWas[f], _IntroN[f], a, Array.IndexOf( New, f ), N, sKind, Cur.Bad, Rn.Bad, Rn.Solved ? " SOLVED" : "", sNear + "; in the way " + Cur.Off + " -> " + Rn.Off );
+					Cur = Rn;
+				}
+				O = New; R = NewRot;
+			}
+			return _Eval( O, R, false ).Solved;
+		}
+		void _ArtWalk( int[] Ord0, int[] Rot0, string sFrom ) {
+			int[] O = (int[])Ord0.Clone(), R = (int[])Rot0.Clone();
+			if( !_Valid( O, R ) ) return;
+			Res Cur = _Eval( O, R, true );
+			int nSteps = 0, nRaise = 0, nWalk = 0, nEv = 0, nSame = 0;
+			List<int[]> Ops = new List<int[]>();
+			{
+				int[] anP = new int[N];
+				for( int i = 0; i < N; i++ ) anP[O[i]] = i;
+				Console.WriteLine( "    artwalk: from {0}: round {1} of {2}; {3} faces at another turn than the art's, {4} not after their art neighbour, {5} not at their art place", sFrom, Cur.Bad, Cur.Rounds,
+					Enumerable.Range( 0, N ).Count( f => R[f] != m_ArtRot[f] ), Enumerable.Range( 1, N - 1 ).Count( i => anP[m_ArtOrd[i]] != anP[m_ArtOrd[i - 1]] + 1 ), Enumerable.Range( 0, N ).Count( i => O[i] != m_ArtOrd[i] ) );
+			}
+			while( !Cur.Solved && nSteps < 4 * N ) {
+				int[] anPos = new int[N];
+				for( int i = 0; i < N; i++ ) anPos[O[i]] = i;
+				_Intro( O );
+				int[] anIntroWas = (int[])_IntroN.Clone();
+				bool bRaised = false;
+				int[] PlO = null, PlR = null, PlOp = null;
+				Res PlRes = null;
+				string sPl = "";
+				for( int i = 0; i < N && !bRaised; i++ ) {
+					int f = m_ArtOrd[i];
+					for( int nKind = 0; nKind < 4 && !bRaised; nKind++ ) {
+						int[] New = null, NewRot = (int[])R.Clone();
+						string sKind = "";
+						int a = anPos[f], b = a;
+						if( nKind == 3 ) {
+							if( R[f] == m_ArtRot[f] ) continue;
+							New = O; NewRot[f] = m_ArtRot[f];
+							if( !_Valid( New, NewRot ) || NewRot[f] != m_ArtRot[f] ) continue;
+							sKind = "turned";
+						} else {
+							if( nKind == 0 ) { if( i == 0 ) b = 0; else { int p = anPos[m_ArtOrd[i - 1]]; if( p == a - 1 ) continue; b = p < a ? p + 1 : p; } }
+							else if( nKind == 1 ) { if( i == N - 1 ) b = N - 1; else { int q = anPos[m_ArtOrd[i + 1]]; if( q == a + 1 ) continue; b = q > a ? q - 1 : q; } }
+							else b = i;
+							if( a == b ) continue;
+							New = _Move( O, a, b );
+							if( _Valid( New, NewRot ) ) sKind = "alone";
+							else {
+								NewRot = new int[N];
+								New = _Shift( O, a, b, R, NewRot );
+								if( New != null ) sKind = "dragged";
+								else { New = _IntroMove( O, a, b, R, NewRot ); sKind = "rebuilt"; }
+							}
+							if( New == null ) continue;
+							sKind += nKind == 0 ? ", after its art neighbour" : nKind == 1 ? ", before its art neighbour" : ", to its art place";
+						}
+						Res Rn = _Eval( New, NewRot, true );
+						nEv++;
+						if( !Rn.Solved && Rn.Bad == Cur.Bad && PlO == null && nKind != 2 ) {
+							// (as far, and nearer the art's: taken where no single move gets further)
+							int[] anQ = new int[N];
+							for( int q = 0; q < N; q++ ) anQ[New[q]] = q;
+							if( _ArtOff( anQ, NewRot ) < _ArtOff( anPos, R ) ) { PlO = New; PlR = NewRot; PlRes = Rn; sPl = "face " + f + " " + a + " -> " + Array.IndexOf( New, f ) + " " + sKind; PlOp = new[] { f, nKind, i }; }
+						}
+						if( Rn.Solved || Rn.Bad > Cur.Bad ) {
+							_Intro( New );
+							Console.WriteLine( "    artwalk:   single: face {0} ({1}brings {2} in, then {3}; round it went in {4}) {5} -> {6} of {7} {8}: round {9} -> {10}{11}", f, Info[f] == null ? "no collision triangle, " : "", anIntroWas[f], _IntroN[f], Cur.StrRound[f] == int.MaxValue ? "-" : Cur.StrRound[f].ToString(), a, Array.IndexOf( New, f ), N, sKind, Cur.Bad, Rn.Bad, Rn.Solved ? " SOLVED" : "" );
+							O = New; R = NewRot; Cur = Rn; bRaised = true; nRaise++;
+							Ops.Add( new[] { f, nKind, i } );
+						}
+					}
+				}
+				nSteps++;
+				if( bRaised ) continue;
+				if( PlO != null ) { O = PlO; R = PlR; Cur = PlRes; nSame++; Ops.Add( PlOp ); continue; }
+				int k = 0;
+				while( k < N && O[k] == m_ArtOrd[k] ) k++;
+				if( k == N ) {
+					// (the art's order, other turns)
+					int[] RA = (int[])m_ArtRot.Clone();
+					Res Ra = _Eval( O, RA, true );
+					Console.WriteLine( "    artwalk:   the art's order reached, turns not: round {0} of {1}; with the art's turns: {2}", Cur.Bad, Cur.Rounds, Ra.Solved ? "solved" : "round " + Ra.Bad );
+					break;
+				}
+				int g = m_ArtOrd[k];
+				int[] W = _Move( O, anPos[g], k ), WR = (int[])R.Clone();
+				WR[g] = m_ArtRot[g];
+				if( !_Valid( W, WR ) ) { Console.WriteLine( "    artwalk:   step not valid: face {0} to {1}", g, k ); break; }
+				Res Rw = _Eval( W, WR, true );
+				nEv++;
+				Console.WriteLine( "    artwalk:   step: face {0} (brings {1} in) {2} -> {3}{4}: round {5} -> {6}{7}", g, anIntroWas[g], anPos[g], k, WR[g] != R[g] ? ", turned" : "", Cur.Bad, Rw.Bad, Rw.Solved ? " SOLVED" : "" );
+				O = W; R = WR; Cur = Rw; nWalk++;
+			}
+			Console.WriteLine( "    artwalk: {0}: {1} single moves that got further, {4} that got as far and nearer the art's, {2} steps to the art's places; {3} runs", Cur.Solved ? "solved" : "not solved (round " + Cur.Bad + " of " + Cur.Rounds + ")", nRaise, nWalk, nEv, nSame );
+			// (the moves made, played again from the start without each in turn: those the others solve the list without left out)
+			if( Cur.Solved && nWalk == 0 && Ops.Count > 0 ) {
+				for( int nDrop = Ops.Count - 1; nDrop >= 0; nDrop-- ) {
+					List<int[]> Tr = Ops.Where( ( o, n ) => n != nDrop ).ToList();
+					if( _ArtReplay( Ord0, Rot0, Tr, false ) ) Ops = Tr;
+				}
+				Console.WriteLine( "    artwalk: the moves needed, the others left out: {0}", Ops.Count );
+				_ArtReplay( Ord0, Rot0, Ops, true );
 			}
 		}
 #endif
@@ -1470,10 +1669,337 @@ namespace Unpasm {
 				Prof.Out( "invsweep" );
 				if( R2 != null ) { R = R2; bGood = bGood2; sNote = s2.Note + " [from a sweep order]"; SweepSolved++; }
 			}
+			// (still not: once more with the wide moves, from the first orders and from the sweep's)
+			if( R == null && WideSearch && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				WideLists++;
+				for( int nW = 0; nW < (WideSweep && SweepStart && PosOf != null ? 2 : 1) && R == null; nW++ ) {
+					StripInvert s4 = new StripInvert();
+					s4.m_bWide = true;
+					s4.m_bSweepStart = nW == 1;
+					bool bGood4;
+					List<int[]> R4 = s4._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood4 );
+					if( R4 != null ) { R = R4; bGood = bGood4; sNote += " [wide" + (nW == 1 ? ", from a sweep order" : "") + ": " + s4.Note + "]"; WideSolved++; }
+					else sNote += " [wide" + (nW == 1 ? ", from a sweep order" : "") + ": " + s4.Note + "]";
+				}
+				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
+			}
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
 			return R;
 		}
+
+		// The strips' first faces turned (WideSearch): where every round is right and the strips come out in another order, and
+		// nothing says from which corner a face went in.  SplitUpStripsAndOptimize takes the strip of the most vertex-cache hits
+		// next, and UpdateCacheStrip puts a face's vertices in the cache in the order of its corners: of a strip's first face all
+		// three, so its turn is in the cache's order and in every count after it, though the strip's indices are the same
+		// (gocc_sky02 list 0: the art's order, each face from its compiled corner, has every round right and the strips out as
+		// 0 1 2 6 4 5 3).  Each such face alone, then two, then (TurnFirstAll faces or fewer) all together...
+		bool _TurnFirst( int[] Ord, ref int[] Rot, ref Res Cur ) {
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
+			while( Sim.Round() ) { }
+			Sim.Finish();
+			List<int> C = new List<int>();
+			foreach( List<int> p in Sim.BigPieces ) {
+				for( int i = 0; i < p.Count; i += 4 ) {
+					if( p[i] < 0 ) continue;
+					int id = Ord[p[i]];
+					if( RotFix[id] < 0 && !C.Contains( id ) ) C.Add( id );
+					break;
+				}
+			}
+			if( C.Count == 0 ) return false;
+			int[] BestR = null;
+			Res BestRes = Cur;
+			int nRuns = 0;
+			int[] anT = new int[C.Count];
+			int[] Rot0 = Rot;
+			Func<bool> Try = () => {
+				int[] RotN = (int[])Rot0.Clone();
+				for( int i = 0; i < C.Count; i++ ) RotN[C[i]] = (Rot0[C[i]] + anT[i]) % 3;
+				int[] RotW = (int[])RotN.Clone();
+				if( !_Valid( Ord, RotN ) ) return false;
+				for( int i = 0; i < C.Count; i++ ) if( RotN[C[i]] != RotW[C[i]] ) return false;
+				Res Rn = _Eval( Ord, RotN, true );
+				nRuns++;
+				if( Rn.Better( BestRes ) ) { BestRes = Rn; BestR = RotN; }
+				return Rn.Solved;
+			};
+			bool bSolved = false;
+			for( int i = 0; i < C.Count && !bSolved; i++ ) for( int t = 1; t < 3 && !bSolved; t++ ) { anT[i] = t; bSolved = Try(); anT[i] = 0; }
+			for( int i = 0; i < C.Count && !bSolved; i++ ) for( int j = i + 1; j < C.Count && !bSolved && nRuns < TurnFirstRuns; j++ ) for( int t = 1; t < 9 && !bSolved; t++ ) {
+				if( t % 3 == 0 || t / 3 == 0 ) continue;
+				anT[i] = t % 3; anT[j] = t / 3;
+				bSolved = Try();
+				anT[i] = 0; anT[j] = 0;
+			}
+			if( !bSolved && C.Count <= TurnFirstAll ) {
+				int nAll = 1;
+				for( int i = 0; i < C.Count; i++ ) nAll *= 3;
+				for( int n = 1; n < nAll && !bSolved && nRuns < TurnFirstRuns; n++ ) {
+					int q = n, nSet = 0;
+					for( int i = 0; i < C.Count; i++ ) { anT[i] = q % 3; q /= 3; if( anT[i] != 0 ) nSet++; }
+					if( nSet < 3 ) continue;
+					bSolved = Try();
+				}
+			}
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   wide: the strips' first faces turned ({0} free: {1}), {2} runs: {3}", C.Count, string.Join( ",", C ), nRuns, bSolved ? "solved" : BestR != null ? "further: " + BestRes.Sub + " places (" + Cur.Sub + ")" : "nothing" );
+#endif
+			if( BestR == null ) return false;
+			Rot = BestR; Cur = BestRes;
+			WideTurns++;
+			return true;
+		}
+
+		// The moves the tables like at an order's wrong round (WideSearch): as the search's own (a face to a reset start or a reset
+		// face's place or next to one, alone, with the faces it cannot pass, or with the order built again around it), and to the
+		// two ends of the order; the best by the tables first, then the nearest.  { from, to, kind }...
+		List<int[]> _WideCands( int[] Ord, int[] Rot, Res Cur, List<Tab> T ) {
+			int r = Cur.Bad;
+			int[] anPos = new int[N];
+			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+			List<int> Smp0 = _SamplesOf( Ord, Cur.StrRound, r, T[r].Starts ).ToList();
+			bool bCons0;
+			int nOff0;
+			_Winner( Smp0, T[r], out bCons0, out nOff0 );
+			HashSet<int> To = new HashSet<int>();
+			for( int k = 0; k < T[r].Starts.Length; k++ ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, T[r].Starts[k] + d ) ) );
+			foreach( int id in Smp0 ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, anPos[id] + d ) ) );
+			{
+				int nBestCtr = Bnd.Max();
+				if( r == 0 && nBestCtr > 0 ) { int p = Enumerable.Range( 0, N ).First( i => Bnd[Ord[i]] == nBestCtr ); To.Add( p ); if( p > 0 ) To.Add( p - 1 ); }
+			}
+			To.Add( 0 ); To.Add( N - 1 );
+			_Intro( Ord );
+			bool[] abIntro = new bool[N];
+			foreach( int i in Enumerable.Range( 0, N ).Where( i => Cur.StrRound[Ord[i]] >= r && T[r].BestVal[Ord[i]] > 0 && T[r].BestCons[Ord[i]] ).OrderByDescending( i => T[r].BestVal[Ord[i]] ).ThenBy( i => i ).Take( IntroFaces ) ) abIntro[i] = true;
+			foreach( int id in Smp0 ) abIntro[anPos[id]] = true;
+			List<KeyValuePair<long, int[]>> Cands = new List<KeyValuePair<long, int[]>>();
+			int[] RotTry = new int[N], RotTry2 = new int[N];
+			for( int a = 0; a < N; a++ ) {
+				for( int nKind = 0; nKind < (abIntro[a] ? 2 : 1); nKind++ ) {
+					foreach( int b in To ) {
+						if( a == b ) continue;
+						int[] New = nKind == 0 ? _Shift( Ord, a, b, Rot, RotTry ) : _IntroMove( Ord, a, b, Rot, RotTry );
+						if( New == null ) continue;
+						if( nKind == 1 ) {
+							int[] ShiftNew = _Shift( Ord, a, b, Rot, RotTry2 );
+							if( ShiftNew != null && ShiftNew.SequenceEqual( New ) ) continue;
+						}
+						bool bSame = true, bOther = false;
+						for( int q = 0; q < r && bSame; q++ ) {
+							bool bC;
+							int nO;
+							if( _Winner( _SamplesOf( New, Cur.StrRound, q, T[q].Starts ), T[q], out bC, out nO ) != Cur.WinFace[q] ) { bSame = false; bOther = bC; }
+						}
+						long nKey;
+						if( !bSame ) {
+							if( !bOther ) continue;
+							nKey = 3000;
+						} else {
+							bool bCons;
+							int nOff;
+							List<int> S = _SamplesOf( New, Cur.StrRound, r, T[r].Starts );
+							_Winner( S, T[r], out bCons, out nOff );
+							if( !bCons && nOff > nOff0 ) continue;
+							if( !bCons && nOff == nOff0 ) { if( S.SequenceEqual( Smp0 ) ) continue; nKey = 2500; }
+							else nKey = bCons ? 0 : 1 + nOff;
+						}
+						Cands.Add( new KeyValuePair<long, int[]>( nKey * 100000L + Math.Abs( a - b ), new[] { a, b, nKind } ) );
+					}
+				}
+			}
+			return Cands.OrderBy( c => c.Key ).Select( c => c.Value ).ToList();
+		}
+
+		// The furthest order first (WideSearch): the search above takes the first move that gets an order further and never goes
+		// back on it; here every move of a batch that gets the order further is kept as an order of its own, and the search goes on
+		// from the furthest of them all, an order losing a round's worth for each batch already run from it: so an order that
+		// goes nowhere gives way to the ones passed by.  Bounded by runs (WideRuns)...
+		public static int WideRuns = 6000, WideRunFaces = 720000, WideBatch = 40, WideStep = 1;
+#if LMTOOLS
+		static StripInvert() {
+			int n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDERUNS" ), out n ) ) WideRuns = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDEBATCH" ), out n ) ) WideBatch = n;
+		}
+#endif
+		class WState {
+			public int[] Ord, Rot;
+			public Res R;
+			public List<int[]> Cands;
+			public List<Tab> T;
+			public int At, Batches, Seq, Kept, Lin;
+		}
+		// (an order by the tables of the order S it was made from: -1 a round before goes wrong, 3000 a round before goes to
+		// another right experiment, 0 the wrong round comes right, 1 + n: n reset faces in the way of a right one)
+		long _ProxyKey( int[] New, WState S ) {
+			int r = S.R.Bad;
+			bool bC;
+			int nO;
+			for( int q = 0; q < r; q++ ) {
+				if( _Winner( _SamplesOf( New, S.R.StrRound, q, S.T[q].Starts ), S.T[q], out bC, out nO ) != S.R.WinFace[q] ) return bC ? 3000 : -1;
+			}
+			_Winner( _SamplesOf( New, S.R.StrRound, r, S.T[r].Starts ), S.T[r], out bC, out nO );
+			return bC ? 0 : 1 + nO;
+		}
+		// Two moves at once (WideSearch): where no one move the tables like gets an order further.  A reset point's place is fixed,
+		// so a face that stands early where the art had it late puts every reset face between one place off: the round then needs
+		// that face put off AND the right face brought to its reset place, and neither alone shows in the round (gomkskiff00
+		// list 0: face 82 from place 2 to the end and face 86 from 67 to 62; either alone leaves round 0 wrong).  First moves: every
+		// face to the end and to the front, and the WidePairFirst moves the tables liked best; second moves: every face to the
+		// reset starts and the ends.  The pairs the tables say put the round right are run, the nearest first, WidePairRuns at most...
+		public static int WidePairFirst = 60, WidePairRuns = 160, WidePairKeep = 24, WidePairFaces = 320, WidePairStages = 8, WidePairs;
+		int _WidePairs( WState S, bool bRoot, List<WState> Open, HashSet<ulong> Seen, List<int> LinRuns, ref int nRuns, ref int nSeq, ref int nLins, ref WState Best, ref bool bSolved ) {
+			int r = S.R.Bad;
+			List<int> To = new List<int>();
+			for( int k = 0; k < S.T[r].Starts.Length; k++ ) for( int d = -1; d <= 1; d++ ) { int b = Math.Max( 0, Math.Min( N - 1, S.T[r].Starts[k] + d ) ); if( !To.Contains( b ) ) To.Add( b ); }
+			if( !To.Contains( 0 ) ) To.Add( 0 );
+			if( !To.Contains( N - 1 ) ) To.Add( N - 1 );
+			List<int[]> M1 = new List<int[]>();
+			for( int a = 0; a < N; a++ ) { if( a != N - 1 ) M1.Add( new[] { a, N - 1 } ); if( a != 0 ) M1.Add( new[] { a, 0 } ); }
+			foreach( int[] c in S.Cands.Where( c => c[2] == 0 ).Take( WidePairFirst ) ) M1.Add( new[] { c[0], c[1] } );
+			List<KeyValuePair<long, int[][]>> P = new List<KeyValuePair<long, int[][]>>();
+			int[] Rot1 = new int[N], Rot2 = new int[N];
+			HashSet<ulong> Had = new HashSet<ulong>();
+			int nM1 = -1;
+			foreach( int[] m1 in M1 ) {
+				nM1++;
+				int nRank = 0;
+				_Intro( S.Ord );
+				int[] O1 = _Shift( S.Ord, m1[0], m1[1], S.Rot, Rot1 );
+				if( O1 == null || !Had.Add( _Hash( O1 ) ) ) continue;
+				// (one that takes a round before wrong by itself is not gone on from)
+				if( _ProxyKey( O1, S ) < 0 ) continue;
+				int[] R1 = (int[])Rot1.Clone();
+				_Intro( O1 );
+				for( int a2 = 0; a2 < N; a2++ ) {
+					foreach( int b2 in To ) {
+						if( a2 == b2 ) continue;
+						int[] O2 = _Shift( O1, a2, b2, R1, Rot2 );
+						if( O2 == null ) continue;
+						if( _ProxyKey( O2, S ) != 0 ) continue;
+						// (each first move's pairs in turn: its nearest second move, then every first move's next)
+						P.Add( new KeyValuePair<long, int[][]>( (long)Math.Abs( a2 - b2 ) * 100000L + nM1, new[] { O2, (int[])Rot2.Clone(), new[] { nM1 } } ) );
+						nRank++;
+					}
+				}
+			}
+			int nTried = 0, nKept = 0;
+			{
+				// (ranked within their first move)
+				Dictionary<int, int> Rank = new Dictionary<int, int>();
+				List<KeyValuePair<long, int[][]>> P2 = new List<KeyValuePair<long, int[][]>>();
+				foreach( var kv in P.OrderBy( c => c.Key ) ) {
+					int n;
+					Rank.TryGetValue( kv.Value[2][0], out n );
+					Rank[kv.Value[2][0]] = n + 1;
+					P2.Add( new KeyValuePair<long, int[][]>( n * 100000000L + kv.Value[2][0], kv.Value ) );
+				}
+				P = P2;
+			}
+			foreach( var kv in P.OrderBy( c => c.Key ) ) {
+				if( nTried >= WidePairRuns || bSolved ) break;
+				int[] New = kv.Value[0], NewRot = kv.Value[1];
+				if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+				Res Rn = _Eval( New, NewRot, true );
+				nRuns++;
+				nTried++;
+				if( !Rn.Solved && Rn.Bad <= S.R.Bad ) continue;
+				if( !Rn.Solved && nKept >= WidePairKeep ) continue;
+				nKept++;
+				WState Sn = new WState { Ord = New, Rot = NewRot, R = Rn, Seq = ++nSeq, Lin = S.Lin };
+				if( bRoot ) { Sn.Lin = ++nLins; LinRuns.Add( 0 ); }
+				Open.Add( Sn );
+				if( Rn.Better( Best.R ) ) Best = Sn;
+				if( Rn.Solved ) bSolved = true;
+			}
+			if( nKept > 0 ) WidePairs++;
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   wide: two moves at once from round {0} of {1} (order {2}): {3} pairs the tables like, {4} run, {5} further", S.R.Bad, S.R.Rounds, S.Seq, P.Count, nTried, nKept );
+#endif
+			return nKept;
+		}
+		bool _WideBeam( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
+			List<WState> Open = new List<WState>();
+			WState Root = new WState { Ord = Ord, Rot = Rot, R = Cur };
+			WState Best = Root;
+			Open.Add( Root );
+			int nRuns = 0, nSeq = 0, nLins = 0, nPairStages = 0;
+			List<int> LinRuns = new List<int> { 0 };
+			bool bSolved = false;
+			// (fewer runs for a longer list: a run's work goes with the faces)
+			int nMaxRuns = Math.Min( WideRuns, WideRunFaces / Math.Max( N, 1 ) );
+			while( Open.Count > 0 && nRuns < nMaxRuns && !bSolved ) {
+				// (the line served least, its furthest order, the oldest of those)
+				WState S = Open[0];
+				foreach( WState o in Open ) {
+					if( LinRuns[o.Lin] < LinRuns[S.Lin] || (LinRuns[o.Lin] == LinRuns[S.Lin] && o.R.Bad - o.Batches * WideStep > S.R.Bad - S.Batches * WideStep) ) S = o;
+				}
+				int nRuns0 = nRuns, nBad0 = S.R.Bad, nSeq0 = S.Seq, nLin0 = S.Lin;
+				// (on from it as long as a move gets it further, the first that does)
+				while( S != null && nRuns < nMaxRuns && !bSolved ) {
+					if( S.R.Bad > S.R.Rounds ) {
+						// (every round right: the strips' first faces turned, or left to the search after this one)
+						Open.Remove( S );
+						int[] RotT = S.Rot;
+						Res ResT = S.R;
+						if( _TurnFirst( S.Ord, ref RotT, ref ResT ) ) { S.Rot = RotT; S.R = ResT; }
+						if( S.R.Better( Best.R ) ) Best = S;
+						if( S.R.Solved ) bSolved = true;
+						break;
+					}
+					if( S.Cands == null ) {
+						S.T = _Tables( S.Ord, S.Rot, S.R.Bad );
+						if( S.T.Count <= S.R.Bad ) { Open.Remove( S ); break; }
+						S.Cands = _WideCands( S.Ord, S.Rot, S.R, S.T );
+					}
+					_Intro( S.Ord );
+					int nTried = 0;
+					WState Child = null;
+					while( S.At < S.Cands.Count && nTried < WideBatch && Child == null ) {
+						int[] c = S.Cands[S.At++];
+						int[] NewRot = new int[N];
+						int[] New = c[2] == 0 ? _Shift( S.Ord, c[0], c[1], S.Rot, NewRot ) : _IntroMove( S.Ord, c[0], c[1], S.Rot, NewRot );
+						if( New == null || !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+						Res Rn = _Eval( New, NewRot, true );
+						nRuns++;
+						nTried++;
+						if( !Rn.Solved && Rn.Bad <= S.R.Bad ) continue;
+						Child = new WState { Ord = New, Rot = NewRot, R = Rn, Seq = ++nSeq, Lin = S.Lin };
+						if( S == Root ) { Child.Lin = ++nLins; LinRuns.Add( 0 ); }
+					}
+					LinRuns[S.Lin] += nTried;
+					if( Child == null ) S.Batches++; else S.Kept++;
+					WState Was = S;
+					S = Child;
+					if( Child != null ) {
+						Open.Add( Child );
+						if( Child.R.Better( Best.R ) ) Best = Child;
+						if( Child.R.Solved ) bSolved = true;
+					}
+					if( Was.At >= Was.Cands.Count ) {
+						Open.Remove( Was );
+						// (no one move got it further: two at once)
+						if( Was.Kept == 0 && !bSolved && N <= WidePairFaces && nPairStages++ < WidePairStages ) {
+							int nR0 = nRuns;
+							_WidePairs( Was, Was == Root, Open, Seen, LinRuns, ref nRuns, ref nSeq, ref nLins, ref Best, ref bSolved );
+							LinRuns[Was.Lin] += nRuns - nR0;
+						}
+						Was.T = null;
+					}
+				}
+#if LMTOOLS
+				if( Diag ) Console.WriteLine( "    inv:   wide: line {0}, from order {1} at round {2}: {3} runs, to round {4}; {5} orders open in {6} lines, furthest round {7}; runs {8}", nLin0, nSeq0, nBad0, nRuns - nRuns0, S != null ? S.R.Bad : -1, Open.Count, nLins + 1, Best.R.Bad, nRuns );
+#endif
+			}
+			m_nWideRuns += nRuns;
+			if( Best == Root && !bSolved ) return false;
+			Ord = Best.Ord; Rot = Best.Rot; Cur = Best.R;
+			return true;
+		}
+		int m_nWideRuns;
 
 		// Twins by the output: where the order as it stands, run through the stripper whole, gives the compiled strips and the
 		// compiled list's faces corner for corner, the faces of the list are named by the places the stripper wrote them at (each
@@ -1749,8 +2275,18 @@ namespace Unpasm {
 					Res RD = _Eval( OrdD, RotD, true );
 					Console.WriteLine( "    inv: start file: solved {0}, wrong round {1} of {2}; order {3}", RD.Solved, RD.Bad, RD.Rounds, string.Join( " ", OrdD.Select( id => id + "r" + RotD[id] ) ) );
 					if( Diag ) _Dump( OrdD, RotD, RD );
+					if( _Valid( OrdD, RotD ) ) { m_ArtOrd = OrdD; m_ArtRot = RotD; }
+					{
+						Sim.Init( _FV( OrdD, RotD ), N, MaxVS );
+						while( Sim.Round() ) { }
+						Sim.Finish();
+						Console.WriteLine( "    inv: start file: committed as compiled strips {0}", string.Join( " ", Sim.BigPieces.Select( bp => { int j; return TIdx.TryGetValue( _Hash( StripSim.Indices( bp ) ), out j ) ? j.ToString() : "?"; } ) ) );
+					}
 				}
 			}
+#endif
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTONLY" ) != null ) { Note = "start file only"; return null; }
 #endif
 			if( StartOrd != null ) {
 				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();
@@ -1772,6 +2308,9 @@ namespace Unpasm {
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
+			if( m_bWide && !Cur.Solved ) {
+				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+			}
 			System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
 			long nWork0 = Sim.Work + Sim.Scan / ScanPerWork;
 			List<Tab> T = null;
@@ -1779,7 +2318,8 @@ namespace Unpasm {
 			// way), then the loose way (any move the tables like that loses no round).  Each solves lists the other does not...
 			int[] Ord0 = Ord, Rot0 = Rot;
 			Res Cur0 = Cur;
-			int nBudgetAll = nBudget;
+			int nBudgetIn = nBudget;
+			int nBudgetAll = m_bWide ? nBudget / 4 : nBudget;		// (after the wide search: a quarter of the runs)
 			// ...and, still not solved, a third time (IntroSearch) from the further of the two, with the order also built again
 			// around a moved face (_IntroMove): the lists the first two solve are solved as before...
 			int[] OrdM0 = null, RotM0 = null;
@@ -1801,10 +2341,17 @@ namespace Unpasm {
 			nBudget = nMode == 2 ? nEvals + nBudgetAll / 2 : nBudgetAll * (nMode + 1) / 2;
 			long nMaxMs = nMode == 2 ? _VMs( Watch, nWork0 ) + MaxMs / 2 : (long)MaxMs * (nMode + 1) / 2;
 			bool bIntroMode = nMode == 2;
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv: mode {0}: from round {1} of {2}; evals {3}, budget {4}", nMode, Cur.Bad, Cur.Rounds, nEvals, nBudget );
+#endif
 			while( !Cur.Solved && nEvals < nBudget && _VMs( Watch, nWork0 ) < nMaxMs ) {
 				nIter++;
 				if( Cur.Bad > Cur.Rounds ) {
 					// (every round right, the strips' order not: what order of commits would give it, and on from the round that breaks it)
+					if( m_bWide && !m_bTurned ) {
+						m_bTurned = true;
+						if( _TurnFirst( Ord, ref Rot, ref Cur ) ) { T = null; Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) ); if( Cur.Solved ) break; }
+					}
 					if( !_StripOrder( Ord, Rot ) ) break;
 					Cur = _Eval( Ord, Rot, true );
 					nEvals++;
@@ -1851,6 +2398,7 @@ namespace Unpasm {
 					int p = T[r].Starts[k];
 					for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, p + d ) ) );
 				}
+				if( m_bWide ) { To.Add( 0 ); To.Add( N - 1 ); }
 				List<int> Smp0 = _SamplesOf( Ord, Cur.StrRound, r, T[r].Starts ).ToList();
 				foreach( int id in Smp0 ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, anPos[id] + d ) ) );
 				{
@@ -2010,7 +2558,7 @@ namespace Unpasm {
 					Res Rn = _Eval( New, NewRot, true );
 					nEvals++;
 					nTried++;
-					if( Diag2 && (nIter <= 2 || bIntroMode) ) Console.WriteLine( "    inv:     move {0}@{1} to {2}{7} (key {3}): wrong round {4} of {5}{6}", Ord[kv.Value[0]], kv.Value[0], kv.Value[1], kv.Key / 100000, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "", kv.Value[2] == 1 ? " rebuilt" : "" );
+					if( Diag2 && (nIter <= s_nDiagIters || bIntroMode) ) Console.WriteLine( "    inv:     move {0}@{1} to {2}{7} (key {3}): wrong round {4} of {5}{6}", Ord[kv.Value[0]], kv.Value[0], kv.Value[1], kv.Key / 100000, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "", kv.Value[2] == 1 ? " rebuilt" : "" );
 					if( kv.Value[2] == 1 && (Rn.Solved || Rn.Bad > Cur.Bad) ) IntroMoves++;
 					if( Rn.Solved || Rn.Bad > Cur.Bad ) {
 						Ord = New; Rot = NewRot; Cur = Rn; T = null;
@@ -2082,11 +2630,12 @@ namespace Unpasm {
 #endif
 			}
 			Prof.Out( "i.rand" );
-			nBudget = nBudgetAll;
+			nBudget = nBudgetIn;
 			Note = string.Format( "{0} after {1} runs (first orders{3}): {2}", Cur.Solved ? "solved" : "left", nEvals, Cur.Solved ? "" : Cur.Bad > Cur.Rounds ? "every round right, " + Cur.Sub + " of the output's " + (TStrips.Count + NList) + " places" : "round " + Cur.Bad + " of " + Cur.Rounds + " wrong", First )
 				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken" + (ListHidden > 0 ? ", " + ListHidden + " hidden swap faces read" : "") + ")" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "") + (m_nLearned > 0 ? " (" + m_nLearned + " hidden swap faces learnt)" : "");
 #if LMTOOLS
 			if( !Cur.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVLAST" ) != null ) _DumpLast( Ord, Rot );
+			if( !Cur.Solved && m_ArtOrd != null ) { _ArtWalk( Ord0, Rot0, "the first order" ); _ArtWalk( Ord, Rot, "the last order" ); }
 #endif
 			if( !Cur.Solved ) { FailOrd = Ord; FailRot = Rot; return null; }
 			LastOrd = Ord; LastRot = Rot;

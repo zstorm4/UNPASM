@@ -5286,6 +5286,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nolatestartall" ) { StripOrder.LateStartAll = false; continue; }		// (StripInvert: the first late start found kept, though it misses the sum it is held to)
 				if( asArgs[i] == "--nohintstart" ) { StripOrder.HintStart = false; continue; }		// (StripInvert: a list solved without the collision data only not searched with it again from that order)
 				if( asArgs[i] == "--twincoll" ) { StripOrder.TwinColl = true; continue; }		// (a list left with the collision data searched again, whole, with two same faces' collision triangles exchanged)
+				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)
 				if( asArgs[i] == "--notwinrelabel" ) { StripInvert.TwinRelabel = false; continue; }		// (StripInvert: two same faces' collision triangles not exchanged where a round is wrong)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
 				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
@@ -5646,6 +5647,7 @@ namespace Unpasm {
 			if( Environment.GetEnvironmentVariable( "UNPASM_VALIDCHECK" ) != null ) Console.WriteLine( "unpasm: windowed validity checks: {0}, against the whole check {1} differ (this process)", StripInvert.ValidInChecked, StripInvert.ValidInBad );
 			Console.WriteLine( "unpasm: lists solved without the collision data only, searched with it again from that order: {0} solved of {1}", StripOrder.HintSolved, StripOrder.HintTried );
 			Console.WriteLine( "unpasm: lists left with the collision data, searched again with two same faces' collision triangles exchanged: {0} solved in {1} searches", StripOrder.TwinCollSolved, StripOrder.TwinCollTried );
+			Console.WriteLine( "unpasm: lists left by the searches, searched again furthest order first: {0} solved of {1} ({2} by the strips' first faces turned)", StripInvert.WideSolved, StripInvert.WideLists, StripInvert.WideTurns );
 			Console.WriteLine( "unpasm: lists with two same faces left by the search, searched again with their collision triangles exchanged where a round is wrong: {0} solved of {1} ({2} exchanges kept)", StripInvert.TwinSolved, StripInvert.TwinLists, StripInvert.TwinRelabels );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );

@@ -39,13 +39,15 @@ namespace Unpasm {
 			Floor = new[] { 0, 0, 0 }; SkyH = null; SkyZ = null;
 			foreach( string sLine in System.IO.File.ReadAllLines( sFile ) ) {
 				string[] a = sLine.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				// (a blank line holds nothing: a[0] below threw on one, we08multi08.txt 12/20, and the whole world failed)...
+				if( a.Length == 0 ) continue;
 				if( sLine.StartsWith( "#" ) ) {
-					// (the header only: "# <world>: floor r/g/b; sky h ... z ..."; other # lines are notes)
-					if( a.Length < 3 || !a[1].EndsWith( ":" ) || a[2] != "floor" ) continue;
+					// (the header only: "# <world>: floor r/g/b; sky h ... z ..."; other # lines are notes, and so is a header cut short)
+					if( a.Length < 4 || !a[1].EndsWith( ":" ) || a[2] != "floor" ) continue;
 					int i = Array.IndexOf( a, "floor" );
 					if( i > 0 ) Floor = a[i + 1].TrimEnd( ';' ).Split( '/' ).Select( int.Parse ).ToArray();
 					i = Array.IndexOf( a, "h" );
-					if( i > 0 ) {
+					if( i > 0 && i + 3 < a.Length ) {
 						SkyH = a[i + 1].Split( '/' ).Select( x => double.Parse( x, IC ) ).ToArray();
 						SkyZ = a[i + 3].Split( '/' ).Select( x => double.Parse( x, IC ) ).ToArray();
 						if( SkyH.Concat( SkyZ ).Max() <= 0.004 ) SkyH = SkyZ = null;
@@ -235,8 +237,9 @@ namespace Unpasm {
 			}
 			foreach( string s in asLines.Where( x => x.StartsWith( "#! area " ) ) ) {
 				string[] a = s.Substring( 8 ).Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				if( a.Length < 6 ) continue;
 				var mv = System.Text.RegularExpressions.Regex.Match( a[0], @"^vol(\d+):(\d+)" );
-				if( !mv.Success || a.Length < 6 ) continue;
+				if( !mv.Success ) continue;
 				int nVol = int.Parse( mv.Groups[1].Value ), nMtl = int.Parse( mv.Groups[2].Value );
 				if( nVol < w.Meshes.Count && nMtl < w.Meshes[nVol].Materials.Count ) R.MtlLight[w.Meshes[nVol].Materials[nMtl]] = a.Skip( a.Length - 4 ).Select( x => float.Parse( x, IC ) ).ToArray();
 				R.Report.Add( "area light: " + s.Substring( 8 ) );

@@ -5124,6 +5124,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nobonedsegsum" ) { Decompile.BonedSegSum = false; continue; }		// (the segment's sphere sum for meshes without bones only)
 				if( asArgs[i] == "--nolatestart" ) { StripOrder.LateStart = false; continue; }		// (StripInvert: a strip's first face after its second in their packet not tried at a later reset point)
 				if( asArgs[i] == "--nolatestartall" ) { StripOrder.LateStartAll = false; continue; }		// (StripInvert: the first late start found kept, though it misses the sum it is held to)
+				if( asArgs[i] == "--nohintstart" ) { StripOrder.HintStart = false; continue; }		// (StripInvert: a list solved without the collision data only not searched with it again from that order)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
 				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
@@ -5448,6 +5449,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: sums by every order near a right one: {0} lists found of {1} tried ({2} where no sum of the list can end at the value, {3} where no order stays near enough)", StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun );
 			Console.WriteLine( "unpasm: sums by the faces' turns alone: {0} lists found of {1} tried; by the order of a sweep: {2}; unsolved lists solved from a sweep order: {3}", StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved );
 			if( Environment.GetEnvironmentVariable( "UNPASM_VALIDCHECK" ) != null ) Console.WriteLine( "unpasm: windowed validity checks: {0}, against the whole check {1} differ (this process)", StripInvert.ValidInChecked, StripInvert.ValidInBad );
+			Console.WriteLine( "unpasm: lists solved without the collision data only, searched with it again from that order: {0} solved of {1}", StripOrder.HintSolved, StripOrder.HintTried );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );
 			Console.WriteLine( "unpasm: {0} copies of triangles the stripper dropped written for their collision", Decompile.CopiesWritten );
 			return nFailed > 0 ? 2 : 0;

@@ -35,6 +35,9 @@ namespace Unpasm {
 		public static int[] FailOrd, FailRot;
 		// (LateStart: the search starts from this order, not from its first orders; a start order that is not valid is not searched)...
 		public static int[] StartOrd, StartRot;
+		// (HintStart: the search starts from the valid order built from this one (_Rebuild): the order found without the collision
+		// data, its strips right; the faces' collision corners and packets' orders put back as near it as the first uses let them)...
+		public static int[] StartPref, StartPrefRot;
 
 		int N, NList, Lo, MaxV;
 		// (the corners the stripper saw, where they were others: DupOwn)
@@ -1182,7 +1185,7 @@ namespace Unpasm {
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 			sNote = s.Note;
 			// (not solved: once more from the orders a sweep over the mesh gives, the order a modeller's mesh most likely had)
-			if( R == null && SweepStart && PosOf != null ) {
+			if( R == null && SweepStart && PosOf != null && StartPref == null ) {
 				StripInvert s2 = new StripInvert();
 				s2.m_bSweepStart = true;
 				bool bGood2;
@@ -1328,6 +1331,16 @@ namespace Unpasm {
 				Ord = OrdS; Rot = RotS;
 				Cur = _Eval( Ord, Rot, true );
 				First += " [start order given]";
+			}
+			if( StartPref != null ) {
+				if( StartPref.Length != N ) { Note = "preferred start order not of the list"; return null; }
+				int[] RotIn = new int[N], RotS = new int[N];
+				for( int id = 0; id < N; id++ ) RotIn[id] = RotFix[id] >= 0 ? RotFix[id] : StartPrefRot[id];
+				int[] OrdS = _Rebuild( StartPref, RotIn, RotS, new int[0] );
+				if( OrdS == null || !_Valid( OrdS, RotS ) ) { Note = "no valid order from the preferred start"; return null; }
+				Ord = OrdS; Rot = RotS;
+				Cur = _Eval( Ord, Rot, true );
+				First += " [start from the order without: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();

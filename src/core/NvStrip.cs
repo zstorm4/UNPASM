@@ -47,6 +47,10 @@ namespace Unpasm {
 		// (LateStartAll: where an order is held to a sum and the first late start found misses it, every other reset point and first
 		// face is tried for one that gives it, the first found kept otherwise: grmmmortr00 seg 7.  --nolatestartall: the first found...)
 		public static bool LateStartAll = true;
+		// (HintStart: a list solved without the collision data only is searched with it once more, from the order found without it
+		// (StripInvert.StartPref): that order's strips are right, its packets' orders and first corners not; --nohintstart: off...)
+		public static bool HintStart = true;
+		public static int HintTried, HintSolved;
 		// (LateRing: a ring strip's first face put at a reset point's start near it; off: grdzzobby00 1783 not solved by it, 19 searches; --latering...)
 		public static bool LateRing = false;
 		public static int LateRingFound;
@@ -989,6 +993,30 @@ namespace Unpasm {
 					}
 #endif
 					if( Score( RI ) != nPerfect || FirstUse( RI ) != nFUPerfect ) { InvertNote += " (NvStrip disagrees)"; continue; }
+					if( nPass == 1 && aInfoAll != null && HintStart ) {
+						// (found without the collision data only: the search with it again, from the order just found)...
+						int[] OrdW = StripInvert.LastOrd, RotW = StripInvert.LastRot;
+						StripInvert.StartPref = (int[])OrdW.Clone();
+						StripInvert.StartPrefRot = (int[])RotW.Clone();
+						bool bGoodH;
+						string sNH;
+						List<int[]> RH;
+						try {
+							RH = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, InvertBudget, nSeed, Good, out bGoodH, out sNH );
+						} finally {
+							StripInvert.StartPref = null;
+							StripInvert.StartPrefRot = null;
+						}
+						HintTried++;
+						InvertNote += "; with collision from it: " + sNH;
+						if( RH != null && Score( RH ) == nPerfect && FirstUse( RH ) == nFUPerfect && (Good == null || bGoodH || !bGoodI) ) {
+							HintSolved++;
+							s_bInvertGood = bGoodH;
+							s_bInvertColl = true;
+							return RH;
+						}
+						StripInvert.LastOrd = OrdW; StripInvert.LastRot = RotW;
+					}
 					s_bInvertGood = bGoodI;
 					s_bInvertColl = nPass == 0;
 					return RI;

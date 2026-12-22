@@ -369,8 +369,8 @@ namespace Unpasm {
 		// A segment's sum far off (gomdgrunt01 12 steps, godm_bars 108: more than a handful of changes from one order): one legal change after
 		// another from the list's order, each taken when it brings the sum no further off (its steps, by their logarithm, over the
 		// axes), now and then one that does; abHold as in _Combos (a material's sum that the list has: kept at each change).
-		// The nearest orders met are put in Near, one with the sum in Found...
-		static string _Climb( XbMesh Mesh, _CList L, bool[] abHold, int nSeed ) {
+		// The nearest orders met are put in Near (by the segment's steps, the material's sum kept; nOf 1: the other way round), one with the sum in Found...
+		static string _Climb( XbMesh Mesh, _CList L, bool[] abHold, int nSeed, int nOf = 0 ) {
 			string sNote = "";
 			if( ++s_nClimbs > ComboClimbs ) return "no more";
 			_WithList( Mesh, L, () => {
@@ -420,11 +420,11 @@ namespace Unpasm {
 					Array.Copy( an, anBest, L.N );
 					if( !_ComboLegal( Mesh, L, an ) || !StripOrder.IndicesRight( _Decode( L, an ) ) ) continue;
 					if( f == 0 ) { L.Found.Add( (int[])an.Clone() ); break; }
-					if( L.Near != null && abHold[0] ) {
-						_SumIs( L, 0, an, afT );
-						if( (abHold[1] && !_SumIs( L, 1, an, afM )) || !Keys.Add( _SumKey( afT[0], afT[1], afT[2] ) ) ) continue;
+					if( L.Near != null && abHold[nOf] ) {
+						_SumIs( L, nOf, an, afT );
+						if( (abHold[1 - nOf] && !_SumIs( L, 1 - nOf, an, afM )) || !Keys.Add( _SumKey( afT[0], afT[1], afT[2] ) ) ) continue;
 						long nOff = 0;
-						for( int j = 0; j < 3; j++ ) nOff += Math.Abs( _FStepsL( (float)(afT[j] * L.Mul[0]), L.Want[0][j] ) );
+						for( int j = 0; j < 3; j++ ) nOff += Math.Abs( _FStepsL( (float)(afT[j] * L.Mul[nOf]), L.Want[nOf][j] ) );
 						int nAt = L.Near.FindIndex( q => q.Key > nOff );
 						L.Near.Insert( nAt < 0 ? L.Near.Count : nAt, new KeyValuePair<long, int[]>( nOff, (int[])an.Clone() ) );
 						if( L.Near.Count > ComboNear ) L.Near.RemoveAt( ComboNear );
@@ -563,22 +563,31 @@ namespace Unpasm {
 			return false;
 		}
 
-		// (a material of several lists that no combination gives: one list's order climbed to it, the biggest lists first, its segment's sum kept)
+		// (a material of several lists that no combination gives: climbed, the biggest lists first, each from where the ones before it have
+		// brought the sum, its segment's sum kept)
 		public static int ComboClimbLists = 6;
 		static bool _ClimbMaterial( XbMesh Mesh, List<_SegCtx> Ctxs, XbMaterial m ) {
 			if( ComboClimb <= 0 ) return false;
-			List<_CList> Ls = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) ).Select( r => _MakeCList( Mesh, x, r ) ) ).Where( l => l != null && l.N >= 12 ).OrderByDescending( l => l.N ).Take( ComboClimbLists ).ToList();
-			foreach( _CList L in Ls ) {
-				bool bSegNow = _SegSumRight( Mesh, L.X.Seg, L.X.Ape );
-				string sNote = _Climb( Mesh, L, new[] { bSegNow, true }, 0 );
-				_ComboNote( "{0} material {1} seg {2} list at {3}: climbed {4}", Mesh.Name, Mesh.Materials.IndexOf( m ), L.X.Seg, L.C.ListStart, sNote );
-				if( L.Found.Count == 0 ) continue;
-				uint[] anWas = L.X.Ape.Indices.ToArray();
-				Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
-				if( _WriteCombo( Mesh, L, L.Found[0] ) && _MtlSumRight( Mesh, m, null, null ) == 1 && (!bSegNow || _SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) return true;
-				for( int k = 0; k < anWas.Length; k++ ) L.X.Ape.Indices[k] = anWas[k];
-				_FinalOrder = WasFinal;
+			var Rs = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) && r.Mtl.NumIndices >= 36 ).Select( r => new KeyValuePair<_SegCtx, _Redo>( x, r ) ) ).OrderByDescending( q => q.Value.Mtl.NumIndices ).Take( ComboClimbLists ).ToList();
+			Dictionary<_SegCtx, uint[]> Was = Ctxs.ToDictionary( x => x, x => x.Ape.Indices.ToArray() );
+			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+			for( int nSweep = 0; nSweep < 2; nSweep++ ) {
+				foreach( var kv in Rs ) {
+					_CList L = _MakeCList( Mesh, kv.Key, kv.Value );
+					if( L == null ) continue;
+					bool bSegNow = _SegSumRight( Mesh, L.X.Seg, L.X.Ape );
+					L.Near = new List<KeyValuePair<long, int[]>>();
+					string sNote = _Climb( Mesh, L, new[] { bSegNow, true }, nSweep, 1 );
+					_ComboNote( "{0} material {1} seg {2} list at {3}: climbed {4}; nearest {5}", Mesh.Name, Mesh.Materials.IndexOf( m ), L.X.Seg, L.C.ListStart, sNote, L.Near.Count > 0 ? L.Near[0].Key.ToString() : "-" );
+					// (Near holds only orders nearer than any before)
+					int[] anO = L.Found.Count > 0 ? L.Found[0] : L.Near.Count > 0 ? L.Near[0].Value : null;
+					if( anO == null ) continue;
+					if( !_WriteCombo( Mesh, L, anO ) || (bSegNow && !_SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) { nSweep = 2; break; }
+					if( _MtlSumRight( Mesh, m, null, null ) == 1 ) return true;
+				}
 			}
+			foreach( var kv in Was ) for( int k = 0; k < kv.Value.Length; k++ ) kv.Key.Ape.Indices[k] = kv.Value[k];
+			_FinalOrder = WasFinal;
 			return false;
 		}
 		// The mesh put right where it is still off (SegOff: the segments whose spheres are).  True: something written...

@@ -1164,7 +1164,7 @@ namespace Unpasm {
 					if( !VertMap.TryGetValue( nKey, out nVert ) ) {
 						nVert = Ape.Verts.Count;
 						VertMap[nKey] = nVert;
-						ApeVert v = _Vert( Mesh, Mesh.GetVertex( nVB, nIdx ), Seg, bRigid, nSegBone );
+						ApeVert v = _Vert( Mesh, Mesh.GetVertex( nVB, nIdx ), Seg, bRigid, nSegBone, PrevSegVerts.Contains( nKey ) );
 						float fNudge;
 						if( ColorNudge.TryGetValue( nKey, out fNudge ) ) _NudgeColor( v, fNudge );
 						Ape.Verts.Add( v );
@@ -5221,7 +5221,8 @@ namespace Unpasm {
 		static int _nNormRowsBone;
 		static float[][] _aNormRows;
 
-		static ApeVert _Vert( XbMesh Mesh, XbMesh.Vertex x, XbSeg Seg, bool bRigid, int nSegBone ) {
+		// (bWelded: an earlier segment uses this VB vertex too, PasmNormal.ZeroSign)
+		static ApeVert _Vert( XbMesh Mesh, XbMesh.Vertex x, XbSeg Seg, bool bRigid, int nSegBone, bool bWelded = false ) {
 			ApeVert v = new ApeVert();
 			if( bRigid && nSegBone >= 0 ) {
 				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
@@ -5243,8 +5244,10 @@ namespace Unpasm {
 						_aNormRows = PasmNormal.Rows( m );
 					}
 					bool bFound;
-					v.Norm = PasmNormal.ModelNormal( _aNormRows, x.Norm, v.Norm, out bFound );
-					if( bFound && PasmNormal.PreferUnit ) v.Norm = PasmNormal.NearUnit( _aNormRows, x.Norm, v.Norm );
+					v.Norm = PasmNormal.ModelNormal( _aNormRows, x.Norm, v.Norm, out bFound, bWelded );
+					// (the unit one that compiles to the same bits as the one found: the compiled normal's, but for a normal found
+					// with another sign of zero, PasmNormal.ZeroSign)
+					if( bFound && PasmNormal.PreferUnit ) v.Norm = PasmNormal.NearUnit( _aNormRows, PasmNormal.Compile( _aNormRows, v.Norm ), v.Norm );
 				}
 			} else {
 				v.Pos = x.Pos;

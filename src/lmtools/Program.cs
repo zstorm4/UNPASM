@@ -2300,6 +2300,19 @@ namespace Unpasm {
 									string.Join( " / ", Near.Item3.Select( r => string.Format( "{0:R} {1:R} {2:R}", r[0], r[1], r[2] ) ) ) );
 							}
 						}
+						// (UNPASM_NORMEMUBACK: the other way round, the .ape's normals that compile to bits no compiled vertex has, with
+						// those among them a compiled normal equals as floats, zeros of either sign: PasmNormal.ZeroSign's cases)
+						if( Environment.GetEnvironmentVariable( "UNPASM_NORMEMUBACK" ) != null ) {
+							HashSet<string> Have = new HashSet<string>(), HaveLoose = new HashSet<string>();
+							Func<Vec3, string> Loose = v => (v.X == 0 ? 0 : v.X).ToString( "R" ) + "," + (v.Y == 0 ? 0 : v.Y).ToString( "R" ) + "," + (v.Z == 0 ? 0 : v.Z).ToString( "R" );
+							for( int nVB = 0; nVB < m.VBs.Count; nVB++ ) {
+								if( m.VBs[nVB].WeightCount > 0 || m.VBs[nVB].OffsetNorm < 0 ) continue;
+								for( int i = 0; i < m.VBs[nVB].VtxCount; i++ ) { Vec3 nC = m.GetVertex( nVB, i ).Norm; Have.Add( Bits( nC ) ); HaveLoose.Add( Loose( nC ) ); }
+							}
+							int nBack = 0, nBackLoose = 0;
+							if( Have.Count > 0 ) foreach( var t in MadeFrom ) { if( Have.Contains( Bits( t.Item1 ) ) ) continue; nBack++; if( HaveLoose.Contains( Loose( t.Item1 ) ) ) nBackLoose++; }
+							if( nBack > 0 ) Console.WriteLine( "  back {0}: {1} of {2} .ape normals compile to no compiled vertex's bits, {3} of them equal one but for the sign of a zero", sName, nBack, MadeFrom.Count, nBackLoose );
+						}
 						nAll += nM; nHit += nH; nMeshesAll++;
 						if( nM == nH ) nMeshes++; else if( asArgs.Length > 3 || nMeshesAll - nMeshes <= 12 ) Console.WriteLine( "  {0}: {1} of {2}", sName, nH, nM );
 					}
@@ -5328,6 +5341,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--invertrule" && i + 1 < asArgs.Length ) { StripOrder.InvertRule = int.Parse( asArgs[++i] ); continue; }		// (0: StripInvert only where the other searches find no order; 1: also where it gives the sum and they do not; 2: wherever theirs is not right in everything)
 				if( asArgs[i] == "--nosumorder" ) { Decompile.SumOrder = false; continue; }		// (the triangle order without the search for the material's average position)
 				if( asArgs[i] == "--nonormals" ) { Decompile.ExactNormals = false; continue; }		// (the normals as the plain rotation: PasmNormal.cs)
+				if( asArgs[i] == "--nozerosign" ) { PasmNormal.ZeroSign = false; continue; }		// (a normal no source gives to the bit is left missed, not looked for with zeros of either sign equal)
 				if( asArgs[i] == "--nowidetiny" ) { PasmNormal.WideTiny = false; continue; }		// (no component solved from a row of tiny coefficient: PasmNormal.WideSearch)
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }
 				if( asArgs[i] == "--child" && i + 2 < asArgs.Length ) { sClaimDir = asArgs[++i]; sChildNo = asArgs[++i]; continue; }

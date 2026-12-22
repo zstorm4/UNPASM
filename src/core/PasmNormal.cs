@@ -244,7 +244,17 @@ namespace Unpasm {
 			return false;
 		}
 
+		// (ZeroSign: pasm welds a vertex to an earlier one by float compares (pasm.exe 0x45EFF0: +0 equals -0), so a normal
+		// with a zero component whose signs of zero no source gives under these rows was an earlier segment's vertex of the
+		// same shape, welded: gorm_gen's and gorranibits' (0, -0.99999994, -0) under identity rows, which give it from no
+		// normal but are given (0, -0.99999994, 0) by (0, -1, 0).  Only for a vertex an earlier segment uses too (bWelded),
+		// where the search to the bit finds none and the plain normal does not compile to it as floats either: then the same
+		// search with zeros of either sign equal.  --nozerosign: left as missed, the plain normal)
+		public static bool ZeroSign = true;
+		public static int ZeroSignFound;
+		static bool s_bLoose;
 		static bool _Same( Vec3 a, Vec3 b ) {
+			if( s_bLoose ) return a.X == b.X && a.Y == b.Y && a.Z == b.Z;
 			return BitConverter.ToInt32( BitConverter.GetBytes( a.X ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.X ), 0 )
 				&& BitConverter.ToInt32( BitConverter.GetBytes( a.Y ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.Y ), 0 )
 				&& BitConverter.ToInt32( BitConverter.GetBytes( a.Z ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.Z ), 0 );
@@ -286,7 +296,7 @@ namespace Unpasm {
 			return Best;
 		}
 
-		public static Vec3 ModelNormal( float[][] aRows, Vec3 nBone, Vec3 nPlain, out bool bFound ) {
+		public static Vec3 ModelNormal( float[][] aRows, Vec3 nBone, Vec3 nPlain, out bool bFound, bool bWelded = false ) {
 			bFound = true;
 			if( _Same( Compile( aRows, nPlain ), nBone ) ) {
 				Exact++;
@@ -442,6 +452,8 @@ namespace Unpasm {
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_NORMDIAG" ) != null ) {
 				Vec3 g = Compile( aRows, nPlain );
+				Func<float, string> Hex = f => BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 ).ToString( "x8" );
+				Console.WriteLine( "  normdiag bits: want {0} {1} {2} rows {3}", Hex( nBone.X ), Hex( nBone.Y ), Hex( nBone.Z ), string.Join( " / ", aRows.Select( r => Hex( r[0] ) + " " + Hex( r[1] ) + " " + Hex( r[2] ) ) ) );
 				Console.WriteLine( "  normdiag: want {0:R} {1:R} {2:R} (len2 {3:R}) plain gives {4:R} {5:R} {6:R}; rows {7:R} {8:R} {9:R} / {10:R} {11:R} {12:R} / {13:R} {14:R} {15:R}; row len2 {16:R} {17:R} {18:R}", nBone.X, nBone.Y, nBone.Z, fLen2, g.X, g.Y, g.Z,
 					aRows[0][0], aRows[0][1], aRows[0][2], aRows[1][0], aRows[1][1], aRows[1][2], aRows[2][0], aRows[2][1], aRows[2][2], afLen2[0], afLen2[1], afLen2[2] );
 			}
@@ -449,6 +461,15 @@ namespace Unpasm {
 			if( !s_bFine ) {
 				Vec3 qWide;
 				if( WideBox > 0 && WideSearch( aRows, nBone, out qWide, Environment.GetEnvironmentVariable( "UNPASM_NORMDIAG" ) != null ) ) { bFound = true; Exact++; return qWide; }
+			}
+			if( ZeroSign && bWelded && !s_bLoose && !s_bFine && (nBone.X == 0 || nBone.Y == 0 || nBone.Z == 0) ) {
+				int nMissed = Missed, nExact = Exact;
+				s_bLoose = true;
+				Vec3 qLoose = ModelNormal( aRows, nBone, nPlain, out bFound );
+				s_bLoose = false;
+				Missed = nMissed; Exact = nExact;
+				// (the plain normal itself, already equal but for a zero's sign: left as it was, counted missed)
+				if( bFound && !(qLoose.X == nPlain.X && qLoose.Y == nPlain.Y && qLoose.Z == nPlain.Z) ) { ZeroSignFound++; return qLoose; }
 			}
 			Missed++;
 			bFound = false;

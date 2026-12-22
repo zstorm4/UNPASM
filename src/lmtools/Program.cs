@@ -3205,6 +3205,46 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "segtrace": {
+					// The running sum of a segment's corners (Kong order, as ComputeSegBoundingSphereFromKongTris), per material: the sum
+					// at its start and end and the smallest and largest magnitude it passes per axis, with the float step of those, in
+					// steps of the final sum and of the centre: a reorder inside a material moves the sum by multiples of the step the
+					// running sum has there (its rounding), so where every material's step is coarse the centre's fine offset is fixed
+					// by the positions.  segtrace <ape> <seg> [<want x> <want y> <want z>]...
+					ApeFile F = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					ApeSegment Seg = F.Segments[int.Parse( asArgs[2] )];
+					Func<float, double> Ulp = v => { float a = Math.Abs( v ); if( a == 0 ) return Math.Pow( 2, -149 ); int e = (int)Math.Floor( Math.Log( a, 2 ) ); if( Math.Pow( 2, e ) > a ) e--; if( Math.Pow( 2, e + 1 ) <= a ) e++; return Math.Pow( 2, e - 23 ); };
+					List<List<Vec3>> Per = new List<List<Vec3>>();
+					foreach( ApeMaterial m in Seg.Materials ) { List<Vec3> L = new List<Vec3>(); Decompile.MtlCorners( Seg, m, L ); Per.Add( L ); }
+					int nAll = Per.Sum( L => L.Count );
+					float fR = IntelSse.Rcp( (float)nAll );
+					float[] P = new float[3];
+					double[] E = new double[3];
+					List<string> Lines = new List<string>();
+					for( int k = 0; k < Per.Count; k++ ) {
+						float[] P0 = (float[])P.Clone(), Mn = { float.MaxValue, float.MaxValue, float.MaxValue }, Mx = new float[3];
+						foreach( Vec3 p in Per[k] ) {
+							float[] q = { p.X, p.Y, p.Z };
+							for( int j = 0; j < 3; j++ ) { P[j] = (float)(P[j] + q[j]); E[j] += q[j]; float a = Math.Abs( P[j] ); Mn[j] = Math.Min( Mn[j], a ); Mx[j] = Math.Max( Mx[j], a ); }
+						}
+						Lines.Add( string.Format( "  mtl {0} ({1} corners): " + string.Join( "; ", Enumerable.Range( 0, 3 ).Select( j => string.Format( "{0} {1:G6} -> {2:G6}, |run| {3:G4}..{4:G4}, step {5:G3}", "xyz"[j], P0[j], P[j], Mn[j], Mx[j], Ulp( Mx[j] ) ) ) ), k, Per[k].Count ) );
+					}
+					Console.WriteLine( "{0} seg {1}: {2} materials, {3} corners; final sum {4:R} {5:R} {6:R}, exact {7:R} {8:R} {9:R}; centre {10:R} {11:R} {12:R}", Path.GetFileName( asArgs[1] ), asArgs[2], Per.Count, nAll, P[0], P[1], P[2], E[0], E[1], E[2], (float)(P[0] * fR), (float)(P[1] * fR), (float)(P[2] * fR) );
+					for( int j = 0; j < 3; j++ ) Console.WriteLine( "  {0}: final sum's step {1:G3} (centre step {2:G3}); float sum - exact = {3:G4} = {4:F1} final-sum steps", "xyz"[j], Ulp( P[j] ), Ulp( (float)(P[j] * fR) ), P[j] - E[j], (P[j] - E[j]) / Ulp( P[j] ) );
+					if( asArgs.Length > 5 ) {
+						float[] W = { float.Parse( asArgs[3], System.Globalization.CultureInfo.InvariantCulture ), float.Parse( asArgs[4], System.Globalization.CultureInfo.InvariantCulture ), float.Parse( asArgs[5], System.Globalization.CultureInfo.InvariantCulture ) };
+						for( int j = 0; j < 3; j++ ) {
+							// (the sums that give the wanted centre)
+							List<float> Ok = new List<float>();
+							float s0 = (float)(W[j] / fR);
+							for( int d = -40; d <= 40; d++ ) { float s = Decompile.StepFloat( s0, d ); if( (float)(s * fR) == W[j] ) Ok.Add( s ); }
+							Console.WriteLine( "  {0}: sums giving the wanted centre {1}; from the float sum now {2} steps, from the exact {3:F1}", "xyz"[j], Ok.Count == 0 ? "none" : Ok.Min().ToString( "R" ) + ".." + Ok.Max().ToString( "R" ),
+								Ok.Count == 0 ? "-" : ((Ok.Min() - P[j]) / Ulp( P[j] )).ToString( "F0" ) + ".." + ((Ok.Max() - P[j]) / Ulp( P[j] )).ToString( "F0" ), Ok.Count == 0 ? 0 : (Ok.Min() - E[j]) / Ulp( P[j] ) );
+						}
+					}
+					foreach( string s in Lines ) Console.WriteLine( s );
+					return 0;
+				}
 				case "segmtlperm": {
 					// Which orders of a segment's materials give the compiled segment centre (average spheres only): every order of the
 					// .ape segment's materials, put through AddMatToSeg's sort (opaque before translucent, then by order number), each

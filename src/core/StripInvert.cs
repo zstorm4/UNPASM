@@ -38,6 +38,18 @@ namespace Unpasm {
 		// (HintStart: the search starts from the valid order built from this one (_Rebuild): the order found without the collision
 		// data, its strips right; the faces' collision corners and packets' orders put back as near it as the first uses let them)...
 		public static int[] StartPref, StartPrefRot;
+		// (TwinRelabel: two faces of the list on the same corners the same way round are one face twice: which of the two the compiled
+		// list writes first the stripper decides, which has the earlier collision triangle the input's order.  The collision triangles
+		// are dealt to them in the compiled order (StripOrder's Chain), so where a round is wrong the two's triangles are exchanged
+		// and the two change places in the order (the same faces in the same places: only their names change), kept where the order
+		// gets further.  Only in a search of its own, after the search without it has left the list (Solve): a list solved before
+		// is solved as before; --notwinrelabel: off...)
+		public static bool TwinRelabel = true;
+		public static int TwinRelabels, TwinLists, TwinSolved;
+		bool m_bTwin;
+		List<int[]> _Twins;
+		int[] _TwName;			// (by a face's name now: the name it was given, StripOrder's)
+		Res _TwTried;
 
 		int N, NList, Lo, MaxV;
 		// (the corners the stripper saw, where they were others: DupOwn)
@@ -158,7 +170,7 @@ namespace Unpasm {
 		List<int>[] _PkFaces;
 		bool _ValidIn( int[] Ord, int[] Rot, int[] New, int[] RotOut, int lo, int hi ) {
 			if( !ValidIn ) return _Valid( New, RotOut );
-			bool bHit = _VcOrd != null;
+			bool bHit = _VcOrd != null && _PkInfo == Info;
 			for( int i = 0; i < N && bHit; i++ ) if( _VcOrd[i] != Ord[i] || _VcRot[i] != Rot[i] ) bHit = false;
 			if( !bHit ) {
 				_PkSetup();
@@ -1184,6 +1196,19 @@ namespace Unpasm {
 			FailOrd = null; FailRot = null;
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 			sNote = s.Note;
+			// (not solved, and the list has two same faces: once more with their collision triangles exchanged where a round is wrong)
+			if( R == null && s._Twins != null && s._Twins.Count > 0 ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				StripInvert s3 = new StripInvert();
+				s3.m_bTwin = true;
+				TwinLists++;
+				bool bGood3;
+				List<int[]> R3 = s3._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood3 );
+				if( R3 != null ) {
+					s3._TwinUnname( ref LastOrd, ref LastRot );
+					R = R3; bGood = bGood3; sNote += " [two same faces' collision triangles exchanged: " + s3.Note + "]"; TwinSolved++;
+				} else { FailOrd = FOrd; FailRot = FRot; }
+			}
 			// (not solved: once more from the orders a sweep over the mesh gives, the order a modeller's mesh most likely had)
 			if( R == null && SweepStart && PosOf != null && StartPref == null ) {
 				StripInvert s2 = new StripInvert();
@@ -1195,6 +1220,71 @@ namespace Unpasm {
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
 			return R;
+		}
+
+		// Twins at a wrong round: each pair with a face not yet in a strip before it (those of the wrong round first, 48 at most) has
+		// its collision triangles exchanged and changes places in the order; the first exchange that gets the order further is
+		// kept and the pairs tried again.  Returns the exchanges kept...
+		int _TwinTry( ref int[] Ord, ref int[] Rot, ref Res Cur, ref int nEvals ) {
+			int nKept = 0;
+			for( bool bAgain = true; bAgain && !Cur.Solved && Cur.Bad < Cur.Rounds && nKept < 2 * _Twins.Count; ) {
+				bAgain = false;
+				int r = Cur.Bad;
+				int[] anRound = Cur.StrRound;
+				List<int> Cand = Enumerable.Range( 0, _Twins.Count ).Where( k => anRound[_Twins[k][0]] >= r || anRound[_Twins[k][1]] >= r )
+					.OrderBy( k => anRound[_Twins[k][0]] == r || anRound[_Twins[k][1]] == r ? 0 : 1 ).ThenBy( k => k ).Take( 48 ).ToList();
+				int[] anPos = new int[N];
+				for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+				foreach( int k in Cand ) {
+					int a = _Twins[k][0], b = _Twins[k][1];
+					// (the face at a's place goes in from the corner it went in from, under b's name, and so the other)
+					int nRb = Array.IndexOf( F0[b], F0[a][Rot[a]] ), nRa = Array.IndexOf( F0[a], F0[b][Rot[b]] );
+					int[][] InfoN = (int[][])Info.Clone();
+					InfoN[a] = Info[b]; InfoN[b] = Info[a];
+					int[] FixN = (int[])RotFix.Clone();
+					bool bFits = true;
+					foreach( int x in new[] { a, b } ) {
+						int nFix = Array.IndexOf( F0[x], InfoN[x][2] );
+						if( x < NList ) nFix = 0;		// (a list face is written as it went in)
+						FixN[x] = nFix;
+						if( nFix >= 0 && (x == a ? nRa : nRb) != nFix ) bFits = false;
+					}
+					if( !bFits ) continue;
+					int[] OrdN = (int[])Ord.Clone(), RotN = (int[])Rot.Clone();
+					OrdN[anPos[a]] = b; OrdN[anPos[b]] = a;
+					RotN[a] = nRa; RotN[b] = nRb;
+					int[][] InfoO = Info;
+					int[] FixO = RotFix;
+					Info = InfoN; RotFix = FixN;
+					Res Rn = null;
+					if( _Valid( OrdN, RotN ) ) { Rn = _Eval( OrdN, RotN, true ); nEvals++; }
+					if( Rn != null && Rn.Better( Cur ) ) {
+						Ord = OrdN; Rot = RotN; Cur = Rn;
+						{ int nT = _TwName[a]; _TwName[a] = _TwName[b]; _TwName[b] = nT; }
+						nKept++;
+						TwinRelabels++;
+						bAgain = true;
+						break;
+					}
+					Info = InfoO; RotFix = FixO;
+				}
+			}
+			return nKept;
+		}
+
+		// (an order and its turns under the names the faces were given: what the callers keep of a search, LastOrd / FailOrd)
+		void _TwinUnname( ref int[] Ord, ref int[] Rot ) {
+			if( Ord == null || Rot == null || _TwName == null || Ord.Length != N ) return;
+			bool bAny = false;
+			for( int id = 0; id < N && !bAny; id++ ) if( _TwName[id] != id ) bAny = true;
+			if( !bAny ) return;
+			int[] O = new int[N], R = (int[])Rot.Clone();
+			for( int i = 0; i < N; i++ ) {
+				int id = Ord[i], nWas = _TwName[id];
+				O[i] = nWas;
+				R[nWas] = Array.IndexOf( F0[nWas], F0[id][Rot[id]] );
+			}
+			Ord = O; Rot = R;
 		}
 
 		List<int[]> _Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood ) {
@@ -1230,6 +1320,25 @@ namespace Unpasm {
 				if( id < NList ) { if( RotFix[id] > 0 ) nCornerClash++; RotFix[id] = 0; }
 			}
 			int[] Rot = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+			_Twins = new List<int[]>();
+			if( TwinRelabel && aInfo != null && !DupOwn ) {
+				// (faces with a collision triangle on the same corners the same way round, groups of up to 6: every pair)
+				Dictionary<long, List<int>> ByKey = new Dictionary<long, List<int>>();
+				for( int id = 0; id < N; id++ ) {
+					if( Info[id] == null ) continue;
+					int[] f = F0[id];
+					int m = f[0] <= f[1] && f[0] <= f[2] ? 0 : f[1] <= f[2] ? 1 : 2;
+					long nKey = ((long)f[m] << 42) | ((long)f[(m + 1) % 3] << 21) | (long)f[(m + 2) % 3];
+					List<int> L;
+					if( !ByKey.TryGetValue( nKey, out L ) ) ByKey[nKey] = L = new List<int>();
+					L.Add( id );
+				}
+				foreach( List<int> L in ByKey.Values ) {
+					if( L.Count < 2 || L.Count > 6 ) continue;
+					for( int i = 0; i < L.Count; i++ ) for( int j = i + 1; j < L.Count; j++ ) _Twins.Add( new[] { L[i], L[j] } );
+				}
+			}
+			_TwName = Enumerable.Range( 0, N ).ToArray();
 			_ListOrder();
 			// (the edges with one face: from a run in any order)
 			if( !Sim.Init( _FV( Enumerable.Range( 0, N ).ToArray(), Rot ), N, MaxVS ) ) { Note = "a degenerate face"; return null; }
@@ -1357,10 +1466,18 @@ namespace Unpasm {
 			// around a moved face (_IntroMove): the lists the first two solve are solved as before...
 			int[] OrdM0 = null, RotM0 = null;
 			Res CurM0 = null;
+			// (the twins' names as each of those orders has them: TwinRelabel)
+			int[][] InfoS0 = Info, InfoM0 = null;
+			int[] RotFixS0 = RotFix, RotFixM0 = null;
+			int[] TwS0 = (int[])_TwName.Clone(), TwM0 = null;
 			for( int nMode = 0; nMode < (IntroSearch ? 3 : 2) && !Cur.Solved; nMode++ ) {
-			if( nMode == 1 ) { OrdM0 = Ord; RotM0 = Rot; CurM0 = Cur; Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0; }
+			if( nMode == 1 ) {
+				OrdM0 = Ord; RotM0 = Rot; CurM0 = Cur; Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0;
+				InfoM0 = Info; RotFixM0 = RotFix; TwM0 = (int[])_TwName.Clone();
+				Info = InfoS0; RotFix = RotFixS0; _TwName = (int[])TwS0.Clone();
+			}
 			if( nMode == 2 ) {
-				if( CurM0.Better( Cur ) ) { Ord = OrdM0; Rot = RotM0; Cur = CurM0; }
+				if( CurM0.Better( Cur ) ) { Ord = OrdM0; Rot = RotM0; Cur = CurM0; Info = InfoM0; RotFix = RotFixM0; _TwName = (int[])TwM0.Clone(); }
 				T = null; nStuck = 0; nPlateau = 0;
 			}
 			nBudget = nMode == 2 ? nEvals + nBudgetAll / 2 : nBudgetAll * (nMode + 1) / 2;
@@ -1375,6 +1492,17 @@ namespace Unpasm {
 					nEvals++;
 					T = null;
 					if( Cur.Solved || Cur.Bad > Cur.Rounds ) break;
+				}
+				if( m_bTwin && _Twins.Count > 0 && _TwTried != Cur ) {
+					_TwTried = Cur;
+					int nTw = _TwinTry( ref Ord, ref Rot, ref Cur, ref nEvals );
+					if( nTw > 0 ) {
+						T = null;
+						if( Diag ) Console.WriteLine( "    inv:   twins: {0} pairs' collision triangles exchanged: round {1} of {2}", nTw, Cur.Bad, Cur.Rounds );
+						Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
+						if( Cur.Solved ) break;
+						continue;
+					}
 				}
 				int r = Cur.Bad;
 				if( T == null ) T = _Tables( Ord, Rot, r );

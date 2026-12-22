@@ -51,6 +51,10 @@ namespace Unpasm {
 		// (StripInvert.StartPref): that order's strips are right, its packets' orders and first corners not; --nohintstart: off...)
 		public static bool HintStart = true;
 		public static int HintTried, HintSolved;
+		// (TwinColl: a list not solved with the collision data that holds two faces on the same corners the same way round is searched
+		// again with the two's collision triangles exchanged (at most two such pairs: three more searches); off: StripInvert.TwinRelabel does it inside the search; --twincoll...)
+		public static bool TwinColl = false;
+		public static int TwinCollTried, TwinCollSolved;
 		// (LateRing: a ring strip's first face put at a reset point's start near it; off: grdzzobby00 1783 not solved by it, 19 searches; --latering...)
 		public static bool LateRing = false;
 		public static int LateRingFound;
@@ -941,6 +945,36 @@ namespace Unpasm {
 						string sLate;
 						RI = _LateStart( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, nSeed, Good, out bGoodI, out sLate );
 						if( sLate != "" ) InvertNote += " [" + sLate + "]";
+					}
+					if( RI == null && nPassD == 0 && TwinColl ) {
+						// (two faces on the same corners, the same way round: which of them the compiled list writes first the stripper decides,
+						// which has the earlier collision triangle the input's order; the collision triangles were dealt in the compiled
+						// order (Chain), so they are tried the other way round too: the faces are the same, only their names change)...
+						List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+						Dictionary<string, List<int>> ByKey = new Dictionary<string, List<int>>();
+						for( int t = 0; t < FA.Count; t++ ) {
+							if( aInfoAll[t] == null ) continue;
+							int[] f = FA[t];
+							int m = f[0] <= f[1] && f[0] <= f[2] ? 0 : f[1] <= f[2] ? 1 : 2;
+							string sKey = f[m] + "," + f[(m + 1) % 3] + "," + f[(m + 2) % 3];
+							List<int> L;
+							if( !ByKey.TryGetValue( sKey, out L ) ) ByKey[sKey] = L = new List<int>();
+							L.Add( t );
+						}
+						List<List<int>> Pairs = ByKey.Values.Where( L => L.Count == 2 ).Take( 2 ).ToList();
+						for( int nMask = 1; RI == null && nMask < (1 << Pairs.Count); nMask++ ) {
+							int[][] aI = (int[][])aInfoAll.Clone();
+							for( int k = 0; k < Pairs.Count; k++ ) {
+								if( (nMask & (1 << k)) == 0 ) continue;
+								aI[Pairs[k][0]] = aInfoAll[Pairs[k][1]];
+								aI[Pairs[k][1]] = aInfoAll[Pairs[k][0]];
+							}
+							string sTw;
+							TwinCollTried++;
+							RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aI, InvertBudget, nSeed, Good, out bGoodI, out sTw );
+							InvertNote += " [twins' collision triangles exchanged (" + nMask + "): " + sTw + "]";
+							if( RI != null ) TwinCollSolved++;
+						}
 					}
 #if LMTOOLS
 					if( RI == null && nPassD == 0 && Environment.GetEnvironmentVariable( "UNPASM_FREEFACE" ) != null ) {

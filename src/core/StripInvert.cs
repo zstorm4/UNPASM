@@ -1728,6 +1728,30 @@ namespace Unpasm {
 				Console.WriteLine( "    inv: exh: {0} packets ({1}), {2} valid orders, {3} give the compiled list, best wrong round {4}", Chains.Count, string.Join( "+", Chains.Select( c => c.Count ) ), nOrders, nHits, nBestBad );
 			}
 #endif
+#if LMTOOLS
+			// (UNPASM_INVSTARTFILE: a diagnostic: the order in that file, "a,b,c a,b,c ..." faces as corners, checked and judged)
+			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTFILE" ) != null ) {
+				string[] asF = System.IO.File.ReadAllText( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTFILE" ) ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries );
+				int[] OrdD = new int[N], RotD = new int[N];
+				bool[] abU = new bool[N];
+				bool bAll = asF.Length == N;
+				for( int i = 0; bAll && i < N; i++ ) {
+					int nId = -1, nR = 0;
+					if( asF[i].Contains( ":" ) ) { nId = int.Parse( asF[i].Split( ':' )[0] ); nR = int.Parse( asF[i].Split( ':' )[1] ); if( nId >= N || abU[nId] ) { bAll = false; break; } abU[nId] = true; OrdD[i] = nId; RotD[nId] = nR; continue; }
+					int[] q = asF[i].Split( ',' ).Select( int.Parse ).ToArray();
+					for( int id = 0; id < N && nId < 0; id++ ) for( int r = 0; r < 3; r++ ) if( !abU[id] && F0[id][r] == q[0] && F0[id][(r + 1) % 3] == q[1] && F0[id][(r + 2) % 3] == q[2] ) { nId = id; nR = r; break; }
+					if( nId < 0 ) { bAll = false; break; }
+					abU[nId] = true; OrdD[i] = nId; RotD[nId] = nR;
+				}
+				Console.WriteLine( "    inv: start file: {0} ({1} of {2})", bAll ? "all faces found" : "faces not found", asF.Length, N );
+				if( bAll ) {
+					Console.WriteLine( "    inv: start file: valid {0}; turns against RotFix {1}", _Valid( OrdD, RotD ), Enumerable.Range( 0, N ).Count( id => RotFix[id] >= 0 && RotFix[id] != RotD[id] ) );
+					Res RD = _Eval( OrdD, RotD, true );
+					Console.WriteLine( "    inv: start file: solved {0}, wrong round {1} of {2}; order {3}", RD.Solved, RD.Bad, RD.Rounds, string.Join( " ", OrdD.Select( id => id + "r" + RotD[id] ) ) );
+					if( Diag ) _Dump( OrdD, RotD, RD );
+				}
+			}
+#endif
 			if( StartOrd != null ) {
 				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();
 				if( OrdS.Length != N || !_Valid( OrdS, RotS ) ) { Note = "start order not valid"; return null; }

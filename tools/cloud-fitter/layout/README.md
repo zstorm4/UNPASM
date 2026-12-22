@@ -10,3 +10,8 @@ Result: volume 2 materials 23-27 and volume 3 materials 43-45 reordered, 3791 ->
 ## Later passes (Dec 20)
 - `a12/` (with the tools of agents 10 and 11 in `a12/tools/`): `fsim2.py` is the Python packer over front orders, backs and front corner turns (`#! apetris -turn`/`-flip`, numbering in `premap.json`); `init3.py`/`rchart.py`/`rseq.py` read retail's chart order; `gmat.py`, `greedy6.py`/`greedy7.py` and `anneal.py` search one or several materials together (materials that share corners across volumes have to move together); `outG.py`/`border.py`/`fast2.py` split a material into groups that share no edges and search each exhaustively, then the back order; `writer2.py` writes the lines; `est3.py` is the estimate rebuilt on a real bake.
 - Result: volume 2 material 25 order and volume 3 material 44 backs rebuilt from retail's chart order: 4024 -> 4393 of 4398 at retail's texels, we06 2.812 -> 2.719 (data commit ab54b90). Front corner turns turned out not to change chart links except which edge a front's own back takes.
+
+## we05 (Dec 22)
+- `we05/`: the we06 tools adapted to we05 (per-volume texel sizes and pages), plus `local.py` (fast evaluator for a group of materials, cross-volume pairs included), `pairs`/`bperm2`/`mv2`/`mvF`/`mvfb`/`autofix` searches, `w05.py` writer and `rseqf.py` (faster retail chart-order replay). See `we05/NOTES.md`.
+- Finding: retail's joined back charts can't form when the backs follow the front order (the shared back hits the 3-link limit), so they need their own `#! backs` order, then whole back charts moved until the chart sequence matches retail's.
+- Result: all 6691 of 6691 triangles at retail's texels (was 3860), we05 2.337 -> 1.835 (data commit 6b46249).

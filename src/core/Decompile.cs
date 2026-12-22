@@ -4848,6 +4848,12 @@ namespace Unpasm {
 			m.Layers[0].Texnames[ApeLayer.TEXTURE_DIFFUSE] = "black";
 			m.Layers[0].Commands.ShaderNum = APE_oBASE;
 			m.Layers[0].Commands.Flags = 0x01;
+			// The exporter's tint for a material without *tint is white (MatStringParser.cpp), and the art's undrawn
+			// materials have it.  No compiled material holds it, but pasm's lightmapper multiplies its bounce shot by
+			// the tint of the material under the hottest texel (Radiosity.cpp FindHighestEnergy()), and a placed
+			// object's undrawn triangles are in its lightmap (LightMapGen.cpp AddVolumeKongMesh()): black shot nothing...
+			m.Commands.Tint = new Vec3( 1, 1, 1 );
+			m.Layers[0].Commands.Tint = new Vec3( 1, 1, 1 );
 			return m;
 		}
 

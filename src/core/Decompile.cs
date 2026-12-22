@@ -48,7 +48,7 @@ using System.Text;
 
 namespace Unpasm {
 
-	static class Decompile {
+	static partial class Decompile {
 		// Worlds keep their shipped lightmaps (an extension pasm doesn't read): the lightmap's name in the base
 		// layer's texture slot LIGHTMAP_SLOT (APE_LAYER_TEXTURE_UNUSED_1), its UVs in each vertex's UV set
 		// LIGHTMAP_UV_SET (no shader uses four layers)...
@@ -666,6 +666,9 @@ namespace Unpasm {
 			_BoxSides( Mesh );
 			_bObjectMesh = true;
 			int nCollLOD;
+#if LMTOOLS
+			_ResumeOpen( Mesh );
+#endif
 			try {
 				nCollLOD = DecompileSegments( Mesh, f );
 			} finally {
@@ -675,15 +678,27 @@ namespace Unpasm {
 			_afBoxCur = null;
 			_SegBoxCur.Clear();
 			_NoDrawPackets.Clear();
+#if LMTOOLS
+			_ResumeRest( Mesh, f );
+			if( _ResumeApe == null )
+#endif
 			if( TwinCarry ) _TwinPass( Mesh );
 			_TwinSolved.Clear(); _TwinLeft.Clear();
+#if LMTOOLS
+			if( _ResumeApe == null ) {
+#endif
 			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
 			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
-			_SegCtxs.Clear();
+#if LMTOOLS
+			}
+#endif
 			// (copies of a triangle put where pasm's lightmap clusters give the master's lightmap UVs: PasmLmUV.PlaceCopies)
 			if( !KeepLightMaps && !Mesh.GameCube ) PasmLmUV.PlaceCopies( f, Mesh );
 			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
 			_FitSpheresAndLightmapUVs( Mesh, f );
+			// (what is still off: lists' orders by many legal changes at once: ComboOrder.cs)
+			_ComboFinish( Mesh, f, _SegCtxs );
+			_SegCtxs.Clear();
 			_FitSegs.Clear();
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_MTLDIAG" ) != null ) {
@@ -1754,6 +1769,9 @@ namespace Unpasm {
 				}
 #endif
 				// (NoDrawAlone: also a segment with no searched list, for its undrawn materials' orders: gomp04hil1a, collision only)
+#if LMTOOLS
+				if( _ResumeApe == null )
+#endif
 				if( SumOrder && (Redos.Count > 0 || (NoDrawAlone && NoDrawSegSum)) && (Mesh.Bones.Count == 0 || BonedSegSum) && !KeepLightMaps && !Mesh.GameCube ) _SegmentSum( Mesh, s, Ape, Redos );
 				if( SumNudge && Mesh.Bones.Count > 0 && !KeepLightMaps && !Mesh.GameCube ) _NudgeSum( Mesh, s, Ape );
 				if( Ape.Materials.Count > 0 && !KeepLightMaps && Mesh.Bones.Count > 0 && !Mesh.GameCube ) _FitSegs.Add( new KeyValuePair<int, ApeSegment>( s, Ape ) );
@@ -2598,7 +2616,15 @@ namespace Unpasm {
 							_ExtraSpec = null;
 							List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
 							s_bMaterialPass = true; s_bCollectOnly = true;
-							_ReorderForStripper( Mesh, c, T2, null, r.InColl );
+							// (the walks start from the order the list has where that is legal: asked first, without the list's whole
+							// search, which only came back to it: the same orders, most of this pass's time gone)
+							if( Cands[0].Count * 3 == nNum ) {
+								_SolveInput = Cands[0]; StripOrder.OpenOnly = true;
+								_ReorderForStripper( Mesh, c, T2, null, r.InColl );
+								_SolveInput = null; StripOrder.OpenOnly = false;
+								T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
+							}
+							if( !bWalked ) _ReorderForStripper( Mesh, c, T2, null, r.InColl );
 							s_bMaterialPass = false; s_bCollectOnly = false;
 							_ExtraSum = null;
 							ApartTris.Clear();
@@ -4018,10 +4044,17 @@ namespace Unpasm {
 #if LMTOOLS
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
 #endif
+#if LMTOOLS
+			List<int[]> WasForce = _ForceOrder;
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _ResumeOrder( Mesh, Cluster, Tris, VBTris );
+#endif
 			// (TwinCarry: the list's twin key, and an order a twin list of this mesh was solved with, in this list's vertices)
 			string sTwin = TwinCarry && bColl && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
-			List<int[]> P = _ForceOrder != null ? _ForceOrder : _TwinOnly ? null : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain : null, Sum );
-			if( sTwin != null ) {
+			List<int[]> P = _ForceOrder != null ? _ForceOrder : _TwinOnly ? null : StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : _SolveInput, bColl ? MakeChain : null, Sum );
+#if LMTOOLS
+			_ForceOrder = WasForce;
+#endif
+			if( sTwin != null && _SolveInput == null ) {
 				Func<List<int[]>, bool> GoodOrder = O => O != null && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, Cluster, O );
 				bool bGoodP = !_TwinOnly && GoodOrder( P );
 				if( !bGoodP ) {

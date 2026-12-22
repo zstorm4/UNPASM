@@ -680,6 +680,9 @@ namespace Unpasm {
 		}
 
 		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && _LastScore( R ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect); }
+		public static int LastLo;			// (the first vertex the last list brought into its VB, as FirstUse has it)
+		public static bool OpenOnly;		// (the measures set for a list and its input order asked, nothing searched: Decompile._WithList...)
+		public static bool FirstUseOk( List<int[]> R ) { return _LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect; }
 		public static int SumSolved, SumLeft;
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
 			_Sum = null;
@@ -826,6 +829,7 @@ namespace Unpasm {
 			int nLo = AllV.Count > 0 ? AllV.Max() : 0;
 			while( AllV.Contains( nLo - 1 ) ) nLo--;
 			if( LoOverride > nLo ) nLo = LoOverride;
+			LastLo = nLo;
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_FUDIAG" ) != null ) {
 				List<int> S0 = new List<int>(); HashSet<int> Seen0 = new HashSet<int>();
@@ -880,6 +884,7 @@ namespace Unpasm {
 				}
 				if( _SumMiss == null ) _SumMiss = Cur;
 			}
+			if( OpenOnly ) return null;
 			// Then the order the VB's indices tell: pasm numbered the VB's vertices as the art's triangles first used them,
 			// so sorted by their newest vertex (then the next), each rotated so its corners that are new come in index
 			// order, the faces are likely in the art's order...

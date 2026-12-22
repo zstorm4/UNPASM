@@ -566,8 +566,14 @@ namespace Unpasm {
 		// (a material of several lists that no combination gives: climbed, the biggest lists first, each from where the ones before it have
 		// brought the sum, its segment's sum kept)
 		public static int ComboClimbLists = 6;
+		static HashSet<ulong> _ClimbedFrom = new HashSet<ulong>();
 		static bool _ClimbMaterial( XbMesh Mesh, List<_SegCtx> Ctxs, XbMaterial m ) {
 			if( ComboClimb <= 0 ) return false;
+			// (from the same orders once: it would come to the same end)
+			ulong nKey = (ulong)Mesh.Materials.IndexOf( m );
+			foreach( XbCluster c in m.Clusters ) nKey = (nKey ^ _OrderHash( _KnownOrder( Mesh, c ) )) * 1099511628211UL;
+			foreach( _SegCtx x in Ctxs ) nKey = nKey * 31 + (_SegSumRight( Mesh, x.Seg, x.Ape ) ? 1UL : 0UL);
+			if( !_ClimbedFrom.Add( nKey ) ) return false;
 			var Rs = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) && r.Mtl.NumIndices >= 36 ).Select( r => new KeyValuePair<_SegCtx, _Redo>( x, r ) ) ).OrderByDescending( q => q.Value.Mtl.NumIndices ).Take( ComboClimbLists ).ToList();
 			Dictionary<_SegCtx, uint[]> Was = Ctxs.ToDictionary( x => x, x => x.Ape.Indices.ToArray() );
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
@@ -725,7 +731,7 @@ namespace Unpasm {
 			List<int> MtlOff = Enumerable.Range( 0, Mesh.Materials.Count ).Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ).ToList();
 			if( SegOff.Count == 0 && MtlOff.Count == 0 ) return;
 			_ComboNote( "{0}: segments off {1}; materials off {2}", Mesh.Name, string.Join( " ", SegOff ), string.Join( " ", MtlOff ) );
-			_ChgKnown.Clear();
+			_ChgKnown.Clear(); _ClimbedFrom.Clear();
 			Vec3[][] Fitted = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
 			uint[][] aIdx = f.Segments.Select( g => g.Indices.ToArray() ).ToArray();
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );

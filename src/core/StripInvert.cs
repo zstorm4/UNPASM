@@ -1764,8 +1764,8 @@ namespace Unpasm {
 			int nOff0;
 			_Winner( Smp0, T[r], out bCons0, out nOff0 );
 			HashSet<int> To = new HashSet<int>();
-			for( int k = 0; k < T[r].Starts.Length; k++ ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, T[r].Starts[k] + d ) ) );
-			foreach( int id in Smp0 ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, anPos[id] + d ) ) );
+			for( int k = 0; k < T[r].Starts.Length; k++ ) for( int d = -WideNear; d <= WideNear; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, T[r].Starts[k] + d ) ) );
+			foreach( int id in Smp0 ) for( int d = -WideNear; d <= WideNear; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, anPos[id] + d ) ) );
 			{
 				int nBestCtr = Bnd.Max();
 				if( r == 0 && nBestCtr > 0 ) { int p = Enumerable.Range( 0, N ).First( i => Bnd[Ord[i]] == nBestCtr ); To.Add( p ); if( p > 0 ) To.Add( p - 1 ); }
@@ -1779,7 +1779,7 @@ namespace Unpasm {
 			int[] RotTry = new int[N], RotTry2 = new int[N];
 			for( int a = 0; a < N; a++ ) {
 				for( int nKind = 0; nKind < (abIntro[a] ? 2 : 1); nKind++ ) {
-					foreach( int b in To ) {
+					foreach( int b in (WideShort > 0 ? To.Concat( Enumerable.Range( a - WideShort, 2 * WideShort + 1 ).Where( x => x >= 0 && x < N && !To.Contains( x ) ) ) : To) ) {
 						if( a == b ) continue;
 						int[] New = nKind == 0 ? _Shift( Ord, a, b, Rot, RotTry ) : _IntroMove( Ord, a, b, Rot, RotTry );
 						if( New == null ) continue;
@@ -1818,11 +1818,20 @@ namespace Unpasm {
 		// from the furthest of them all, an order losing a round's worth for each batch already run from it: so an order that
 		// goes nowhere gives way to the ones passed by.  Bounded by runs (WideRuns)...
 		public static int WideRuns = 6000, WideRunFaces = 720000, WideBatch = 40, WideStep = 1;
+		public static int WideNear = 1, WideShort = 0;
 #if LMTOOLS
 		static StripInvert() {
 			int n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDERUNS" ), out n ) ) WideRuns = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDEBATCH" ), out n ) ) WideBatch = n;
+			// (lab, agent 8: the wide search also from the sweep's first orders; a move's places up to WideNear from a reset start or
+			// reset face; every face also up to WideShort places from where it stands)
+			if( Environment.GetEnvironmentVariable( "UNPASM_WIDESWEEP" ) == "1" ) WideSweep = true;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDENEAR" ), out n ) ) WideNear = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDESHORT" ), out n ) ) WideShort = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMB" ), out n ) ) ShortClimb = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMBRUNS" ), out n ) ) ShortClimbRuns = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTPAIRNEAR" ), out n ) ) ShortPairNear = n;
 		}
 #endif
 		class WState {
@@ -1920,6 +1929,96 @@ namespace Unpasm {
 			if( Diag ) Console.WriteLine( "    inv:   wide: two moves at once from round {0} of {1} (order {2}): {3} pairs the tables like, {4} run, {5} further", S.R.Bad, S.R.Rounds, S.Seq, P.Count, nTried, nKept );
 #endif
 			return nKept;
+		}
+		// Short moves judged by the stripper, not by the tables (agent 8, lab; ShortClimb = the places a face may go either way, 0 =
+		// off): grmrrata_00 list 599's order in the reference .ape is 6 moves of 1-3 places from the sweep's first order, each but
+		// one getting the order a round further, and of 3 of them the tables say the face would not do, of 2 the new place is 2 and
+		// 3 from a reset start: no candidate of the searches.  Every face moved up to ShortClimb places, dragged and rebuilt; the
+		// first move that gets the order further is taken and the pass begun again from the place before it; where none does,
+		// the pass ends.  Bounded by runs (ShortClimbRuns)...
+		public static int ShortClimb = 0, ShortClimbRuns = 12000, ShortClimbFaces = 2000000, ShortPairRuns = 4000, ShortClimbs, ShortClimbSteps, ShortSolved;
+		int m_nShortRuns, m_nShortSteps, m_nShortMax;
+		bool _ShortClimbPass( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
+			bool bAny = false;
+			int nFrom = 0;
+			while( !Cur.Solved && m_nShortRuns < m_nShortMax ) {
+				bool bStep = false;
+				_Intro( Ord );
+				for( int i = 0; i < N && !bStep; i++ ) {
+					int a = (nFrom + i) % N;
+					for( int d = 1; d <= ShortClimb && !bStep; d++ ) {
+						for( int nSign = -1; nSign <= 1 && !bStep; nSign += 2 ) {
+							int b = a + nSign * d;
+							if( b < 0 || b >= N ) continue;
+							for( int nKind = 0; nKind < 2 && !bStep; nKind++ ) {
+								int[] NewRot = new int[N];
+								int[] New = nKind == 0 ? _Shift( Ord, a, b, Rot, NewRot ) : _IntroMove( Ord, a, b, Rot, NewRot );
+								if( New == null || !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+								Res Rn = _Eval( New, NewRot, true );
+								m_nShortRuns++;
+								if( m_nShortRuns >= m_nShortMax ) { i = N; d = ShortClimb + 1; nSign = 2; break; }
+								if( !Rn.Solved && Rn.Bad <= Cur.Bad ) continue;
+#if LMTOOLS
+								if( Diag ) Console.WriteLine( "    inv:   short: face {0} {1} -> {2} {3}: round {4} -> {5}{6}; runs {7}", Ord[a], a, b, nKind == 0 ? "dragged" : "rebuilt", Cur.Bad, Rn.Bad, Rn.Solved ? " SOLVED" : "", m_nShortRuns );
+#endif
+								Ord = New; Rot = NewRot; Cur = Rn;
+								bStep = true; bAny = true; m_nShortSteps++;
+								nFrom = Math.Max( 0, Math.Min( a, b ) - 1 );
+							}
+						}
+					}
+				}
+				// (no one short move: two at once, both by the wrong round's reset faces)
+				if( !bStep && ShortPairNear > 0 && !Cur.Solved && m_nShortRuns < m_nShortMax && _ShortPair( ref Ord, ref Rot, ref Cur, Seen ) ) { bStep = true; bAny = true; m_nShortSteps++; nFrom = 0; }
+				if( !bStep ) break;
+			}
+			return bAny;
+		}
+		// (two short moves at once: each of a face standing, or put, within ShortPairNear places of a reset face of the wrong round;
+		// the first is one that leaves the wrong round where it is)
+		public static int ShortPairNear = 0, ShortPairs;
+		bool _ShortPair( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
+			if( Cur.Samples.Count <= Cur.Bad ) return false;
+			int[] anPos = new int[N];
+			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+			bool[] abNear = new bool[N];
+			foreach( int id in Cur.Samples[Cur.Bad] ) for( int d = -ShortPairNear; d <= ShortPairNear; d++ ) { int q = anPos[id] + d; if( q >= 0 && q < N ) abNear[q] = true; }
+			List<int[]> M = new List<int[]>();
+			for( int a = 0; a < N; a++ ) for( int d = 1; d <= ShortClimb; d++ ) for( int nSign = -1; nSign <= 1; nSign += 2 ) {
+				int b = a + nSign * d;
+				if( b < 0 || b >= N || (!abNear[a] && !abNear[b]) ) continue;
+				M.Add( new[] { a, b, 0 } ); M.Add( new[] { a, b, 1 } );
+			}
+			int nBad = Cur.Bad, nRuns0 = m_nShortRuns;
+			HashSet<ulong> Had = new HashSet<ulong>();
+			foreach( int[] m1 in M ) {
+				_Intro( Ord );
+				int[] Rot1 = new int[N];
+				int[] O1 = m1[2] == 0 ? _Shift( Ord, m1[0], m1[1], Rot, Rot1 ) : _IntroMove( Ord, m1[0], m1[1], Rot, Rot1 );
+				if( O1 == null || !Had.Add( _Hash( O1 ) ^ _Hash( Rot1 ) ) ) continue;
+				Res R1 = _Eval( O1, Rot1, true );
+				m_nShortRuns++;
+				if( R1.Solved || R1.Bad != nBad ) continue;
+				_Intro( O1 );
+				foreach( int[] m2 in M ) {
+					if( m_nShortRuns >= m_nShortMax || m_nShortRuns - nRuns0 >= ShortPairRuns ) return false;
+					int[] Rot2 = new int[N];
+					int[] O2 = m2[2] == 0 ? _Shift( O1, m2[0], m2[1], Rot1, Rot2 ) : _IntroMove( O1, m2[0], m2[1], Rot1, Rot2 );
+					if( O2 == null || !Seen.Add( _Hash( O2 ) ^ _Hash( Rot2 ) ) ) continue;
+					Res R2 = _Eval( O2, Rot2, true );
+					m_nShortRuns++;
+					if( !R2.Solved && R2.Bad <= nBad ) continue;
+#if LMTOOLS
+					if( Diag ) Console.WriteLine( "    inv:   short pair: face {0} {1} -> {2} {3}, then face {4} {5} -> {6} {7}: round {8} -> {9}{10}; {11} moves, runs {12}", Ord[m1[0]], m1[0], m1[1], m1[2] == 0 ? "dragged" : "rebuilt", O1[m2[0]], m2[0], m2[1], m2[2] == 0 ? "dragged" : "rebuilt", nBad, R2.Bad, R2.Solved ? " SOLVED" : "", M.Count, m_nShortRuns - nRuns0 );
+#endif
+					Ord = O2; Rot = Rot2; Cur = R2; ShortPairs++;
+					return true;
+				}
+			}
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   short pair: none from round {0}; {1} moves, runs {2}", nBad, M.Count, m_nShortRuns - nRuns0 );
+#endif
+			return false;
 		}
 		bool _WideBeam( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
 			List<WState> Open = new List<WState>();
@@ -2308,8 +2407,21 @@ namespace Unpasm {
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
+			int[] OrdW0 = m_bWide ? (int[])Ord.Clone() : null, RotW0 = m_bWide ? (int[])Rot.Clone() : null;
+			Res CurW0 = Cur;
 			if( m_bWide && !Cur.Solved ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+			}
+			// (agent 8, lab: where the beam does not solve it, the short moves from the same first order; taken only where they solve it,
+			// so the searches after this one go on as they did)
+			if( m_bWide && !Cur.Solved && ShortClimb > 0 ) {
+				Res CurS = CurW0;
+				ShortClimbs++;
+				m_nShortMax = Math.Min( ShortClimbRuns, ShortClimbFaces / Math.Max( N, 1 ) );
+				_ShortClimbPass( ref OrdW0, ref RotW0, ref CurS, new HashSet<ulong>() );
+				ShortClimbSteps += m_nShortSteps;
+				First += " [short moves, " + m_nShortRuns + " runs, " + m_nShortSteps + " steps: " + (CurS.Solved ? "ok" : CurS.Bad + "/" + CurS.Rounds) + "]";
+				if( CurS.Solved ) { Ord = OrdW0; Rot = RotW0; Cur = CurS; ShortSolved++; }
 			}
 			System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
 			long nWork0 = Sim.Work + Sim.Scan / ScanPerWork;

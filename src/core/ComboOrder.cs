@@ -37,6 +37,9 @@ namespace Unpasm {
 		public static int ComboTries = 200000;			// (combinations summed a round)
 		public static int ComboChecks = 1000;			// (combinations put to the stripper a round)
 		public static int ComboKeep = 256;				// (orders of one list kept for a search over several lists)
+		public static int ComboClimb = 1200000;			// (changes tried a climb, one after the other: --nocomboclimb)
+		public static int ComboClimbs = 16;				// (climbs a mesh at most, each way through the phases)
+		static int s_nClimbs;
 		public static int ComboTol = 6;					// (steps, over the three axes, a segment may be taken off for a material's sum where SphereFit then puts it right)
 		public static int ComboNear = 8;				// (orders that bring a segment nearer without its sum, tried with SphereFit)
 		public static int ComboStates = 20000;			// (running sums kept from list to list)
@@ -363,6 +366,74 @@ namespace Unpasm {
 			} );
 			return sNote;
 		}
+		// A segment's sum far off (gomdgrunt01 12 steps, godm_bars 108: more than a handful of changes from one order): one legal change after
+		// another from the list's order, each taken when it brings the sum no further off (its steps, by their logarithm, over the
+		// axes), now and then one that does; abHold as in _Combos (a material's sum that the list has: kept at each change).
+		// The nearest orders met are put in Near, one with the sum in Found...
+		static string _Climb( XbMesh Mesh, _CList L, bool[] abHold, int nSeed ) {
+			string sNote = "";
+			if( ++s_nClimbs > ComboClimbs ) return "no more";
+			_WithList( Mesh, L, () => {
+				Random Rng = new Random( L.C.ListStart * 104729 + L.N + nSeed * 15485863 );
+				float[] afT = new float[3], afM = new float[3];
+				int[] an = Enumerable.Range( 0, L.N ).Select( t => t * 3 ).ToArray(), a2 = new int[L.N], anBest = (int[])an.Clone();
+				bool bMtlNow = _SumIs( L, 1, an, afM );
+				Func<int, float[], double> Off = ( w, s ) => {
+					double f = 0;
+					for( int j = 0; j < 3; j++ ) f += Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(s[j] * L.Mul[w]), L.Want[w][j] ) ), 2 );
+					return f;
+				};
+				Func<int[], double> Dist = o => {
+					double f = 0;
+					if( abHold[0] ) { _SumIs( L, 0, o, afT ); f += Off( 0, afT ); }
+					if( abHold[1] ) { bool b = _SumIs( L, 1, o, afM ); if( bMtlNow && !b ) return 1e9; f += b ? 0 : Off( 1, afM ); }
+					return f;
+				};
+				double fCur = Dist( an ), fStart = fCur, fBest = fCur;
+				int nTaken = 0, nAsked = 0;
+				HashSet<ulong> Keys = new HashSet<ulong>();
+				for( int nTry = 0; nTry < ComboClimb && L.N > 1 && nAsked < ComboClimb / 20; nTry++ ) {
+					// (every other run starts from the nearest order met, the others go on from where the last one ended)
+					if( nTry % 200000 == 100000 ) { Array.Copy( anBest, an, L.N ); fCur = fBest; }
+					int nKind = Rng.Next( 5 ), a = Rng.Next( L.N ), b;
+					_Chg g;
+					if( nKind == 0 ) { b = 1 + Rng.Next( 2 ); g = new _Chg { Kind = 2, A = a, B = b, Lo = a, Hi = a }; }
+					else {
+						b = a + (Rng.Next( 2 ) == 0 ? -1 : 1) * (1 + Rng.Next( nKind == 1 ? 8 : 40 ));
+						if( b < 0 || b >= L.N ) continue;
+						g = new _Chg { Kind = nKind == 1 ? 0 : 1, A = a, B = b, Lo = Math.Min( a, b ), Hi = Math.Max( a, b ) };
+					}
+					Array.Copy( an, a2, L.N );
+					_Apply( a2, g );
+					if( !L.Twice && !_CodedCollOk( L, a2, g.Lo, g.Hi ) ) continue;
+					double f = Dist( a2 );
+					// (sums first: a change that takes it further is asked of the stripper by how much further, ever more seldom through
+					// each hundred thousand tries)
+					if( f > fCur && (f > 1e8 || Rng.NextDouble() >= Math.Exp( (fCur - f) / (1.2 - nTry % 100000 / 100000.0) )) ) continue;
+					nAsked++;
+					if( L.Twice ? !_ComboLegal( Mesh, L, a2 ) : !_QuickLegal( L, a2 ) ) continue;
+					nTaken++;
+					int[] t2 = an; an = a2; a2 = t2;
+					fCur = f;
+					if( f >= fBest && f > 0 ) continue;
+					fBest = f;
+					Array.Copy( an, anBest, L.N );
+					if( !_ComboLegal( Mesh, L, an ) || !StripOrder.IndicesRight( _Decode( L, an ) ) ) continue;
+					if( f == 0 ) { L.Found.Add( (int[])an.Clone() ); break; }
+					if( L.Near != null && abHold[0] ) {
+						_SumIs( L, 0, an, afT );
+						if( (abHold[1] && !_SumIs( L, 1, an, afM )) || !Keys.Add( _SumKey( afT[0], afT[1], afT[2] ) ) ) continue;
+						long nOff = 0;
+						for( int j = 0; j < 3; j++ ) nOff += Math.Abs( _FStepsL( (float)(afT[j] * L.Mul[0]), L.Want[0][j] ) );
+						int nAt = L.Near.FindIndex( q => q.Key > nOff );
+						L.Near.Insert( nAt < 0 ? L.Near.Count : nAt, new KeyValuePair<long, int[]>( nOff, (int[])an.Clone() ) );
+						if( L.Near.Count > ComboNear ) L.Near.RemoveAt( ComboNear );
+					}
+				}
+				sNote = string.Format( "{0:F1} -> {1:F1} in {2} changes taken of {3} asked{4}", fStart, fBest, nTaken, nAsked, L.Found.Count > 0 ? ": found" : "" );
+			} );
+			return sNote;
+		}
 		// The orders chosen written to the .ape, the way the other passes write them; false where the stripper's path does not take one...
 		static bool _WriteCombo( XbMesh Mesh, _CList L, int[] an ) {
 			List<uint[]> T2 = L.R.Orig.Select( t => (uint[])t.Clone() ).ToList();
@@ -492,15 +563,34 @@ namespace Unpasm {
 			return false;
 		}
 
+		// (a material of several lists that no combination gives: one list's order climbed to it, the biggest lists first, its segment's sum kept)
+		public static int ComboClimbLists = 6;
+		static bool _ClimbMaterial( XbMesh Mesh, List<_SegCtx> Ctxs, XbMaterial m ) {
+			if( ComboClimb <= 0 ) return false;
+			List<_CList> Ls = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) ).Select( r => _MakeCList( Mesh, x, r ) ) ).Where( l => l != null && l.N >= 12 ).OrderByDescending( l => l.N ).Take( ComboClimbLists ).ToList();
+			foreach( _CList L in Ls ) {
+				bool bSegNow = _SegSumRight( Mesh, L.X.Seg, L.X.Ape );
+				string sNote = _Climb( Mesh, L, new[] { bSegNow, true }, 0 );
+				_ComboNote( "{0} material {1} seg {2} list at {3}: climbed {4}", Mesh.Name, Mesh.Materials.IndexOf( m ), L.X.Seg, L.C.ListStart, sNote );
+				if( L.Found.Count == 0 ) continue;
+				uint[] anWas = L.X.Ape.Indices.ToArray();
+				Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+				if( _WriteCombo( Mesh, L, L.Found[0] ) && _MtlSumRight( Mesh, m, null, null ) == 1 && (!bSegNow || _SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) return true;
+				for( int k = 0; k < anWas.Length; k++ ) L.X.Ape.Indices[k] = anWas[k];
+				_FinalOrder = WasFinal;
+			}
+			return false;
+		}
 		// The mesh put right where it is still off (SegOff: the segments whose spheres are).  True: something written...
-		static bool _ComboPass( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, HashSet<int> SegOff ) {
+		static bool _ComboPass( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, HashSet<int> SegOff, int[] anPhases ) {
 			bool bAny = false;
 			Func<List<XbMaterial>> Rights = () => Mesh.Materials.Where( m => m.Clusters.Count > 0 && _MtlSumRight( Mesh, m, null, null ) == 1 ).ToList();
-			foreach( int nPhase in new[] { 0, 1 } ) {
+			s_nClimbs = 0;
+			foreach( int nPhase in anPhases ) {
 				// Phase 0: the segments still off, and the materials of one list; phase 1: the materials of several...
 				if( nPhase == 0 ) {
 					foreach( _SegCtx x in Ctxs ) {
-						bool bSeg = SegOff.Contains( x.Seg );
+						bool bSeg = SegOff.Contains( x.Seg ) && _SphereOff( Mesh, x );
 						List<_CList> Ls = x.Redos.Select( r => _MakeCList( Mesh, x, r ) ).Where( L => L != null ).ToList();
 						bool bMtl = Ls.Any( L => L.M.Clusters.Count == 1 && _MtlOff( Mesh, L.M ) );
 						if( !bSeg && !bMtl ) continue;
@@ -556,6 +646,40 @@ namespace Unpasm {
 								Undo();
 							}
 						}
+						// (still off: climbed, a list at a time, each from where the ones before it have brought the segment; a list whose material is
+						// its alone and off first, then the biggest)
+						if( ComboClimb > 0 && !bDone ) {
+							Func<_CList, bool> OwnOff = l => l.M.Clusters.Count == 1 && _MtlSumRight( Mesh, l.M, null, null ) == 0;
+							_Redo[] aRedo = Ls.Where( l => l.N >= 12 && (bSeg || OwnOff( l )) ).OrderBy( l => OwnOff( l ) ? 0 : 1 ).ThenByDescending( l => l.N ).Select( l => l.R ).ToArray();
+							for( int nSweep = 0; nSweep < (bSeg ? 2 : 1) && !bDone; nSweep++ ) {
+								bool bMoved = false;
+								foreach( _Redo r in aRedo ) {
+									_CList L = _MakeCList( Mesh, x, r );
+									if( L == null ) continue;
+									int nM = _MtlSumRight( Mesh, L.M, null, null );
+									bool bOwn = nM == 0 && L.M.Clusters.Count == 1;
+									if( !bSeg && !bOwn ) continue;
+									L.Near = new List<KeyValuePair<long, int[]>>();
+									long nNow = _SegSumSteps( Mesh, x.Seg, x.Ape ).Sum( v => Math.Abs( v ) );
+									string sNote = _Climb( Mesh, L, new[] { bSeg || bSegNow, nM == 1 || bOwn }, nSweep );
+									_ComboNote( "{0} seg {1} list at {2}, {3} steps off: climbed {4}; nearest {5}", Mesh.Name, x.Seg, L.C.ListStart, nNow, sNote, L.Near.Count > 0 ? L.Near[0].Key.ToString() : "-" );
+									int[] anO = L.Found.Count > 0 ? L.Found[0] : bSeg && L.Near.Count > 0 && (bOwn || L.Near[0].Key < nNow) ? L.Near[0].Value : null;
+									if( anO == null ) continue;
+									if( !_WriteCombo( Mesh, L, anO ) || !Had.All( m => _MtlSumRight( Mesh, m, null, null ) == 1 ) ) { Undo(); bMoved = false; break; }
+									bMoved = true;
+									if( L.Found.Count > 0 && bSeg ) break;
+								}
+								if( !bMoved && nSweep > 0 ) break;
+								bDone = bSeg ? _SegSumRight( Mesh, x.Seg, x.Ape ) : true;
+								if( bSeg && !bDone && Mesh.Bones.Count > 0 ) {
+									Vec3[][] PosNow = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
+									SphereFit.Fit( Mesh, _FitSegs );
+									bDone = !_SphereOff( Mesh, x );
+									if( !bDone ) for( int s = 0; s < PosNow.Length; s++ ) for( int i = 0; i < PosNow[s].Length; i++ ) f.Segments[s].Verts[i].Pos = PosNow[s][i];
+								}
+							}
+							if( !bDone ) Undo();
+						}
 						// (an order that only comes nearer, the rest by positions: grdggltch00 segment 2, 2 steps off in x, which its
 						// positions cannot give, and 1 in z, which no order gives with the positions chosen, but others do)
 						if( bSeg && !bDone ) {
@@ -575,7 +699,7 @@ namespace Unpasm {
 				} else {
 					foreach( XbMaterial m in Mesh.Materials ) {
 						if( m.Clusters.Count < 2 || !_MtlOff( Mesh, m ) ) continue;
-						if( _ComboMaterial( Mesh, f, Ctxs, m, 0 ) || (ComboTol > 0 && Mesh.Bones.Count > 0 && _ComboMaterial( Mesh, f, Ctxs, m, ComboTol )) ) bAny = true;
+						if( _ComboMaterial( Mesh, f, Ctxs, m, 0 ) || (ComboTol > 0 && Mesh.Bones.Count > 0 && _ComboMaterial( Mesh, f, Ctxs, m, ComboTol )) || _ClimbMaterial( Mesh, Ctxs, m ) ) bAny = true;
 					}
 				}
 			}
@@ -598,22 +722,41 @@ namespace Unpasm {
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
 			Action<Vec3[][]> Put = a => { for( int s = 0; s < a.Length; s++ ) for( int i = 0; i < a[s].Length; i++ ) f.Segments[s].Verts[i].Pos = a[s][i]; };
 			List<int> MtlHad = Enumerable.Range( 0, Mesh.Materials.Count ).Where( m => Mesh.Materials[m].Clusters.Count > 0 && _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ).ToList();
-			bool bKeep = false;
-			List<int> MtlLeft = MtlOff;
-			int nSegLeft = SegOff.Count;
-			if( _ComboPass( Mesh, f, Ctxs, SegOff ) ) {
-				_FitSpheresAndLightmapUVs( Mesh, f );
-				MtlLeft = MtlOff.Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ).ToList();
-				HashSet<int> Left = new HashSet<int>( Ctxs.Where( x => _SphereOff( Mesh, x ) ).Select( x => x.Seg ) );
-				nSegLeft = Left.Count;
-				bKeep = Left.IsSubsetOf( SegOff ) && MtlHad.All( m => _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ) && nSegLeft + MtlLeft.Count < SegOff.Count + MtlOff.Count;
+			// (the segments first; where something is left, again from the start with the materials first: gormdrcirc's segment 9 put right
+			// takes its material 0 where no combination gives it, while the material first leaves the segment to be put right with it held)
+			int nBest = SegOff.Count + MtlOff.Count;
+			Action Back = () => {
+				Put( Fitted );
+				for( int s = 0; s < aIdx.Length; s++ ) for( int k = 0; k < aIdx[s].Length; k++ ) f.Segments[s].Indices[k] = aIdx[s][k];
+				_FinalOrder = new Dictionary<XbCluster, List<int[]>>( WasFinal );
+			};
+			Vec3[][] BestPos = null;
+			uint[][] BestIdx = null;
+			Dictionary<XbCluster, List<int[]>> BestFinal = null;
+			foreach( int[] anPhases in new[] { new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
+				if( nBest == 0 || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
+				if( _ComboPass( Mesh, f, Ctxs, SegOff, anPhases ) ) {
+					_FitSpheresAndLightmapUVs( Mesh, f );
+					int nMtlLeft = MtlOff.Count( m => _MtlOff( Mesh, Mesh.Materials[m] ) );
+					HashSet<int> Left = new HashSet<int>( Ctxs.Where( x => _SphereOff( Mesh, x ) ).Select( x => x.Seg ) );
+					bool bKeep = Left.IsSubsetOf( SegOff ) && MtlHad.All( m => _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ) && Left.Count + nMtlLeft < nBest;
+					_ComboNote( "{0}: segments off {1} -> {2}, materials off {3} -> {4}: {5}", Mesh.Name, SegOff.Count, Left.Count, MtlOff.Count, nMtlLeft, bKeep ? "kept" : "not kept" );
+					if( bKeep ) {
+						nBest = Left.Count + nMtlLeft;
+						BestPos = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
+						BestIdx = f.Segments.Select( g => g.Indices.ToArray() ).ToArray();
+						BestFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+					}
+				} else _ComboNote( "{0}: nothing found", Mesh.Name );
+				Back();
 			}
-			_ComboNote( "{0}: segments off {1} -> {2}, materials off {3} -> {4}: {5}", Mesh.Name, SegOff.Count, nSegLeft, MtlOff.Count, MtlLeft.Count, bKeep ? "kept" : "not kept" );
-			if( bKeep ) { ComboFixed++; return; }
+			if( BestPos != null ) {
+				ComboFixed++;
+				Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal;
+				Back();
+				return;
+			}
 			ComboLeft++;
-			Put( Fitted );
-			for( int s = 0; s < aIdx.Length; s++ ) for( int k = 0; k < aIdx[s].Length; k++ ) f.Segments[s].Indices[k] = aIdx[s][k];
-			_FinalOrder = WasFinal;
 		}
 
 #if LMTOOLS

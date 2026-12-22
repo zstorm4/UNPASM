@@ -179,6 +179,33 @@ namespace Unpasm {
 				Console.WriteLine( "{0}: {1} triangles moved to a *vertrad copy of material {2} (material {3})", sName, Tris.Count, nMtl, Seg.Materials.Count - 1 );
 				return;
 			}
+			if( asArgs[3] == "-step" ) {
+				// (-step <segment> <material> <triangle> <corner 0-2> <x|y|z> <n>: that corner's vertex moved n floats along the axis (n < 0:
+				// toward minus), for every triangle that uses it.  A corner pasm's own cut left one float short of its strip's other
+				// corners on a vis cell's plane puts a sliver wholly within the clipper's 0.001 of the next cell, and pasm then files it
+				// there, at the head of that volume's list (Chase, 12/22: vol00 / vol13 slivers into vol10 / vol14); one float on and
+				// it is filed as the slivers beside it are...)
+				foreach( int t in Tris ) {
+					if( t < 0 || t * 3 + 2 >= Mtl.NumIndices ) throw new Exception( "no triangle " + t );
+					int nCorner = int.Parse( asArgs[7] ), nSteps = int.Parse( asArgs[9] );
+					int nAxis = "xyz".IndexOf( asArgs[8].ToLowerInvariant() );
+					if( nCorner < 0 || nCorner > 2 || nAxis < 0 || asArgs[8].Length != 1 ) throw new Exception( "-step: corner 0-2 and axis x, y or z" );
+					ApeVert v = Seg.Verts[(int)Seg.Indices[(int)Mtl.FirstIndex + t * 3 + nCorner]];
+					float[] p = { v.Pos.X, v.Pos.Y, v.Pos.Z };
+					float fWas = p[nAxis];
+					for( int k = 0; k < Math.Abs( nSteps ); k++ ) {
+						// (one float on: the bits up when the value and the direction have one sign, down otherwise; zero is left alone)
+						int nBits = BitConverter.ToInt32( BitConverter.GetBytes( p[nAxis] ), 0 );
+						if( p[nAxis] == 0 ) throw new Exception( "-step: a coordinate of 0" );
+						nBits += (p[nAxis] > 0) == (nSteps > 0) ? 1 : -1;
+						p[nAxis] = BitConverter.ToSingle( BitConverter.GetBytes( nBits ), 0 );
+					}
+					v.Pos = new Vec3( p[0], p[1], p[2] );
+					if( !bQuiet ) Console.WriteLine( "  triangle {0} corner {1}: {2} {3:R} -> {4:R}", t, nCorner, asArgs[8], fWas, p[nAxis] );
+				}
+				Console.WriteLine( "{0}: {1} corners stepped", sName, Tris.Count );
+				return;
+			}
 			foreach( int t in Tris ) {
 				int n = (int)Mtl.FirstIndex + t * 3;
 				if( t < 0 || t * 3 + 2 >= Mtl.NumIndices ) throw new Exception( "no triangle " + t );

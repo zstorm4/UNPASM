@@ -3060,6 +3060,15 @@ namespace Unpasm {
 					Console.WriteLine( "    inv: start file: solved {0}, wrong round {1} of {2}; order {3}", RD.Solved, RD.Bad, RD.Rounds, string.Join( " ", OrdD.Select( id => id + "r" + RotD[id] ) ) );
 					if( Diag ) _Dump( OrdD, RotD, RD );
 					if( _Valid( OrdD, RotD ) ) { m_ArtOrd = OrdD; m_ArtRot = RotD; }
+					else if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTUSE" ) != null ) {
+						// (another mesh's order for the same faces: built again as near it as this list's collision data allows)
+						int[] RotI = new int[N], RotO = new int[N];
+						for( int id = 0; id < N; id++ ) RotI[id] = RotFix[id] >= 0 ? RotFix[id] : RotD[id];
+						int[] OrdR = _Rebuild( OrdD, RotI, RotO, new int[0] );
+						bool bR = OrdR != null && _Valid( OrdR, RotO );
+						Console.WriteLine( "    inv: start file: built again: valid {0}, {1} faces at another place", bR, bR ? Enumerable.Range( 0, N ).Count( i => OrdR[i] != OrdD[i] ) : -1 );
+						if( bR ) { m_ArtOrd = OrdR; m_ArtRot = RotO; }
+					}
 					// (UNPASM_INVSTARTTAKE: solved, it is the search's order)
 					if( RD.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVSTARTTAKE" ) != null && _Valid( OrdD, RotD ) ) { Ord = OrdD; Rot = RotD; Cur = RD; First += " [start file taken]"; }
 					{

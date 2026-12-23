@@ -518,10 +518,13 @@ namespace Unpasm {
 			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0); nStart++ ) {
 				if( nStart == AnnealStarts ) { m_bAim = true; _AimInit(); }
 				int nRuns = m_bAim ? AnnealAimRuns : AnnealRuns;
-				double fHot = m_bAim ? AnnealAimHot : AnnealHot;
-				bool bU = bUses && !m_bAim && (nStart & 1) == 0;
+				// (every other of the aimed starts afresh, the first from the best order so far: what that one is short of can be the order's
+				// own, grdrratad01 list 0 stood three times one face short at rounds 24-26, which gowrratad00's passed from another)
+				bool bFresh = m_bAim && ((nStart - AnnealStarts) & 1) == 1;
+				double fHot = m_bAim && !bFresh ? AnnealAimHot : AnnealHot;
+				bool bU = bUses && (m_bAim ? bFresh : (nStart & 1) == 0);
 				if( bU ) sNote += " (from the first uses)";
-				bool bG = m_bAim && GOrd != null;
+				bool bG = m_bAim && !bFresh && GOrd != null;
 				int[] Ord = (int[])(bG ? GOrd : bU ? OrdU : Ord0).Clone(), Rot = (int[])(bG ? GRot : bU ? RotU : Rot0).Clone();
 				ARes Cur = _Forced( Ord, Rot, true, 1e9 );
 				double fFirst = Cur.E, fLeast = Cur.E;

@@ -4331,6 +4331,49 @@ namespace Unpasm {
 			return Found;
 		}
 
+		// A list no search has solved: FirstUseClimb.cs, a short climb and then a long one, asked once a list...
+		public static bool FirstUseClimbOn = true;		// (--nofirstuseclimb)
+		public static int[] ClimbTries = { 4000, 150000 };
+		public static int Climbed, ClimbLeft;
+		static XbMesh _ClimbOf;
+		static Dictionary<XbCluster, List<int[]>> _ClimbKnown = new Dictionary<XbCluster, List<int[]>>();
+		static List<int[]> _ClimbFromFirstUses( XbMesh Mesh, XbCluster Cluster ) {
+			if( _ClimbOf != Mesh ) { _ClimbOf = Mesh; _ClimbKnown.Clear(); }
+			List<int[]> P;
+			if( _ClimbKnown.TryGetValue( Cluster, out P ) ) return P;
+#if LMTOOLS
+			// (UNPASM_ORDERS=<folder>[;...]: orders found before, <mesh>_<list>_<faces>*.ord as "a,b,c a,b,c ...": taken where the stripper gives the list and strips)
+			string sFolders = Environment.GetEnvironmentVariable( "UNPASM_ORDERS" );
+			if( sFolders != null ) {
+				List<int[]> VBTris = Mesh.Triangles( Cluster );
+				foreach( string sFile in sFolders.Split( ';' ).SelectMany( d => System.IO.Directory.GetFiles( d, Mesh.Name + "_" + Cluster.ListStart + "_" + VBTris.Count + "*.ord" ) ).OrderBy( x => x, StringComparer.Ordinal ) ) {
+					List<int[]> O = System.IO.File.ReadAllText( sFile ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries ).Select( x => x.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+					bool bRight = O.Count == VBTris.Count && _ListRight( Mesh, Cluster, O, VBTris );
+					Console.WriteLine( "  order file: {0} list at {1}: {2}: {3}", Mesh.Name, Cluster.ListStart, System.IO.Path.GetFileName( sFile ), bRight ? "taken" : "not right" );
+					if( bRight ) { Climbed++; return _ClimbKnown[Cluster] = O; }
+				}
+			}
+#endif
+			for( int i = 0; i < ClimbTries.Length && P == null; i++ ) P = FirstUseClimb.Solve( Mesh, Cluster, ClimbTries[i], 1, long.MaxValue );
+			_ClimbKnown[Cluster] = P;
+			if( P != null ) Climbed++; else ClimbLeft++;
+#if LMTOOLS
+			Console.WriteLine( "  firstuseclimb: {0} seg {1} list at {2}: {3} faces, {4} strips: {5} -> {6} of {7} neighbours, {8} orders asked: {9} {10}", Mesh.Name, Cluster.Seg, Cluster.ListStart, Mesh.Triangles( Cluster ).Count, Cluster.Strips.Count, FirstUseClimb.Start, FirstUseClimb.Best, FirstUseClimb.Full, FirstUseClimb.Asked, P != null ? "solved" : "left", FirstUseClimb.Note );
+#endif
+			return P;
+		}
+		// (do an order's strips and list come out index for index, its faces in their collision packets' order)
+		static bool _ListRight( XbMesh Mesh, XbCluster Cluster, List<int[]> P, List<int[]> VBTris ) {
+			if( !_SegCollOrderOk( Mesh, Cluster, P ) ) return false;
+			ushort[] anIB = Mesh.IBs[Cluster.IB];
+			List<int[]> T = Cluster.Strips.Select( st => Enumerable.Range( st.Start, st.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList();
+			ListRun R = ListRun.Open( VBTris.ToArray(), Cluster.ListTriCount, T );
+			if( !R.Do( P, false ) ) return true;		// (not a list the climb can run)
+			if( R.Sim.OutList.Count != Cluster.ListTriCount || R.Sim.OutStrips.Count != T.Count ) return false;
+			for( int i = 0; i < Cluster.ListTriCount; i++ ) if( !P[R.Sim.OutList[i]].SequenceEqual( VBTris[i] ) ) return false;
+			for( int q = 0; q < T.Count; q++ ) if( !R.Sim.OutStrips[q].SequenceEqual( T[q] ) ) return false;
+			return true;
+		}
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
@@ -4492,6 +4535,8 @@ namespace Unpasm {
 				if( OwnSpec != null ) StripInvert.Specs.Add( OwnSpec );
 				if( _ExtraSum != null && _ExtraSpec != null ) StripInvert.Specs.Add( _ExtraSpec );
 			}
+			bool bClimbed = false;
+			bool bAsked = _ForceOrder == null && _SolveInput == null && !_TwinOnly;		// (an order is looked for, not only written out)
 			int nSeedAdd = 0;
 #if LMTOOLS
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
@@ -4512,6 +4557,11 @@ namespace Unpasm {
 			if( Prof.On && _ForceOrder == null && !StripOrder.OpenOnly ) Console.WriteLine( "  proflist: {0}\t{1}\t{2}\t{3}\t{4:F0}\t{5}\t{6}\t{7}\t{8}", Mesh.Name, Cluster.ListStart, Tris.Count, Prof.Path(), Prof.Ms( nProf0 ), P == null ? "none" : StripOrder.Perfect( P ) ? "right" : "part", Sum == null ? "-" : P != null && Sum( P ) ? "sum" : "nosum", _ExtraSum != null ? "x" : "-", StripOrder.InvertNote );
 			_ForceOrder = WasForce;
 #endif
+			// (left by the searches, or right without its collision data only: climbed from its first uses)
+			if( FirstUseClimbOn && bAsked && StripOrder.FirstUseWanted && !abFlip.Any( b => b ) && !s_bCollectOnly && (P == null || !_ListRight( Mesh, Cluster, P, VBTris )) ) {
+				List<int[]> C = _ClimbFromFirstUses( Mesh, Cluster );
+				if( C != null && _SegCollOrderOk( Mesh, Cluster, C ) ) { P = C; bClimbed = true; }
+			}
 			if( sTwin != null && _SolveInput == null ) {
 				Func<List<int[]>, bool> GoodOrder = O => O != null && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, Cluster, O );
 				bool bGoodP = !_TwinOnly && GoodOrder( P );
@@ -4616,6 +4666,9 @@ namespace Unpasm {
 				uint[] a = bReversed ? new[] { ApeBase[t][0], ApeBase[t][2], ApeBase[t][1] } : ApeBase[t];
 				New.Add( new[] { a[r], a[(r + 1) % 3], a[(r + 2) % 3] } );
 			}
+#if LMTOOLS
+			if( bClimbed ) foreach( uint[] t in New ) _CopySeated.Add( Cluster.Seg + ":" + string.Join( ",", t.OrderBy( i => i ) ) );		// (UNPASM_RESUMEAPE does not put the earlier order back)
+#endif
 			Tris.Clear();
 			Tris.AddRange( New );
 			return bSolved;

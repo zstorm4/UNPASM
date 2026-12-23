@@ -357,11 +357,39 @@ namespace Unpasm {
 						string sKey = k[o[0]] + "|" + k[o[1]] + "|" + k[o[2]] + LightRefine.Side( o );
 						List<Tuple<XbTex, double[]>> L;
 						if( !D.TryGetValue( sKey, out L ) ) D[sKey] = L = new List<Tuple<XbTex, double[]>>();
+						_LitPos[sKey] = o.SelectMany( j => new double[] { v[j].Pos.X, v[j].Pos.Y, v[j].Pos.Z } ).ToArray();
 						L.Add( Tuple.Create( Tex, o.SelectMany( j => new double[] { v[j].LMU[nSet], v[j].LMV[nSet] } ).ToArray() ) );
 					}
 				}
 			}
 			return D;
+		}
+
+		// (each of those keys' corners, in the key's order: for _Near)
+		static Dictionary<string, double[]> _LitPos = new Dictionary<string, double[]>();
+
+		// The master's triangle a triangle without its key is, when its corners are within 0.005 of that one's and it winds the
+		// same way: a corner "#! apetris -step" moved a float or two has another second decimal (Trace's needles on the cell plane
+		// x -9902.594, 12/23), and the check then counted the triangle as one the master doesn't light.  Among the master's
+		// triangles this world has no key for; o as _Key gives it...
+		static string _Near( Tri t, HashSet<string> Free, out int[] o ) {
+			o = null;
+			foreach( string sKey in Free ) {
+				double[] m = _LitPos[sKey];
+				int[] an = { -1, -1, -1 };
+				bool bAll = true;
+				for( int j = 0; j < 3 && bAll; j++ ) {
+					for( int c = 0; c < 3; c++ ) {
+						if( an[0] != c && an[1] != c && Math.Abs( t.P[3 * c] - m[3 * j] ) < 0.005 && Math.Abs( t.P[3 * c + 1] - m[3 * j + 1] ) < 0.005 && Math.Abs( t.P[3 * c + 2] - m[3 * j + 2] ) < 0.005 ) { an[j] = c; break; }
+					}
+					bAll = an[j] >= 0;
+				}
+				if( bAll && sKey.EndsWith( LightRefine.Side( an ) ) ) {
+					o = an;
+					return sKey;
+				}
+			}
+			return null;
 		}
 
 		// lmcompare's key for a triangle: its corners to two places, sorted, and which way round...
@@ -401,7 +429,11 @@ namespace Unpasm {
 			}
 			StreamWriter Out = Opt( "-out" ) > 0 ? new StreamWriter( asArgs[Opt( "-out" ) + 1] ) : null;
 			if( Out != null ) Out.WriteLine( "vol,segment,material,triangle,back,chart,u0,v0,u1,v1,u2,v2,mu0,mv0,mu1,mv1,mu2,mv2" );
-			int nAll = 0, nAllSame = 0;
+			int nAll = 0, nAllSame = 0, nNear = 0;
+			// (the master's triangles no triangle here has the key of, for the triangles here without a key of the master's: _Near)
+			HashSet<string> Ours = Lit == null ? null : new HashSet<string>( T.Select( t => { int[] o; return _Key( t, out o ); } ) );
+			HashSet<string> Near = new HashSet<string>();
+			HashSet<string> Free = Lit == null ? null : new HashSet<string>( Lit.Keys.Where( k => !Ours.Contains( k ) ) );
 			foreach( int nVol in T.Select( t => t.Vol ).Distinct().OrderBy( v => v ) ) {
 				if( Only != null && !Only.Contains( nVol ) ) continue;
 				Volume V = Layout( T, E, nVol, fLumel );
@@ -413,9 +445,15 @@ namespace Unpasm {
 				for( int c = 0; c < V.Charts.Count; c++ ) foreach( int i in V.Charts[c].Tris ) {
 					double[] uv = Texels( T[i], V.Charts[c], V.Lumel );
 					double[] mt = null;
-					int[] o;
+					int[] o = null;
 					List<Tuple<XbTex, double[]>> Ms;
-					if( Lit != null && Lit.TryGetValue( _Key( T[i], out o ), out Ms ) ) {
+					string sKey = Lit == null ? null : _Key( T[i], out o );
+					if( Lit != null && !Lit.ContainsKey( sKey ) && Free.Count > 0 ) {
+						int[] oNear;
+						string sNear = _Near( T[i], Free, out oNear );
+						if( sNear != null ) { sKey = sNear; o = oNear; Free.Remove( sNear ); Near.Add( sNear ); nNear++; }
+					}
+					if( Lit != null && Lit.TryGetValue( sKey, out Ms ) ) {
 						nFound++;
 						// (a world can hold the same triangle twice: the master's copy that sits nearest)...
 						double fBest = double.MaxValue;
@@ -443,8 +481,8 @@ namespace Unpasm {
 			if( Lit != null ) {
 				Console.WriteLine( "all volumes: {0} of {1} triangles at the master's texels", nAllSame, nAll );
 				// (lightmapped triangles of the master's that this world doesn't light: they count towards its lumel, and take room)...
-				HashSet<string> Ours = new HashSet<string>( T.Select( t => { int[] o; return _Key( t, out o ); } ) );
-				var Extra = Lit.Where( p => !Ours.Contains( p.Key ) ).ToList();
+				if( nNear > 0 ) Console.WriteLine( "{0} triangles found by corners within 0.005 of the master's (no key of theirs: stepped corners)", nNear );
+				var Extra = Lit.Where( p => !Ours.Contains( p.Key ) && !Near.Contains( p.Key ) ).ToList();
 				if( Extra.Count > 0 ) {
 					Console.WriteLine( "the master lights {0} triangles this world doesn't, on pages {1}", Extra.Count,
 						string.Join( ", ", Extra.GroupBy( p => p.Value[0].Item1.Name ).OrderBy( g => g.Key ).Select( g => g.Key + " " + g.Count() ) ) );

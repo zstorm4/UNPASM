@@ -4683,6 +4683,7 @@ namespace Unpasm {
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
 			bool bRefit = Wanted.Remove( "--refit" );
+			if( Wanted.Remove( "--nostepkey" ) ) ApeTris.StepKey = false;				// (a triangle "#! apetris -step" moved keyed for "#! order" by its corners as moved, as before 12/23)
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
 			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
@@ -4735,6 +4736,7 @@ namespace Unpasm {
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
+						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
 						if( (Rec != null && Rec.TriEdits.Count > 0) || VrSplits.Count > 0 ) {
 							// (all the edits on one copy of the world in memory, as apetris makes each: the world written and read back once,

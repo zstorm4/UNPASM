@@ -114,6 +114,7 @@ namespace Unpasm {
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
+						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
 						if( (Rec != null && Rec.TriEdits.Count > 0) || VrSplits.Count > 0 ) {
 							// (all the edits on one copy of the world in memory: the world written and read back once, checked to rewrite

@@ -21,6 +21,19 @@ using System.Linq;
 namespace Unpasm {
 
 	static class ApeTris {
+		// Where "-step" moved a vertex from: the segment and the moved position (its bits) to the position before any step.
+		// ApplyOrder keys a triangle by its corners before the steps (LmData.ApplyOrder), as the compiled triangle has them;
+		// worlds --recover empties it before a world's edits (--nostepkey: left empty)...
+		public static Dictionary<string, Vec3> SteppedFrom = new Dictionary<string, Vec3>();
+		public static bool StepKey = true;
+		public static string PosBits( string sSegment, Vec3 p ) {
+			return sSegment + "|" + BitConverter.ToInt32( BitConverter.GetBytes( p.X ), 0 ) + "|" + BitConverter.ToInt32( BitConverter.GetBytes( p.Y ), 0 ) + "|" + BitConverter.ToInt32( BitConverter.GetBytes( p.Z ), 0 );
+		}
+		public static Vec3 BeforeSteps( string sSegment, Vec3 p ) {
+			Vec3 o;
+			return SteppedFrom.Count > 0 && SteppedFrom.TryGetValue( PosBits( sSegment, p ), out o ) ? o : p;
+		}
+
 		// The edit on a world in memory, asArgs: "apetris" "" "" <edit> <segment> <material index> ...; sName heads the report line,
 		// bQuiet leaves out the line for each triangle.  worlds --recover makes a data file's edits one after another on one world...
 		public static void Apply( ApeFile f, string[] asArgs, string sName, bool bQuiet ) {
@@ -199,6 +212,12 @@ namespace Unpasm {
 						if( p[nAxis] == 0 ) throw new Exception( "-step: a coordinate of 0" );
 						nBits += (p[nAxis] > 0) == (nSteps > 0) ? 1 : -1;
 						p[nAxis] = BitConverter.ToSingle( BitConverter.GetBytes( nBits ), 0 );
+					}
+					if( StepKey ) {
+						// (a vertex stepped twice keeps the place it first had)
+						Vec3 Was = BeforeSteps( Seg.Name, v.Pos );
+						SteppedFrom.Remove( PosBits( Seg.Name, v.Pos ) );
+						SteppedFrom[PosBits( Seg.Name, new Vec3( p[0], p[1], p[2] ) )] = Was;
 					}
 					v.Pos = new Vec3( p[0], p[1], p[2] );
 					if( !bQuiet ) Console.WriteLine( "  triangle {0} corner {1}: {2} {3:R} -> {4:R}", t, nCorner, asArgs[8], fWas, p[nAxis] );

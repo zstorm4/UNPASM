@@ -1506,7 +1506,7 @@ namespace Unpasm {
 					q.Enqueue( nPlace++ );
 				}
 			}
-			int nFound = 0, nNot = 0;
+			int nFound = 0, nNot = 0, nStepKeys = 0, nStepTris = 0;
 			// (each material's triangles in place order, its first place (as before) and its first FOUND place...)
 			var All = new List<Tuple<ApeSegment, List<Tuple<double, ApeMaterial, List<uint>>>>>();
 			var Found = new Dictionary<ApeMaterial, double>();
@@ -1522,11 +1522,22 @@ namespace Unpasm {
 					var Votes = new Dictionary<int, int>();
 					for( uint i = m.FirstIndex; i + 2 < m.FirstIndex + m.NumIndices; i += 3 ) {
 						uint[] t = { sg.Indices[(int)i], sg.Indices[(int)i + 1], sg.Indices[(int)i + 2] };
-						string k = _TKey( _PKey( sg.Verts[(int)t[0]].Pos ), _PKey( sg.Verts[(int)t[1]].Pos ), _PKey( sg.Verts[(int)t[2]].Pos ) );
+						Vec3 p0 = sg.Verts[(int)t[0]].Pos, p1 = sg.Verts[(int)t[1]].Pos, p2 = sg.Verts[(int)t[2]].Pos;
+						string k = _TKey( _PKey( p0 ), _PKey( p1 ), _PKey( p2 ) );
 						Queue<int> q;
 						double fAt;
+						// (a triangle with a corner "#! apetris -step" moved: by its corners before the steps, which are the compiled
+						// triangle's; a float at Trace's 9,900 is 0.001, so the moved corner has another key and the triangle, and every
+						// triangle sharing the vertex, had no place: Trace vol 36's needles, 12/23.  Its key as it stands where the
+						// stored order has no place left for the one before)...
+						if( ApeTris.SteppedFrom.Count > 0 ) {
+							Vec3 b0 = ApeTris.BeforeSteps( sg.Name, p0 ), b1 = ApeTris.BeforeSteps( sg.Name, p1 ), b2 = ApeTris.BeforeSteps( sg.Name, p2 );
+							string kWas = _TKey( _PKey( b0 ), _PKey( b1 ), _PKey( b2 ) );
+							if( kWas != k ) nStepTris++;
+							if( kWas != k && Place.TryGetValue( kWas, out q ) && q.Count > 0 ) { k = kWas; p0 = b0; p1 = b1; p2 = b2; nStepKeys++; }
+						}
 						if( Place.TryGetValue( k, out q ) && q.Count > 0 ) {
-							fAt = OrderWind ? _TakeWind( q, PlaceTri, _Cyc( _PKey( sg.Verts[(int)t[0]].Pos ), _PKey( sg.Verts[(int)t[1]].Pos ), _PKey( sg.Verts[(int)t[2]].Pos ) ) ) : q.Dequeue(); nFound++; fFound = Math.Min( fFound, fAt );
+							fAt = OrderWind ? _TakeWind( q, PlaceTri, _Cyc( _PKey( p0 ), _PKey( p1 ), _PKey( p2 ) ) ) : q.Dequeue(); nFound++; fFound = Math.Min( fFound, fAt );
 							int nStored;
 							if( bStored && MtlOrder.TryGetValue( PlaceTri[(int)fAt].Vol + "." + PlaceTri[(int)fAt].Mtl, out nStored ) ) { int nHave; Votes.TryGetValue( nStored, out nHave ); Votes[nStored] = nHave + 1; }
 						} else {
@@ -1632,7 +1643,7 @@ namespace Unpasm {
 				sg.Indices = Idx; sg.Materials = Ms;
 			}
 			return string.Format( "triangles in the stored source order: {0} placed, {1} not found in it{2}", nFound, nNot,
-				(Pieces.Count > 0 ? string.Format( " ({0} cut pieces at the place of the triangle they were cut from, {1} at their material's first)", nPieces, nPiecesByMtl ) : "") + (!bKinds ? "" : bStored ? string.Format( "; materials by their stored kind places: {0} of {1} have one, {3} more by a material of their kind that has one, {4} last ({5} of those lightmapped); {2} in another place than by their own first",
+				(nStepTris > 0 ? string.Format( " ({0} of the {1} whose key -step changed by their corners before it)", nStepKeys, nStepTris ) : "") + (Pieces.Count > 0 ? string.Format( " ({0} cut pieces at the place of the triangle they were cut from, {1} at their material's first)", nPieces, nPiecesByMtl ) : "") + (!bKinds ? "" : bStored ? string.Format( "; materials by their stored kind places: {0} of {1} have one, {3} more by a material of their kind that has one, {4} last ({5} of those lightmapped); {2} in another place than by their own first",
 					StoredAt.Count, Found.Count, nMoved, nByKind, nLast, nLastLit )
 				: string.Format( "; materials by kind: {0} kinds in {1} materials, {2} in another place than by their own first", KindAt.Count, KindOf.Count, nMoved )) );
 		}

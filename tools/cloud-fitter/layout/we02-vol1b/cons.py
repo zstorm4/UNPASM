@@ -1,0 +1,78 @@
+# cons.py vol out.pkl minutes [init.pkl..]: constructive frontier search. At our first chart off retail's place (f), the next
+# chart must be a retail group whose box the skyline (after our charts 0..f-1, all at place) puts at its retail spot.
+# For each such group G and each member s of G in the seed material (material of the first untaken triangle), move s
+# (variant a: alone; b: with G's other members of that material in a row after it) to the current seed's position;
+# keep the trial with the best (first off, count). Retail groups from tools/rseq_v<vol>.pkl (the group list C, any order).
+import sys,os,pickle,copy,time; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from eng import *
+from numpy.lib.stride_tricks import sliding_window_view as swv
+V=int(sys.argv[1]); out=sys.argv[2]; budget=float(sys.argv[3])*60
+e=Eng(); b=e.b; st=dict(b.state)
+for p in sys.argv[4:]: st.update(pickle.load(open(p,'rb')))
+S,C=pickle.load(open(os.environ.get('SEQ','tools/rseq_v%d.pkl'%V),'rb')); vt=[t for t in b.T if t['vol']==V]
+G=[dict(lab=frozenset((vt[i]['mat'],vt[i]['id'][0],vt[i]['id'][1]) for i in c['g']),U=c['U'],V=c['V'],ph=c['ph']) for c in C]
+W,H=fsim.PAGE[V]; L=fsim.LUM[V]; INV=f32(1/L)
+def lab(T,i): t=T[i]; return (t['mat'],t['id'][0],t['id'][1])
+def box(T,Cm):
+    Lo=[min(T[i]['P'][3*c+k] for i in Cm for c in range(3)) for k in range(3)]
+    Hi=[max(T[i]['P'][3*c+k] for i in Cm for c in range(3)) for k in range(3)]
+    S=[]
+    for k in range(3):
+        lo=f32(L*math.floor(fsim.rnd(Lo[k])*INV)); hi=f32(L*math.ceil(fsim.rnd(Hi[k])*INV)); S.append(int((hi-lo)*INV)+5)
+    ax=fsim.axis(T[Cm[0]]['N']); au=1 if ax==0 else 0; av=1 if ax==2 else 2
+    return min(max(S[au],6),W),min(max(S[av],6),H)
+def sc(s):
+    r,d,T=e.evaluate(s,(V,),strict=False); f=d[V][0]
+    return (f if f is not None else 10**6, r[V]),d,T
+cur,d,T=sc(st); print('start',cur,flush=True); T0=time.time(); it=0
+best_tot=(cur[1],dict(st)); hist=[]
+def save():
+    pickle.dump({k:x for k,x in st.items() if x is not b.state[k]},open(out,'wb'))
+while time.time()-T0<budget:
+    it+=1; f,ch,per=d[V]
+    if f is None: print('volume complete',flush=True); break
+    Top=np.zeros(W,dtype=np.int64)
+    for k in range(f):
+        w,h=box(T,ch[k]); m=swv(Top,w).max(1); x=int(np.argmin(m)); Top[x:x+w]=int(m[x])+h
+    taken=set(i for k in range(f) for i in ch[k]); tl=set(lab(T,i) for i in taken)
+    li={lab(T,i):i for i,t in enumerate(T) if t['vol']==V}
+    vi=[i for i,t in enumerate(T) if t['vol']==V]; seed=next(i for i in vi if i not in taken); M0=T[seed]['mat']
+    cands=[]
+    for g in G:
+        if g['lab']&tl: continue
+        mem=[li[x] for x in g['lab'] if x in li]
+        if not any(T[i]['mat']==M0 for i in mem): continue
+        w,h=box(T,sorted(mem)); m=swv(Top,w).max(1); x=int(np.argmin(m)); y=int(m[x])
+        if g['ph'] or (x==g['U'] and y==g['V']): cands.append((g,mem))
+    s0=st[(V,M0)]; F=list(s0['F']); sid=T[seed]['id'][0]; p=F.index(sid)
+    trials=[]
+    for g,mem in cands:
+        inm=[T[i]['id'][0] for i in sorted(mem) if T[i]['mat']==M0 and (not T[i]['id'][1] or not s0['B'] or s0.get('form',{}).get(T[i]['id'][0]))]
+        for s in inm:
+            for var in ('a','b','c'):
+                blk=[s] if var=='a' else [s]+[x for x in inm if x!=s]
+                if var=='c':   # whole group members of M0 in a row at p, seed first, rest of F keeps order
+                    blk=[s]+[x for x in F[p:] if x in inm and x!=s]
+                    if blk==[s]+[x for x in inm if x!=s] and len(inm)>1: pass
+                rest=[x for x in F if x not in blk]; q=rest.index(F[p]) if F[p] not in blk else None
+                if q is None:
+                    q=p - sum(1 for x in F[:p] if x in blk)
+                nF=rest[:q]+blk+rest[q:]
+                if nF==F: continue
+                trials.append((nF,len(g['lab'])))
+    seen=set(); bestv=cur; bestst=None
+    for nF,n in trials:
+        k=tuple(nF)
+        if k in seen: continue
+        seen.add(k)
+        s=copy.deepcopy(s0); s['F']=nF
+        if s0['B'] and not s0.get('exp'): s['B']=[(t,0) for t in nF]
+        st2=dict(st); st2[(V,M0)]=s; v,dd,TT=sc(st2)
+        if v>bestv: bestv=v; bestst=(st2,dd,TT)
+    if bestst is None:
+        print('stuck at',cur,'cands',len(cands),'trials',len(seen),'seed',lab(T,seed),'ours',sorted(lab(T,i) for i in ch[f])[:10],flush=True); break
+    st,d,T=bestst; cur=bestv
+    if cur[1]>best_tot[0]: best_tot=(cur[1],dict(st))
+    print('it',it,cur,'cands',len(cands),'trials',len(seen),round(time.time()-T0),flush=True)
+    if it%10==0: save()
+save(); print('END',cur)

@@ -43,6 +43,7 @@ namespace Unpasm {
 			// (the solved orders in the recovered data, when it has them: hours of search saved, the same files)
 			MeshOrders.Folder = Directory.Exists( DataFiles.Meshes ) ? DataFiles.Meshes : null;
 			using( Mst Master = new Mst( sMst ) ) {
+				Decompile.SiblingMaster = Master.IsGameCube ? null : Master;
 				bGameCube = Master.IsGameCube;
 				// Which worlds place each mesh (their mesh shapes: the objects compiled and lightmapped with the level)...
 				Dictionary<string, SortedSet<string>> PlacedBy = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );

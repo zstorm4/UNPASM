@@ -33,6 +33,7 @@ namespace Unpasm {
 
 	static partial class Decompile {
 		public static bool ComboOrder = true;			// (--nocomboorder)
+		public static int ComboAgain = 6;				// (rounds of new orders for a segment's lists together, once climbed near)
 		public static int ComboRounds = 4;				// (orders a list's legal changes are listed from, one after the other)
 		public static int ComboTries = 200000;			// (combinations summed a round)
 		public static int ComboChecks = 1000;			// (combinations put to the stripper a round)
@@ -317,10 +318,12 @@ namespace Unpasm {
 		// The orders of a list, by combinations of legal changes, whose sums hold (abHold: the segment's, the material's), put in Found: the
 		// first nWant, or where bDistinct one of each distinct running sum nRun after the list, from its start and from starts a few steps off (the
 		// sums before it change with the lists before it)...
+		static int s_nComboSeed;						// (0, or the rounds of a segment's lists together again)
 		static string _Combos( XbMesh Mesh, _CList L, bool[] abHold, int nWant, int nRun, bool bDistinct ) {
 			string sNote = "";
+			if( s_bNatural ) return _NaturalOrders( Mesh, L, abHold, nWant, nRun, bDistinct );
 			_WithList( Mesh, L, () => {
-				Random Rng = new Random( L.C.ListStart * 7919 + L.N );
+				Random Rng = new Random( L.C.ListStart * 7919 + L.N + s_nComboSeed * 104729 );
 				int[] anBase = Enumerable.Range( 0, L.N ).Select( t => t * 3 ).ToArray(), an = new int[L.N];
 				float[] afT = new float[3];
 				HashSet<ulong> Orders = new HashSet<ulong>(), Keys = new HashSet<ulong>(), Own = new HashSet<ulong>();
@@ -854,7 +857,18 @@ namespace Unpasm {
 					if( bSeg ) break;
 				}
 				// (the lists together, each held to its own material's sum)
-				if( bSeg && !bDone && Ls.Count > 1 ) {
+				bool bClimbed = false;
+				Action Together = () => {
+					if( !bSeg || bDone || Ls.Count < 2 ) return;
+					uint[] an1 = x.Ape.Indices.ToArray();
+					Vec3[][] Pos1 = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
+					Dictionary<XbCluster, List<int[]>> Final1 = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+					Action Back1 = () => {
+						for( int s = 0; s < Pos1.Length; s++ ) for( int k = 0; k < Pos1[s].Length; k++ ) f.Segments[s].Verts[k].Pos = Pos1[s][k];
+						for( int k = 0; k < an1.Length; k++ ) x.Ape.Indices[k] = an1[k];
+						_FinalOrder = new Dictionary<XbCluster, List<int[]>>( Final1 );
+					};
+					for( s_nComboSeed = 0; s_nComboSeed < (bClimbed ? ComboAgain : 1) && !bDone; s_nComboSeed++ ) {
 					foreach( _CList L in Ls ) {
 						int nM = _MtlSumRight( Mesh, L.M, null, null );
 						_Combos( Mesh, L, new[] { false, nM == 1 || (nM == 0 && L.M.Clusters.Count == 1) }, ComboKeep, 0, true );
@@ -878,12 +892,15 @@ namespace Unpasm {
 							bDone = !_SphereOff( Mesh, x );
 						}
 						if( bDone ) break;
-						Undo();
+						Back1();
 					}
-				}
+					}
+					s_nComboSeed = 0;
+				};
+				Together();
 				// (still off: climbed, a list at a time, each from where the ones before it have brought the segment; a list whose material is
 				// its alone and off first, then the biggest)
-				if( ComboClimb > 0 && !bDone ) {
+				if( ComboClimb > 0 && !bDone && !s_bNatural ) {
 					Func<_CList, bool> OwnOff = l => l.M.Clusters.Count == 1 && _MtlSumRight( Mesh, l.M, null, null ) == 0;
 					
 					for( int nSweep = 0; nSweep < (bSeg ? ComboSweeps : 1) && !bDone; nSweep++ ) {
@@ -915,6 +932,12 @@ namespace Unpasm {
 							bDone = !_SphereOff( Mesh, x );
 							if( !bDone ) for( int s = 0; s < PosNow.Length; s++ ) for( int i = 0; i < PosNow[s].Length; i++ ) f.Segments[s].Verts[i].Pos = PosNow[s][i];
 						}
+					}
+					// (climbed near: the lists together once more, from the orders they were climbed to.  gomkskiff02: one step of y left)
+					if( !bDone && bSeg ) {
+						Ls = x.Redos.Select( r => _MakeCList( Mesh, x, r ) ).Where( L => L != null && L.C != Keep ).ToList();
+						bClimbed = true;
+						Together();
 					}
 					if( !bDone ) Undo();
 				}
@@ -1043,6 +1066,17 @@ namespace Unpasm {
 				// (phase 2: the lists that are Max's spheres, PrimOrder.cs)
 				if( nPhase == 2 ) {
 					if( _PrimPass( Mesh, Ctxs, SegOff ) ) bAny = true;
+					// (then the lists by the orders their vertices' numbers tell, UseOrder.cs, in place of changes to the ones found)
+					if( UseOrder.On ) {
+						if( _NaturalAll( Mesh, f, Ctxs, SegOff ) ) bAny = true;
+						s_bNatural = true;
+						try {
+							if( _ComboSegments( Mesh, f, Ctxs, SegOff, null ) ) bAny = true;
+							foreach( XbMaterial m in Mesh.Materials ) if( m.Clusters.Count > 1 && _MtlOff( Mesh, m ) && (_ComboMaterial( Mesh, f, Ctxs, m, 0 ) || (ComboTol > 0 && Mesh.Bones.Count > 0 && _ComboMaterial( Mesh, f, Ctxs, m, ComboTol ))) ) bAny = true;
+						} finally { s_bNatural = false; }
+					}
+				} else if( nPhase == 3 ) {
+					if( _NoDrawPlacePass( Mesh, f, Ctxs, SegOff ) ) bAny = true;
 				} else if( nPhase == 0 ) {
 					if( _ComboSegments( Mesh, f, Ctxs, SegOff, null ) ) bAny = true;
 				} else {
@@ -1057,6 +1091,14 @@ namespace Unpasm {
 		// After SphereFit: the mesh's spheres and material averages as pasm will make them; where one is off, _ComboPass
 		// (from the fitted positions: a segment put right by them is held as it is), and the fit again.  Kept only where more comes out right than before and no material is lost...
 		static void _ComboFinish( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs ) {
+			_ComboFinishAll( Mesh, f, Ctxs );
+			// (what is left off, for _SiblingPass)
+			_MtlOffLast.Clear(); _SegOffLast = 0;
+			if( !ComboOrder || KeepLightMaps || Mesh.GameCube || Ctxs.Count == 0 ) return;
+			_SegOffLast = Ctxs.Count( x => _SphereOff( Mesh, x ) );
+			_MtlOffLast.AddRange( Enumerable.Range( 0, Mesh.Materials.Count ).Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ) );
+		}
+		static void _ComboFinishAll( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs ) {
 #if LMTOOLS
 			_ComboRef( Mesh, Ctxs );
 #endif
@@ -1076,7 +1118,9 @@ namespace Unpasm {
 			// (the segments first; where something is left, again from the start with the materials first: gormdrcirc's segment 9 put right
 			// takes its material 0 where no combination gives it, while the material first leaves the segment to be put right with it held)
 			int nBest = SegOff.Count + MtlOff.Count;
+			Dictionary<ApeSegment, List<ApeMaterial>> WasMtls = Ctxs.ToDictionary( x => x.Ape, x => x.Ape.Materials.ToList() ), BestMtls = null;
 			Action Back = () => {
+				foreach( var kv in WasMtls ) { kv.Key.Materials.Clear(); kv.Key.Materials.AddRange( kv.Value ); }
 				Put( Fitted );
 				for( int s = 0; s < aIdx.Length; s++ ) for( int k = 0; k < aIdx[s].Length; k++ ) f.Segments[s].Indices[k] = aIdx[s][k];
 				_FinalOrder = new Dictionary<XbCluster, List<int[]>>( WasFinal );
@@ -1084,8 +1128,8 @@ namespace Unpasm {
 			Vec3[][] BestPos = null;
 			uint[][] BestIdx = null;
 			Dictionary<XbCluster, List<int[]>> BestFinal = null;
-			foreach( int[] anPhases in new[] { new[] { 2 }, new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
-				if( nBest == 0 || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
+			foreach( int[] anPhases in new[] { new[] { 2 }, new[] { 3 }, new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
+				if( nBest == 0 || (anPhases[0] == 3 && (!NoDrawPlaces || SegOff.Count == 0)) || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
 				if( _ComboPass( Mesh, f, Ctxs, SegOff, anPhases ) ) {
 					_FitSpheresAndLightmapUVs( Mesh, f );
 					int nMtlLeft = MtlOff.Count( m => _MtlOff( Mesh, Mesh.Materials[m] ) );
@@ -1097,11 +1141,12 @@ namespace Unpasm {
 						BestPos = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
 						BestIdx = f.Segments.Select( g => g.Indices.ToArray() ).ToArray();
 						BestFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+						BestMtls = Ctxs.ToDictionary( x => x.Ape, x => x.Ape.Materials.ToList() );
 					}
 				} else _ComboNote( "{0}: nothing found", Mesh.Name );
 				// (what the spheres' orders put right is kept to go on from)
-				if( anPhases[0] == 2 && BestPos != null ) {
-					Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal;
+				if( (anPhases[0] == 2 || anPhases[0] == 3) && BestPos != null ) {
+					Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal; WasMtls = BestMtls;
 					Back();
 					SegOff = new HashSet<int>( Ctxs.Where( x => _SphereOff( Mesh, x ) ).Select( x => x.Seg ) );
 					MtlOff = MtlOff.Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ).ToList();
@@ -1112,7 +1157,7 @@ namespace Unpasm {
 			}
 			if( BestPos != null ) {
 				ComboFixed++;
-				Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal;
+				Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal; WasMtls = BestMtls;
 				Back();
 				return;
 			}

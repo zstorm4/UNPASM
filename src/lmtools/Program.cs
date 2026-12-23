@@ -5301,6 +5301,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)
 				if( asArgs[i] == "--notwinrelabel" ) { StripInvert.TwinRelabel = false; continue; }		// (StripInvert: two same faces' collision triangles not exchanged where a round is wrong)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
+				if( asArgs[i] == "--noseatmoves" ) { StripInvert.SeatMoves = false; continue; }		// (Drift without the paired move: a face put to its group and another put across the same stretch the other way)
 				if( asArgs[i] == "--nodrift" ) { StripInvert.Drift = false; continue; }		// (a list left by the search not searched by many cheap runs)
 				if( asArgs[i] == "--nooldfirst" ) { StripInvert.OldFirst = false; continue; }		// (a list left by the search not searched with its faces on an earlier list's vertices first, by number)
 				if( asArgs[i] == "--nosibstart" ) { StripInvert.SibStart = false; continue; }		// (a list left by the search not searched from the order of a solved list that has some of its faces)

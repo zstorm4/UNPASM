@@ -1787,7 +1787,7 @@ namespace Unpasm {
 				if( R == null && Drift ) {
 					// (not right as it stands: Drift from it)
 					s = new StripInvert();
-					s.m_bDrift = true;
+					s.m_bDrift = s.m_bHidOwn = true;
 					StartOrd = (int[])OrdF.Clone(); StartRot = (int[])RotF.Clone();
 					try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
 					Console.WriteLine( "  orddir: drift from it: {0}: {1}", R == null ? "NOT right" : "right", s.Note );
@@ -1819,7 +1819,7 @@ namespace Unpasm {
 			if( Drift && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
 				for( int nW = 0; nW < 2; nW++ ) {
 					StripInvert s = new StripInvert();
-					s.m_bDrift = true;
+					s.m_bDrift = s.m_bHidOwn = true;
 					s.m_bOld = nW == 1;
 					if( nW == 1 && !ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) break;
 					DriftTried++;
@@ -1844,8 +1844,9 @@ namespace Unpasm {
 		// further by itself, and they take only moves that do or that the tables like.  Here any move is run: a face, a stretch of the
 		// order or all the faces that hang together put elsewhere, or a face with no collision corner turned; one that loses nothing is
 		// always kept (so the order drifts between its equals), one that loses rounds now and then.  Counts only, its own seed...
-		public static bool Drift = true;
+		public static bool Drift = true, SeatMoves = true;
 		public static long DriftFaces = 60000000;		// (faces run since the last gain at most: 900,000 runs of a list of 67 faces; DriftMore times that in all)
+		public static long DriftNear = 20000000;		// (the same where it starts from an order the annealing has nearly right)
 		public static int DriftMore = 6, DriftBack = 20000;
 		static readonly double[] s_afDrift = { 2.0, 1.2, 0.7, 0.4 };		// (how readily a loss is kept: another each time it goes back to the furthest)
 		public static int DriftTried, DriftSolved;
@@ -1865,17 +1866,64 @@ namespace Unpasm {
 			for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { int q; if( By.TryGetValue( v, out q ) ) Up[Top( id )] = Top( q ); else By[v] = id; }
 			int[] Comp = Enumerable.Range( 0, N ).Select( id => Top( id ) ).ToArray();
 			int[] Free = Enumerable.Range( NList, N - NList ).Where( id => RotFix[id] < 0 ).ToArray();
-			int[] O = Ord, R = Rot, BestO = Ord, BestR = Rot;
+			int[] O = Ord, R = Rot, BestO = Ord, BestR = Rot, Ord0 = Ord, Rot0 = Rot;
 			int s = _DriftScore( Cur ), nBest = s;
 			Res BestRes = Cur;
 			int[] New = new int[N], Pick = new int[N], Rest = new int[N];
+			// (the paired move, SeatMoves: a face that brings nothing in, and so stands nowhere by the first uses, put to the faces it hangs
+			// together with, or where the compiled list goes on after them; and, as every face it passes then stands one place off, another
+			// such face put across the same stretch the other way in the same move, so the places the reset points start from meet the
+			// faces they met.  grdggltchmp 5317: 83 to between the pairs 79 80 and 85 86, 57 behind 55; alone each loses more than it wins...)
+			List<int>[] Group = new List<int>[N];
+			for( int id = 0; id < N; id++ ) { if( Group[Comp[id]] == null ) Group[Comp[id]] = new List<int>(); Group[Comp[id]].Add( id ); }
+			int[] anFree = new int[N];
+			bool[] abIn = new bool[MaxVS + 1];
+			List<Tuple<int[], int[], int>> Was = new List<Tuple<int[], int[], int>> { Tuple.Create( Ord, Rot, s ) };
 			long nSince = 0;
 			nRuns = 0;
 			int nCycle = 0;
 			for( long n = 0; n < nMax * DriftMore * 4 && nSince < nMax && nRuns < nMax * DriftMore; n++ ) {
 				int[] RT = R;
 				int nKind = Rnd.Next( 100 );
-				if( Free.Length > 0 && nKind < 15 ) {
+				if( SeatMoves && Rnd.Next( 16 ) == 0 ) {
+					// (the faces that hang together back in the order and turns they started in, in the places they stand in now: which experiment
+					// comes out of them is their own order's doing, and moves that cost nothing before their round came may have spoilt it)
+					List<int> G = Group[Comp[Rnd.Next( N )]];
+					if( G.Count < 2 ) continue;
+					int c = Comp[G[0]], n0 = 0;
+					RT = (int[])R.Clone();
+					foreach( int id in Ord0 ) if( Comp[id] == c ) { Pick[n0++] = id; RT[id] = Rot0[id]; }
+					n0 = 0;
+					for( int i = 0; i < N; i++ ) New[i] = Comp[O[i]] == c ? Pick[n0++] : O[i];
+				} else if( SeatMoves && Rnd.Next( 2 ) == 0 ) {
+					Array.Clear( abIn, 0, abIn.Length );
+					int nFree = 0;
+					for( int i = 0; i < N; i++ ) { bool bNew = false; foreach( int v in F0[O[i]] ) if( v >= Lo && !abIn[v] ) { abIn[v] = true; bNew = true; } if( !bNew ) anFree[nFree++] = O[i]; }
+					if( nFree < 2 ) continue;
+					int f = anFree[Rnd.Next( nFree )], nTo;
+					List<int> G = Group[Comp[f]], L = O.ToList();
+					int a = L.IndexOf( f );
+					L.RemoveAt( a );
+					if( G.Count > 1 && Rnd.Next( 2 ) == 0 ) { int g; do g = G[Rnd.Next( G.Count )]; while( g == f ); nTo = L.IndexOf( g ) + Rnd.Next( 2 ); }
+					else {
+						int nLast = G.Where( id => id < NList ).DefaultIfEmpty( -1 ).Max(), nFirst = G.Where( id => id < NList ).DefaultIfEmpty( -1 ).Min();
+						if( nLast < 0 ) nTo = Rnd.Next( N );
+						else if( Rnd.Next( 2 ) == 0 ) nTo = nLast + 1 < NList ? L.IndexOf( nLast + 1 ) : N - 1;
+						else nTo = nFirst > 0 ? L.IndexOf( nFirst - 1 ) + 1 : 0;
+					}
+					L.Insert( nTo, f );
+					for( int nMore = Rnd.Next( 3 ); nMore > 0; nMore-- ) {
+						int h = anFree[Rnd.Next( nFree )];
+						if( h == f ) continue;
+						int p = L.IndexOf( h ), lo = Math.Min( a, nTo ), hi = Math.Max( a, nTo );
+						L.RemoveAt( p );
+						// (across the stretch the other way where it stands on the side for it, else anywhere)
+						if( a < nTo && p >= hi ) L.Insert( Rnd.Next( lo + 1 ), h );
+						else if( a > nTo && p <= lo ) L.Insert( Math.Min( N - 1, hi + Rnd.Next( N - hi ) ), h );
+						else L.Insert( Rnd.Next( N ), h );
+					}
+					L.CopyTo( New );
+				} else if( Free.Length > 0 && nKind < 15 ) {
 					RT = (int[])R.Clone();
 					int id = Free[Rnd.Next( Free.Length )];
 					RT[id] = (RT[id] + 1 + Rnd.Next( 2 )) % 3;
@@ -1902,13 +1950,21 @@ namespace Unpasm {
 				nRuns++; nSince++;
 				int sN = _DriftScore( Rn );
 				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / s_afDrift[nCycle & 3] ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
-				if( sN > nBest ) { nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
+				if( sN > nBest ) { Was.Add( Tuple.Create( OrdN, RotN, sN ) ); nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
 				if( Rn.Solved ) break;
 				// (long without a gain: back to the furthest)
-				if( nSince > 0 && nSince % DriftBack == 0 ) { nCycle++; O = BestO; R = BestR; s = nBest; }
+				if( nSince > 0 && nSince % DriftBack == 0 ) {
+					// (every third time to one of the orders that were the furthest before: a dead end may lie in what an earlier step chose)
+					nCycle++;
+					O = BestO; R = BestR; s = nBest;
+					if( nCycle % 3 == 2 && Was.Count > 1 ) { var w = Was[Rnd.Next( Was.Count - 1 )]; O = w.Item1; R = w.Item2; s = w.Item3; }
+				}
 			}
 #if LMTOOLS
 			if( Diag ) Console.WriteLine( "    inv:   drift: {0} runs, to round {1} of {2}{3}", nRuns, BestRes.Bad, BestRes.Rounds, BestRes.Solved ? ": solved" : "" );
+#endif
+#if LMTOOLS
+			{ string sOut = Environment.GetEnvironmentVariable( "UNPASM_DRIFTOUT" ); if( sOut != null ) System.IO.File.WriteAllText( sOut, string.Join( " ", BestO.Select( id => F0[id][BestR[id]] + "," + F0[id][(BestR[id] + 1) % 3] + "," + F0[id][(BestR[id] + 2) % 3] ) ) ); }
 #endif
 			if( nBest <= _DriftScore( Cur ) ) return false;
 			Ord = BestO; Rot = BestR; Cur = _Eval( Ord, Rot, true );

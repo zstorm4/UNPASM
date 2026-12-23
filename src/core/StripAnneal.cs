@@ -402,8 +402,26 @@ namespace Unpasm {
 					sNote += string.Format( " [{0} from {1:0.##}, {2} runs: {3}]", bF && ResF.Solved ? "forced runs" : "forced runs no", fLeast, m_nForceRuns, bF && ResF.Solved ? "ok" : "left" );
 					if( bF && ResF.Solved ) { OrdIO = OrdF; RotIO = RotF; CurIO = ResF; return sNote; }
 				}
+				// (nearly right: Drift from it, with its paired moves (SeatMoves): grdggltchmp 5317, one round of 55 wrong from every start, comes
+				// right in some 20,000 cheap runs, 2 s)
+				if( Drift && fLeast < 6 ) {
+					int[] OrdD = BOrd, RotD = BRot;
+					int nD;
+					bool bWas = m_bDrift;
+					long nWas = DriftFaces;
+					m_bDrift = true; DriftFaces = Math.Min( DriftFaces, DriftNear );
+					Res ResD = _Eval( OrdD, RotD, true );
+					bool bD = _Drift( ref OrdD, ref RotD, ref ResD, nSeed + nStart, out nD );
+					m_bDrift = bWas; DriftFaces = nWas;
+					DriftTried++;
+					sNote += string.Format( " [drift from {0:0.##}, {1} runs: {2}]", fLeast, nD, bD && ResD.Solved ? "ok" : ResD.Bad + "/" + ResD.Rounds );
+					if( bD && ResD.Solved ) { DriftSolved++; OrdIO = OrdD; RotIO = RotD; CurIO = ResD; return sNote; }
+				}
 				Res Rb = _Eval( BOrd, BRot, true );
+#if LMTOOLS
+				// (lab, UNPASM_ANNEALNEAR=<path>: each start's least wrong order to <path>_<start>.ord)
 				{ string sNear = Environment.GetEnvironmentVariable( "UNPASM_ANNEALNEAR" ); if( sNear != null ) System.IO.File.WriteAllText( sNear + "_" + nStart + ".ord", string.Join( " ", BOrd.Select( id => F0[id][BRot[id]] + "," + F0[id][(BRot[id] + 1) % 3] + "," + F0[id][(BRot[id] + 2) % 3] ) ) ); }
+#endif
 				if( Rb.Better( CurIO ) ) { OrdIO = BOrd; RotIO = BRot; CurIO = Rb; }
 #if LMTOOLS
 				m_bADump = Diag;

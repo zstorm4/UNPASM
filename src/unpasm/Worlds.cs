@@ -210,7 +210,7 @@ namespace Unpasm {
 						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
 							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
-							(DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "")
+							(DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1}{2})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "", r.PortalRects > 0 ? ", " + r.PortalRects + " more on the faces they box" : "" ) : "")
 								+ (r.CellsFit > 0 ? string.Format( "; cell corners: {0} of {1} cells give pasm's sphere and box ({2} after their corners were moved), {3} of {4} volumes' spheres", r.CellsFit - r.CellsFitLeft, r.CellsFit, r.CellsFitted, r.VolsFit - r.VolsFitLeft, r.VolsFit ) : "") );
 						nWritten++;
 					} catch( Exception e ) {

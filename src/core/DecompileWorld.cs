@@ -59,7 +59,7 @@ namespace Unpasm {
 			public ApeFile Ape;
 			public string InstanceLighting;
 			public List<string> Warnings = new List<string>();
-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4, CellsFit, CellsFitted, CellsFitLeft, VolsFit, VolsFitLeft;
+			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4, PortalRects, CellsFit, CellsFitted, CellsFitLeft, VolsFit, VolsFitLeft;
 		}
 
 		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
@@ -75,6 +75,9 @@ namespace Unpasm {
 		// CellFit (--nocellfit): a cell's corners moved by float steps until pasm's arithmetic gives the compiled cell sphere, the box of
 		// its cell tree node and its volume's sphere (PasmVis.Fit); off, the corners stay where three planes meet.
 		public static bool CellFit = true;
+		// PortalRects (--portalrects; off until a pasm build has shown it): the longest edge of a face that has not four corners, of which pasm made a portal, written
+		// the way the compiled portal runs (_PortalFaces' second part).
+		public static bool PortalRects = false;
 
 		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
 		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
@@ -753,6 +756,73 @@ namespace Unpasm {
 				}
 			}
 			r.PortalFaces = Placed.Count; r.PortalFaceClashes = nClash; r.PortalsAuto4 = nAuto;
+			// A portal pasm made of a face that has not four corners is the face's rectangle along its longest edge
+			// (CPortalData_Portal::Create: up = the edge's first point less its second, corner 0 then corner 1 along up): which
+			// way that edge runs says at which corner the portal starts.  The portals left (Comm 1's two on five-cornered faces,
+			// City 1's and City 2's on a triangle) are laid on the faces they box, and the longest edge of each is written the way
+			// the compiled portal runs.  Its floats still come out of pasm's own matrix arithmetic, a step or two off...
+			if( !PortalRects ) {
+				return;
+			}
+			foreach( XbVisPortal Portal in w.Portals ) {
+				if( !_IsAutoPortal( w, Portal ) || Portal.VertCount != 4 || Placed.Contains( Portal ) ) {
+					continue;
+				}
+				Vec3 Up = _Sub( Portal.Verts[1], Portal.Verts[0] ), Right = _Sub( Portal.Verts[3], Portal.Verts[0] );
+				double fUp = _Len( Up ), fRight = _Len( Right );
+				if( fUp < EPS || fRight < EPS ) {
+					continue;
+				}
+				bool bAny = false;
+				foreach( int v in Portal.Volume.Distinct() ) {
+					if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null ) {
+						continue;
+					}
+					for( int c = 0; c < aGeoms[v].Count; c++ ) {
+						CellGeom g = aGeoms[v][c];
+						for( int f = 0; f < g.Faces.Count; f++ ) {
+							int[] anFace = g.Faces[f];
+							if( anFace.Length == 4 || Math.Abs( Math.Abs( _Dot( g.Normals[f], Portal.Normal ) ) - 1 ) > 1e-3 ) {
+								continue;
+							}
+							// (the face's corners in the portal's plane, and their spans along up and right the portal's sides)
+							double fLoU = double.MaxValue, fHiU = double.MinValue, fLoR = double.MaxValue, fHiR = double.MinValue, fOff = 0;
+							foreach( int i in anFace ) {
+								Vec3 d = _Sub( g.Pts[i], Portal.Verts[0] );
+								double u = _Dot( d, Up ) / fUp, x = _Dot( d, Right ) / fRight;
+								fLoU = Math.Min( fLoU, u ); fHiU = Math.Max( fHiU, u ); fLoR = Math.Min( fLoR, x ); fHiR = Math.Max( fHiR, x );
+								fOff = Math.Max( fOff, Math.Abs( _Dot( d, Portal.Normal ) ) );
+							}
+							if( fOff > EPS || Math.Abs( fLoU ) > EPS || Math.Abs( fHiU - fUp ) > EPS || Math.Abs( fLoR ) > EPS || Math.Abs( fHiR - fRight ) > EPS ) {
+								continue;
+							}
+							// (GetLongestEdge: the first of the longest)
+							int nLongest = -1; double fLongest = 0;
+							foreach( int e in g.FaceEdges[f] ) {
+								double fLen = _Len( _Sub( g.Pts[g.Edges[e][0]], g.Pts[g.Edges[e][1]] ) );
+								if( fLen > fLongest ) { fLongest = fLen; nLongest = e; }
+							}
+							if( nLongest < 0 ) {
+								continue;
+							}
+							int[] anEdge = g.Edges[nLongest];
+							double fAlong = _Dot( _Sub( g.Pts[anEdge[0]], g.Pts[anEdge[1]] ), Up ) / fUp;
+							if( Math.Abs( Math.Abs( fAlong ) - fLongest ) > EPS ) {
+								continue;			// (the longest edge is not the portal's up: not this face's rectangle)
+							}
+							bAny = true;
+							if( fAlong < 0 ) {
+								if( Set.Contains( (long)v << 40 | (long)c << 20 | 1L << 19 | (uint)nLongest ) ) {
+									r.PortalFaceClashes++;		// (the first edge of a four-cornered portal face, which runs the other way)
+								} else {
+									int n = anEdge[0]; anEdge[0] = anEdge[1]; anEdge[1] = n;
+								}
+							}
+						}
+					}
+				}
+				if( bAny ) r.PortalRects++;
+			}
 		}
 
 		// The cells' corners that pasm's arithmetic turns into the compiled spheres and boxes (PasmVis.cs).  pasm computes a

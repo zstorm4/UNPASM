@@ -235,14 +235,18 @@ namespace Unpasm {
 							if( nAny < 0 ) {
 								// (nothing left would do: the experiment least wrong by its faces committed all the same, and on, so the
 								// rounds after it are judged too)
-								int nTop = int.MinValue;
+								// (the list's first face left waits for nothing, and the others for it: an experiment that takes it goes first)
+								int nTop = int.MinValue, nFirst = int.MaxValue;
+								for( int p = 0; p < N; p++ ) if( Sim.StripId[p] < 0 && Ord[p] < nFirst ) nFirst = Ord[p];
 								for( int p = 0; p < N; p++ ) {
 									if( Sim.StripId[p] >= 0 ) continue;
 									int nB;
-									int n = _ConsPart( Sim.BestExperiment( p, out nB ), Ord, InTemp, false );
+									SExp x = Sim.BestExperiment( p, out nB );
+									int n = _ConsPart( x, Ord, InTemp, false );
+									foreach( ushort q in x.F ) if( q == nFirst ) { n += N * 4; break; }
 									if( n > nTop ) { nTop = n; nAny = p; }
 								}
-								R.E += 3;
+								R.E += 2;
 								R.Bad++;
 								if( !bRecord && R.E > fStop ) return R;
 								int nBd;

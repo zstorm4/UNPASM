@@ -729,6 +729,7 @@ namespace Unpasm {
 #if LMTOOLS
 			_ResumeOpen( Mesh );
 #endif
+			_CopySeatOrders.Clear();
 			try {
 				Prof.In( "segments" );
 				nCollLOD = DecompileSegments( Mesh, f );
@@ -765,6 +766,8 @@ namespace Unpasm {
 			// (copies of a triangle put where pasm's lightmap clusters give the master's lightmap UVs: PasmLmUV.PlaceCopies)
 			if( !KeepLightMaps && !Mesh.GameCube ) PasmLmUV.PlaceCopies( f, Mesh );
 			// (the rigid segments' positions for their spheres, last: SphereFit.cs)
+			if( _CopySeatOrders.Count > 0 ) _CopySeatSums( Mesh, _SegCtxs );
+			if( PacketSeat && !KeepLightMaps && !Mesh.GameCube ) _PacketSeatPass( Mesh, _SegCtxs );
 			Prof.In( "fit" );
 			_FitSpheresAndLightmapUVs( Mesh, f );
 			Prof.Out(); Prof.In( "combo" );
@@ -1461,6 +1464,9 @@ namespace Unpasm {
 							}
 							abTwoSided = abTwoSided.Concat( new bool[Copies.Count] ).ToArray();
 							abApart = abApart.Concat( new bool[Copies.Count] ).ToArray();
+							if( CopySeat && CopyPlace && DrawnKey != null && Colls.Distinct().Count() == 1 && !abApart.Any( b => b ) ) {
+								_CopySeat( Mesh, s, nMtl, Ape.Verts, Tris, Kept, ApeToVBc );
+							}
 						}
 
 						// One APE material for each two-sidedness and collision setting...
@@ -1967,6 +1973,11 @@ namespace Unpasm {
 		// first triangles (goditable00's segment 1: the packet of VB 0 before that of VB 1, materials 2 and 1).  Materials new in
 		// this segment keep the compiled order.  Where the three do not agree nothing is changed...
 		public static bool SegMtlOrder = true;
+		public static bool CopySeat = true;			// (a list with a dropped copy: its faces put in their collision packets' order with the copy among them: --nocopyseat)
+		public static int CopySeats, CopySeatsLeft;
+#if LMTOOLS
+		static HashSet<string> _CopySeated = new HashSet<string>();		// (for UNPASM_RESUMEAPE: the lists it must not put back)
+#endif
 		public static bool CopyPlace = true;		// (copies the stripper dropped placed by their collision packets: --nocopyplace)
 		public static bool OrphanSplice = true;		// (a run of too-small triangles inside an undrawn material's vertices put in it: --noorphansplice)
 		public static int OrphansSpliced, OrphansAscended;
@@ -1975,6 +1986,15 @@ namespace Unpasm {
 		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
+		// (the exporter writes a segment's materials LOD after LOD: ProcessNode.cpp goes through the node's LOD meshes and makes each
+		// one's materials in turn, so no material of a LOD stands before one of a lower LOD.  Where the vertices and the collision
+		// data leave the place of a later LOD's part open (its material in another VB than the next material's first part:
+		// grmrrata_00's wheels, shader 15 at LODs 0 and 1 then shader 11 at LODs 0 and 1, the art's 15 L0, 11 L0, 15 L1, 11 L1) the
+		// segment's sum, which runs in that order, was off.  Only among materials of one order number, translucent or not: pasm
+		// sorts the others apart (_KongMtls).  Only a segment whose order would break it is ordered again, and where no order
+		// holds with it the materials are ordered as before:
+		// --nosegmtllodmajor)...
+		public static bool SegMtlLodMajor = true;
 		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
 			List<ApeMaterial> U = Ape.Materials;
 			int nCount = U.Count;
@@ -2031,7 +2051,14 @@ namespace Unpasm {
 			// (one at a time: of each VB the material with its lowest vertex not yet in; a material that brings none in after the one
 			// it stood after; none before a new material of a lower number, a material the collision data has before it, or an
 			// earlier part of its own compiled material; of several the one that stood first)
-			List<int> Left = Enumerable.Range( 0, nCount ).ToList(), Order = new List<int>();
+			// (SegMtlLodMajor: where the order that gives stands a material before one of a lower LOD, once more with that held)
+			Func<int, int, bool> LodBefore = ( o, u ) => U[o].LODIndex < U[u].LODIndex && U[o].Commands.OrderNum == U[u].Commands.OrderNum
+				&& s_TranslucentShaders.Contains( U[o].Commands.ShaderNum ) == s_TranslucentShaders.Contains( U[u].Commands.ShaderNum );
+			List<int> Left = null, Order = null, First = null;
+			bool bLod = false;
+			for( int nPass = 0; nPass < 2; nPass++ ) {
+			bool bFailed = false;
+			Left = Enumerable.Range( 0, nCount ).ToList(); Order = new List<int>();
 			HashSet<long> In = new HashSet<long>();
 			while( Left.Count > 0 ) {
 				Dictionary<int, long> Low = new Dictionary<int, long>();
@@ -2042,9 +2069,14 @@ namespace Unpasm {
 					if( !Low.TryGetValue( nVB, out nLow ) || v < nLow ) Low[nVB] = v;
 				}
 				int nPick = -1;
+				// (LOD after LOD among the materials pasm keeps in the art's order: AddMatToSeg puts a higher order number first
+				// and the translucent ones last, whatever their LODs: grdrrata_00's segment 0, an *order 1 material at LODs 0 and 1 first)
+				Func<int, bool> LodHeld = u => bLod && Left.Any( o => LodBefore( o, u ) );
+				int nHead = Left.First( o => !LodHeld( o ) );
 				foreach( int u in Left ) {
+					if( LodHeld( u ) ) continue;
 					List<long> Own = Verts[u].Where( v => !In.Contains( v ) ).ToList();
-					if( Own.Count == 0 ) { if( u != Left[0] ) continue; }
+					if( Own.Count == 0 ) { if( u != nHead ) continue; }
 					else if( Own.Min() != Low[(int)(Own[0] >> 32)] ) continue;
 					bool bHeld = false;
 					foreach( int o in Left ) {
@@ -2058,6 +2090,7 @@ namespace Unpasm {
 					break;
 				}
 				if( nPick < 0 ) {
+					if( bLod ) { bFailed = true; break; }
 					SegMtlOrderFailed++;
 #if LMTOOLS
 					if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) {
@@ -2071,6 +2104,11 @@ namespace Unpasm {
 				foreach( long v in Verts[nPick] ) In.Add( v );
 				Left.Remove( nPick );
 				Order.Add( nPick );
+			}
+			if( nPass == 1 ) { if( bFailed ) Order = First; break; }
+			First = Order;
+			if( !SegMtlLodMajor || !SegMtlOrderLOD || !Enumerable.Range( 0, nCount ).Any( i => Enumerable.Range( 0, i ).Any( j => LodBefore( Order[i], Order[j] ) ) ) ) break;
+			bLod = true;
 			}
 			if( Order.SequenceEqual( Enumerable.Range( 0, nCount ) ) ) return;
 #if LMTOOLS
@@ -4053,6 +4091,246 @@ namespace Unpasm {
 			_FirstUseKept[Cluster] = P;
 			return P;
 		}
+		// A display list with a copy the stripper dropped (the art had a face twice: the collision data has it twice, the display
+		// list once).  The order search works on the drawn faces, and the copy is seated afterwards (CopyPlace); the stripper
+		// had it among the others all along, so an order right for the drawn faces alone can leave the faces around the copy in
+		// another order than the art's, which shows only in their collision packet (grzazomba00 tree 11 node 5: retail E F G E' I,
+		// ours E G F I E', G from another corner).  Here the written list, copy and all, is what the stripper gets: a face that
+		// stands before the one its packet has before it, or starts at another corner than its collision triangle, is moved or
+		// turned, one face at a time and then two, wherever NvTriStrip still makes of the list the strips and list faces it
+		// makes now, index for index (those compiled right), and the corners' sum stays the float it is...
+		static void _CopySeat( XbMesh Mesh, int nSeg, int nMtl, List<ApeVert> Verts, List<uint[]> Tris, List<int> Kept, Dictionary<int, long> ApeToVB ) {
+			int n = Kept.Count;
+			if( n < 12 || n > 400 ) return;
+			// (the vertices as pasm tells them apart: equal in everything, one)
+			Dictionary<string, int> Ident = new Dictionary<string, int>();
+			Func<uint, int> Id = nV => {
+				ApeVert v = Verts[(int)nV];
+				string k = string.Join( " ", new[] { v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.R, v.G, v.B, v.A, v.U[0], v.V[0], v.U[1], v.V[1], v.U[2], v.V[2], v.NumWeights, v.BoneIndex[0], v.BoneIndex[1], v.Weight[0], v.Weight[1] }.Select( x => FBits.Of( x ).ToString( "x" ) ) );
+				int nId;
+				if( !Ident.TryGetValue( k, out nId ) ) Ident[k] = nId = Ident.Count;
+				return nId;
+			};
+			List<uint[]> W = Kept.Select( k => (uint[])Tris[k].Clone() ).ToList();
+			Func<List<uint[]>, string> Strips = L => {
+				// (numbered as pasm numbers them, by first use; told apart afterwards by what they are)
+				Dictionary<int, int> First = new Dictionary<int, int>();
+				List<int> Back = new List<int>();
+				int[] anIn = new int[L.Count * 3];
+				for( int i = 0; i < L.Count; i++ ) for( int c = 0; c < 3; c++ ) { int v = Id( L[i][c] ), nAt; if( !First.TryGetValue( v, out nAt ) ) { First[v] = nAt = Back.Count; Back.Add( v ); } anIn[i * 3 + c] = nAt; }
+				List<List<int>> IS;
+				List<int[]> LF;
+				NvStrip.GenerateIndices( anIn, 24, 12, out IS, out LF );
+				return string.Join( ";", IS.Select( x => string.Join( ",", x.Select( v => Back[v] ) ) ) ) + "|" + string.Join( ";", LF.Select( f => Back[f[0]] + "," + Back[f[1]] + "," + Back[f[2]] ) );
+			};
+			Func<List<uint[]>, string> SumOf = L => {
+				float fX = 0, fY = 0, fZ = 0;
+				foreach( uint[] f in L ) foreach( uint v in f ) { Vec3 p = Verts[(int)v].Pos; fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); }
+				return FBits.Of( fX ).ToString( "x" ) + FBits.Of( fY ).ToString( "x" ) + FBits.Of( fZ ).ToString( "x" );
+			};
+			// (each face's collision triangle: its packet, its place there, its first corner; the faces of one key take them in turn)
+			Func<uint[], int[]> VBOf = t => {
+				int[] an = new int[4];
+				for( int c = 0; c < 3; c++ ) { long k; if( !ApeToVB.TryGetValue( (int)t[c], out k ) ) return null; an[c] = (int)(k & 0xffffffff); an[3] = (int)(k >> 32); }
+				return an;
+			};
+			Dictionary<string, List<XbCollTri>> ByKey = new Dictionary<string, List<XbCollTri>>();
+			foreach( XbCollTri c in Mesh.CollTris.Where( c => c.Seg == nSeg ).OrderBy( c => c.Order ) ) {
+				string sKey = _OrientKey( Mesh, c.VB, new[] { c.Idx[0], c.Idx[2], c.Idx[1] } );
+				List<XbCollTri> L;
+				if( !ByKey.TryGetValue( sKey, out L ) ) ByKey[sKey] = L = new List<XbCollTri>();
+				L.Add( c );
+			}
+			// (how far a list is from the packets: faces before their packet's earlier one, and faces from another corner)
+			Func<List<uint[]>, int[]> Off = L => {
+				Dictionary<string, int> Seen = new Dictionary<string, int>();
+				Dictionary<int, int> Last = new Dictionary<int, int>();
+				int nOrder = 0, nTurn = 0;
+				foreach( uint[] f in L ) {
+					int[] an = VBOf( f );
+					if( an == null ) continue;
+					string sKey = _OrientKey( Mesh, an[3], new[] { an[0], an[1], an[2] } );
+					List<XbCollTri> C;
+					if( !ByKey.TryGetValue( sKey, out C ) ) continue;
+					int nSeen;
+					Seen.TryGetValue( sKey, out nSeen );
+					Seen[sKey] = nSeen + 1;
+					if( nSeen >= C.Count ) continue;
+					XbCollTri c = C[nSeen];
+					int nPacket = (c.Tree << 24) | (c.Node << 8) | c.Packet, nLast;
+					if( Last.TryGetValue( nPacket, out nLast ) && nLast > c.Order ) nOrder++;
+					if( !Last.TryGetValue( nPacket, out nLast ) || c.Order > nLast ) Last[nPacket] = c.Order;
+					if( c.Idx[0] != an[0] ) nTurn++;
+				}
+				return new[] { nOrder, nTurn };
+			};
+			int[] anOff = Off( W );
+			if( anOff[0] + anOff[1] == 0 ) return;
+			string sWant = Strips( W ), sSum = SumOf( W );
+			int nBefore = anOff[0] + anOff[1], nTries = 0;
+			// (every order of the packets' runs laid among each other, each packet's faces in its order from their collision corners, the
+			// vertices still first used in the order the list as written brings them in: pasm numbers them so)
+			List<List<uint[]>> Found = _CopySeatWalk( Mesh, W, VBOf, ByKey, Strips, sWant, ref nTries );
+			if( Found.Count > 1 ) _CopySeatOrders.Add( new _SeatOrders { Seg = nSeg, Mtl = nMtl, L = Found, VB = Found.Select( L => L.Select( f => VBOf( f ) ).ToList() ).ToList() } );
+			if( Found.Count > 0 ) { W = Found.FirstOrDefault( L => SumOf( L ) == sSum ) ?? Found[0]; anOff = Off( W ); }
+			int nAfter = anOff[0] + anOff[1];
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) == "2" ) {
+				foreach( List<uint[]> L in new[] { Kept.Select( k => Tris[k] ).ToList(), W } ) {
+					Dictionary<string, int> Seen = new Dictionary<string, int>();
+					Console.WriteLine( "  copyseat list: " + string.Join( " ", L.Select( ( f, i ) => {
+						int[] an = VBOf( f );
+						if( an == null ) return i + ":?";
+						string sKey = _OrientKey( Mesh, an[3], new[] { an[0], an[1], an[2] } );
+						List<XbCollTri> C;
+						int nSeen;
+						Seen.TryGetValue( sKey, out nSeen ); Seen[sKey] = nSeen + 1;
+						if( !ByKey.TryGetValue( sKey, out C ) || nSeen >= C.Count ) return i + ":(" + an[0] + "," + an[1] + "," + an[2] + ")-";
+						return i + ":(" + an[0] + "," + an[1] + "," + an[2] + ")t" + C[nSeen].Tree + "n" + C[nSeen].Node + "p" + C[nSeen].Packet + "#" + C[nSeen].Order + (C[nSeen].Idx[0] != an[0] ? "*" + C[nSeen].Idx[0] : "");
+					} ) ) );
+				}
+			}
+			if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) != null ) Console.WriteLine( "  copyseat: {0} mtl {1} seg {2}: {3} faces, off their packets {4} -> {5} ({6} lists tried; strips {7}, corners' sum {8})", Mesh.Name, nMtl, nSeg, n, nBefore, nAfter, nTries, Strips( W ) == sWant ? "the same" : "NOT the same", SumOf( W ) == sSum ? "the same float" : "another float" );
+#endif
+			if( nAfter >= nBefore ) return;
+			if( nAfter == 0 ) CopySeats++; else CopySeatsLeft++;
+			for( int i = 0; i < n; i++ ) Tris[Kept[i]] = W[i];
+			if( Found.Count > 1 ) _CopySeatOrders[_CopySeatOrders.Count - 1].Now = W;
+#if LMTOOLS
+			foreach( uint[] t in W ) _CopySeated.Add( nSeg + ":" + string.Join( ",", t.OrderBy( i => i ) ) );
+#endif
+		}
+
+		// (the orders _CopySeat found for a list, all alike in strips, first uses and collision packets: once the segment is written the one
+		// that gives its sphere's centre and leaves the material's average position right is taken)
+		class _SeatOrders { public int Seg, Mtl; public List<List<uint[]>> L; public List<List<int[]>> VB; public List<uint[]> Now; }
+		static List<_SeatOrders> _CopySeatOrders = new List<_SeatOrders>();
+		static void _CopySeatSums( XbMesh Mesh, List<_SegCtx> Ctxs ) {
+			foreach( _SeatOrders o in _CopySeatOrders ) {
+				_SegCtx x = Ctxs.FirstOrDefault( q => q.Seg == o.Seg );
+				if( x == null || o.Now == null ) continue;
+				Func<uint, Vec3> P = v => x.Ape.Verts[(int)v].Pos;
+				ApeMaterial m = x.Ape.Materials.FirstOrDefault( q => q.NumIndices == o.Now.Count * 3 && Enumerable.Range( 0, (int)q.NumIndices ).All( k => P( x.Ape.Indices[(int)q.FirstIndex + k] ).Equals( P( o.Now[k / 3][k % 3] ) ) ) );
+				if( m == null ) continue;
+				uint[] anWas = Enumerable.Range( 0, (int)m.NumIndices ).Select( k => x.Ape.Indices[(int)m.FirstIndex + k] ).ToArray();
+				// (the material's average, the copy among the corners as pasm sums them)
+				XbMaterial M = Mesh.Materials[o.Mtl];
+				XbCluster cOwn = M.Clusters.FirstOrDefault( c => c.Seg == o.Seg && Mesh.Triangles( c ).Count < o.Now.Count && Mesh.Triangles( c ).All( t => o.VB[0].Any( f => f.Take( 3 ).OrderBy( i => i ).SequenceEqual( t.OrderBy( i => i ) ) ) ) );
+				bool bMtlBox = _MtlSumRight( Mesh, M, null, null ) == 2;		// (the box's centre: no order's doing)
+				Func<List<int[]>, bool> MtlOK = VB => {
+					if( bMtlBox ) return true;
+					if( cOwn == null ) return false;
+					float fX = 0, fY = 0, fZ = 0;
+					int nC = 0;
+					foreach( XbCluster c in M.Clusters ) {
+						List<int[]> L = c == cOwn ? VB : _KnownOrder( Mesh, c );
+						if( L == null ) return false;
+						foreach( int[] f in L ) for( int k = 0; k < 3; k++ ) { Vec3 p = _VPos( Mesh, c.VB, f[k] ); fX = (float)(fX + p.X); fY = (float)(fY + p.Y); fZ = (float)(fZ + p.Z); nC++; }
+					}
+					float fI = (float)(1f / (float)nC);
+					return (float)(fX * fI) == M.AveragePos.X && (float)(fY * fI) == M.AveragePos.Y && (float)(fZ * fI) == M.AveragePos.Z;
+				};
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) != null ) Console.WriteLine( "  copyseat mtl {0}: own list {1}; lists {2}", o.Mtl, cOwn == null ? "not found" : "at " + cOwn.ListStart, string.Join( " ", M.Clusters.Select( c => "s" + c.Seg + ":" + Mesh.Triangles( c ).Count + (_KnownOrder( Mesh, c ) == null ? "?" : "") ) ) );
+#endif
+				int nSeg = 0, nBoth = 0, nMtlOK = 0, nTake = -1, nTakeSeg = -1;
+				for( int n = 0; n < o.L.Count; n++ ) {
+					bool bM = MtlOK( o.VB[n] );
+					if( bM ) nMtlOK++;
+					_PutSeat( x.Ape, m, anWas, o.Now, o.L[n] );
+					if( _SphereOff( Mesh, x ) ) continue;
+					nSeg++;
+					if( nTakeSeg < 0 ) nTakeSeg = n;
+					if( !bM ) continue;
+					nBoth++;
+					if( nTake < 0 ) nTake = n;
+				}
+				if( nTake < 0 && nMtlOK == 0 ) nTake = nTakeSeg;
+				_PutSeat( x.Ape, m, anWas, o.Now, nTake < 0 ? o.Now : o.L[nTake] );
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) != null ) Console.WriteLine( "  copyseat sums: {0} mtl {1} seg {2}: of {3} orders {4} give the segment's centre, {5} the material's average, {6} both; {7}", Mesh.Name, o.Mtl, o.Seg, o.L.Count, nSeg, nMtlOK, nBoth, nTake < 0 ? "left" : "order " + nTake + " written" );
+#endif
+			}
+			_CopySeatOrders.Clear();
+		}
+		static void _PutSeat( ApeSegment Ape, ApeMaterial m, uint[] anWas, List<uint[]> Now, List<uint[]> To ) {
+			bool[] abUsed = new bool[Now.Count];
+			for( int i = 0; i < To.Count; i++ ) {
+				for( int j = 0; j < Now.Count; j++ ) {
+					if( abUsed[j] ) continue;
+					int r = Array.IndexOf( Now[j], To[i][0] );
+					if( r < 0 || Now[j][(r + 1) % 3] != To[i][1] || Now[j][(r + 2) % 3] != To[i][2] ) continue;
+					abUsed[j] = true;
+					for( int k = 0; k < 3; k++ ) Ape.Indices[(int)m.FirstIndex + i * 3 + k] = anWas[j * 3 + (r + k) % 3];
+					break;
+				}
+			}
+		}
+
+		public static int CopySeatSteps = 4000000, CopySeatAsks = 200000, CopySeatKeep = 4096;
+		static List<List<uint[]>> _CopySeatWalk( XbMesh Mesh, List<uint[]> W, Func<uint[], int[]> VBOf, Dictionary<string, List<XbCollTri>> ByKey,
+				Func<List<uint[]>, string> Strips, string sWant, ref int nTries ) {
+			List<List<uint[]>> Found = new List<List<uint[]>>();
+			int n = W.Count;
+			// (each packet's faces in its order; those with no collision triangle keep the order among themselves they have)
+			Dictionary<string, int> Seen = new Dictionary<string, int>();
+			SortedDictionary<int, List<KeyValuePair<int, uint[]>>> Runs = new SortedDictionary<int, List<KeyValuePair<int, uint[]>>>();
+			Dictionary<int, int> FirstAt = new Dictionary<int, int>();		// (a vertex's place in the order the list brings them in)
+			Dictionary<uint, int> VB = new Dictionary<uint, int>();
+			for( int i = 0; i < n; i++ ) {
+				uint[] f = W[i];
+				int[] an = VBOf( f );
+				if( an == null ) return Found;
+				for( int c = 0; c < 3; c++ ) { VB[f[c]] = an[c]; if( !FirstAt.ContainsKey( an[c] ) ) FirstAt[an[c]] = FirstAt.Count; }
+				string sKey = _OrientKey( Mesh, an[3], new[] { an[0], an[1], an[2] } );
+				List<XbCollTri> C;
+				int nSeen;
+				Seen.TryGetValue( sKey, out nSeen ); Seen[sKey] = nSeen + 1;
+				int nRun = -1, nAt = i;
+				if( ByKey.TryGetValue( sKey, out C ) && nSeen < C.Count ) {
+					XbCollTri c = C[nSeen];
+					nRun = (c.Tree << 24) | (c.Node << 8) | c.Packet; nAt = c.Order;
+					int k = Array.IndexOf( an, c.Idx[0], 0, 3 );
+					if( k > 0 ) f = new[] { f[k], f[(k + 1) % 3], f[(k + 2) % 3] };
+				}
+				List<KeyValuePair<int, uint[]>> R;
+				if( !Runs.TryGetValue( nRun, out R ) ) Runs[nRun] = R = new List<KeyValuePair<int, uint[]>>();
+				R.Add( new KeyValuePair<int, uint[]>( nAt, f ) );
+			}
+			uint[][][] aR = Runs.Values.Select( r => r.OrderBy( x => x.Key ).Select( x => x.Value ).ToArray() ).ToArray();
+			int[] anAt = new int[aR.Length];
+			uint[][] Cur = new uint[n][];
+			int nSteps = 0, nAsks = 0;
+			Action<int, int> Walk = null;
+			Walk = ( nDepth, nNext ) => {
+				if( nSteps++ > CopySeatSteps || nAsks > CopySeatAsks || Found.Count >= CopySeatKeep ) return;
+				if( nDepth == n ) {
+					nAsks++;
+					List<uint[]> L = Cur.ToList();
+					if( Strips( L ) == sWant ) Found.Add( L );
+					return;
+				}
+				for( int r = 0; r < aR.Length; r++ ) {
+					if( anAt[r] >= aR[r].Length ) continue;
+					uint[] f = aR[r][anAt[r]];
+					int nN = nNext;
+					bool bOK = true;
+					for( int c = 0; c < 3; c++ ) { int v = FirstAt[VB[f[c]]]; if( v == nN ) nN++; else if( v > nN ) { bOK = false; break; } }
+					if( !bOK ) continue;
+					Cur[nDepth] = f;
+					anAt[r]++;
+					Walk( nDepth + 1, nN );
+					anAt[r]--;
+				}
+			};
+			Walk( 0, 0 );
+			nTries += nAsks;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_COPYDIAG" ) != null ) Console.WriteLine( "  copyseat walk: {0} faces, packets of {1}: {2} steps, {3} orders asked, {4} with the same strips", n, string.Join( " ", aR.Select( r => r.Length ) ), nSteps, nAsks, Found.Count );
+#endif
+			return Found;
+		}
+
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;

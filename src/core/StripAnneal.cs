@@ -50,12 +50,29 @@ namespace Unpasm {
 			ulong nKey = m_nHidKey;
 			int nDeep = m_nHidDeep;
 			m_bInCons = true;
+			m_bOther = false;
 			bool bOK = _Cons( x, Ord, InTemp, bApply );
 			m_bInCons = false;
 			if( !bOK || !bApply ) { ListPred = Pred; m_aHid = Hid; m_nHidKey = nKey; m_nHidDeep = nDeep; }
 			return bOK;
 		}
-		bool _LearnOwn( SPiece p, int[] Ord, bool[] InTemp ) {
+		// (a piece with no hidden face of its own can still be put wrong by one in a piece after it: grdggltchmp list 5764's
+		// [48] [49 50] [46 45 *3645.3644 47] gives 45 46 47 48 49 50, as the hidden face is worth two hits and brings 3644 in, but
+		// 48 was asked to come after 45.  One such piece an experiment...)
+		public static bool HiddenOther = true;		// (--nohiddenother)
+		bool m_bOther;
+		bool _LearnOther( SExp x, SPiece p, int[] Ord, bool[] InTemp ) {
+			if( !HiddenOther || m_bOther ) return false;
+			IntBuf BP = Sim.Faces( p );
+			bool bAfter = false;
+			foreach( SPiece q in Sim.Pieces( x ) ) {
+				if( q == p ) { bAfter = true; continue; }
+				if( !bAfter || q.Count >= StripSim.MinStrip ) continue;
+				if( _LearnOwn( q, Ord, InTemp, BP ) ) { m_bOther = true; return true; }
+			}
+			return false;
+		}
+		bool _LearnOwn( SPiece p, int[] Ord, bool[] InTemp, IntBuf Too = null ) {
 			if( m_nHidDeep >= HiddenLearnMax ) return false;
 			bool bFake = false;
 			ulong h = m_nHidKey * 31 + 7;
@@ -98,7 +115,7 @@ namespace Unpasm {
 			foreach( HidVar v in L ) {
 				if( v.Key == m_nHidKey ) continue;
 				ListPred = v.Pred;
-				if( _PieceKeeps( B, Ord, InTemp ) ) { m_aHid = v.Hid; m_nHidKey = v.Key; m_nHidDeep++; return true; }
+				if( Too != null ? _PieceKeeps( Too, Ord, InTemp ) : _PieceKeeps( B, Ord, InTemp ) ) { m_aHid = v.Hid; m_nHidKey = v.Key; m_nHidDeep++; return true; }
 			}
 			ListPred = Was;
 			return false;
@@ -114,6 +131,35 @@ namespace Unpasm {
 			public double E;
 			public int Rounds, Bad;
 			public List<AWrong> Wrong = new List<AWrong>();
+		}
+
+		public static bool DeadGoOn = true;		// (--nodeadgoon)
+		// An experiment that would not do: its faces in pieces that would, less those in pieces that would not.  bApply: all its list
+		// faces taken as come, and the strips it has right...
+		int _ConsPart( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
+			int nGot = 0;
+			List<int> Added = new List<int>();
+			foreach( SPiece p in Sim.Pieces( x ) ) {
+				bool bOK = true;
+				int nFaces = 0;
+				if( p.Count >= StripSim.MinStrip ) {
+					int j = _TargetOf( p );
+					bOK = j >= 0 && !InTemp[N + j];
+					if( bOK && StripPred != null ) foreach( int q in StripPred[j] ) if( !InTemp[N + q] ) bOK = false;
+					if( bOK ) { InTemp[N + j] = true; Added.Add( N + j ); }
+				}
+				for( int i = 0; i < p.G.Length; i++ ) {
+					int id = p.G[i];
+					if( id < 0 ) { i += 2; continue; }
+					nFaces++;
+					if( id >= NList ) { if( p.Count < StripSim.MinStrip ) bOK = false; continue; }
+					if( p.Count < StripSim.MinStrip ) foreach( int q in ListPred[id] ) if( !InTemp[q] ) bOK = false;
+					if( !InTemp[id] ) { InTemp[id] = true; Added.Add( id ); }
+				}
+				nGot += bOK ? nFaces : -nFaces;
+			}
+			if( !bApply ) foreach( int id in Added ) InTemp[id] = false;
+			return nGot;
 		}
 
 		// An order's rounds gone through to the end, the wrong ones put right by hand and counted.  bRecord: what each wrong round
@@ -185,7 +231,28 @@ namespace Unpasm {
 								}
 							}
 #endif
-							if( nAny < 0 ) { R.E += 2 + nLeft * 0.1; R.Bad++; R.Rounds++; return R; }		// (nothing left would do)
+							if( nAny < 0 && !DeadGoOn ) { R.E += 2 + nLeft * 0.1; R.Bad++; R.Rounds++; return R; }		// (nothing left would do)
+							if( nAny < 0 ) {
+								// (nothing left would do: the experiment least wrong by its faces committed all the same, and on, so the
+								// rounds after it are judged too)
+								int nTop = int.MinValue;
+								for( int p = 0; p < N; p++ ) {
+									if( Sim.StripId[p] >= 0 ) continue;
+									int nB;
+									int n = _ConsPart( Sim.BestExperiment( p, out nB ), Ord, InTemp, false );
+									if( n > nTop ) { nTop = n; nAny = p; }
+								}
+								R.E += 3;
+								R.Bad++;
+								if( !bRecord && R.E > fStop ) return R;
+								int nBd;
+								SExp XD = Sim.BestExperiment( nAny, out nBd );
+								_ConsPart( XD, Ord, InTemp, true );
+								foreach( ushort id in XD.F ) if( id != 0xffff ) nLeft--;
+								Sim.CommitFace( nAny );
+								R.Rounds++;
+								continue;
+							}
 							nTake = nAny;
 						}
 					}
@@ -202,17 +269,43 @@ namespace Unpasm {
 			return R;
 		}
 
+		// (FirstUseClimb's best order for the list being solved, its faces by corners, or null: the annealing's first and third start
+		// (--noannealfirstuse).  Most of a list's rounds are right in it: godt_statue 6296, 661 faces, 3 wrong of 249...)
+		public static Func<List<int[]>> FirstUseStart;
+		public static bool AnnealFirstUse = true;
+		public static int AnnealPolish = 3000;		// (--annealpolish n; 0: none)
+		bool _FromFaces( List<int[]> P, int[] Ord, int[] Rot ) {
+			if( P == null || P.Count != N ) return false;
+			bool[] abU = new bool[N];
+			for( int i = 0; i < N; i++ ) {
+				int nId = -1;
+				for( int id = 0; id < N && nId < 0; id++ ) for( int r = 0; r < 3 && !abU[id]; r++ ) if( F0[id][r] == P[i][0] && F0[id][(r + 1) % 3] == P[i][1] && F0[id][(r + 2) % 3] == P[i][2] ) { nId = id; Rot[id] = r; break; }
+				if( nId < 0 ) return false;
+				abU[nId] = true;
+				Ord[i] = nId;
+			}
+			return _Valid( Ord, Rot );
+		}
 		string _Anneal( ref int[] OrdIO, ref int[] RotIO, ref Res CurIO, int nSeed ) {
 			Random R = new Random( 7919 * (nSeed + 1) );
 			int[] Ord0 = OrdIO, Rot0 = RotIO;
 			int nRunsAll = 0, nMoves = 0;
 			string sNote = "";
 			int[] FreeTurn = Enumerable.Range( 0, N ).Where( id => RotFix[id] < 0 ).ToArray();
+			int[] OrdU = new int[N], RotU = new int[N];
+			bool bUses = AnnealFirstUse && FirstUseStart != null && _FromFaces( FirstUseStart(), OrdU, RotU );
 			for( int nStart = 0; nStart < AnnealStarts; nStart++ ) {
-				int[] Ord = (int[])Ord0.Clone(), Rot = (int[])Rot0.Clone();
+				bool bU = bUses && (nStart & 1) == 0;
+				if( bU ) sNote += " (from the first uses)";
+				int[] Ord = (int[])(bU ? OrdU : Ord0).Clone(), Rot = (int[])(bU ? RotU : Rot0).Clone();
 				ARes Cur = _Forced( Ord, Rot, true, 1e9 );
 				double fFirst = Cur.E, fLeast = Cur.E;
 				int[] BOrd = Ord, BRot = Rot;
+				if( Cur.E == 0 ) {
+					Res Rs = _Eval( Ord, Rot, true );
+					if( !Rs.Solved && Rs.Bad > Rs.Rounds ) { int[] RotT = Rot; if( _TurnFirst( Ord, ref RotT, ref Rs ) ) Rot = RotT; }
+					if( Rs.Solved ) { OrdIO = Ord; RotIO = Rot; CurIO = Rs; return sNote + " [annealed: right as it starts]"; }
+				}
 				int nTry = 0;
 				bool bIntro = true;
 				for( int nRun = 0; nRun < AnnealRuns && nTry < AnnealRuns * 4; nTry++ ) {
@@ -293,6 +386,17 @@ namespace Unpasm {
 #if LMTOOLS
 					if( Diag && nMoves % 2000 == 0 ) Console.WriteLine( "    inv:   anneal: start {0}, run {1}: {2:0.##} ({3} of {4} rounds wrong), least {5:0.##}; heat {6:0.###}", nStart, nRun, Cur.E, Cur.Bad, Cur.Rounds, fLeast, fT );
 #endif
+				}
+				// (nearly right: the last wrong rounds by ForceClimb's aimed moves and pairs, taken only where it solves the list)
+				if( AnnealPolish > 0 && fLeast < 6 ) {
+					int[] OrdF = BOrd, RotF = BRot;
+					Res ResF = CurIO;
+					int nWasR = ForceRuns, nWasF = ForceRunFaces;
+					ForceRuns = AnnealPolish; ForceRunFaces = int.MaxValue;
+					bool bF = _ForceClimb( ref OrdF, ref RotF, ref ResF );
+					ForceRuns = nWasR; ForceRunFaces = nWasF;
+					sNote += string.Format( " [{0} from {1:0.##}, {2} runs: {3}]", bF && ResF.Solved ? "forced runs" : "forced runs no", fLeast, m_nForceRuns, bF && ResF.Solved ? "ok" : "left" );
+					if( bF && ResF.Solved ) { OrdIO = OrdF; RotIO = RotF; CurIO = ResF; return sNote; }
 				}
 				Res Rb = _Eval( BOrd, BRot, true );
 				if( Rb.Better( CurIO ) ) { OrdIO = BOrd; RotIO = BRot; CurIO = Rb; }

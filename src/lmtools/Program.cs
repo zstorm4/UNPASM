@@ -118,6 +118,7 @@ namespace Unpasm {
 				int nAllow = Array.IndexOf( asArgs, "-allow" );
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
+				case "a6":			return A6Lab.Run( asArgs );
 				case "list":		return _List( asArgs );
 				case "a2":			return A2Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
@@ -5291,6 +5292,10 @@ namespace Unpasm {
 				if( asArgs[i] == "--shortmoves" && i + 2 < asArgs.Length ) { StripInvert.ShortClimb = int.Parse( asArgs[++i] ); StripInvert.ShortPairNear = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the places a short move may go, and how near a reset face a pair's moves must be)
 				if( asArgs[i] == "--noforceclimb" ) { StripInvert.ForceClimb = false; continue; }		// (StripInvert: the wide search without the climb on forced runs)
 				if( asArgs[i] == "--noforcehidown" ) { StripInvert.ForceHidOwn = false; continue; }		// (StripInvert: the climb with the hidden faces the searches before it learnt)
+				if( asArgs[i] == "--noannealfirstuse" ) { StripInvert.AnnealFirstUse = false; continue; }		// (StripAnneal: every start from the search's own first order)
+				if( asArgs[i] == "--nohiddenother" ) { StripInvert.HiddenOther = false; continue; }		// (StripAnneal: a piece's own hidden faces only)
+				if( asArgs[i] == "--nodeadgoon" ) { StripInvert.DeadGoOn = false; continue; }		// (StripAnneal: a forced run ends where nothing left would do)
+				if( asArgs[i] == "--annealpolish" && i + 1 < asArgs.Length ) { StripInvert.AnnealPolish = int.Parse( asArgs[++i] ); continue; }		// (StripAnneal: ForceClimb's runs on a start's best order; 0: none)
 				if( asArgs[i] == "--forceruns" && i + 1 < asArgs.Length ) { StripInvert.ForceRuns = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the most forced runs a list)
 				if( asArgs[i] == "--widemaxfaces" && i + 1 < asArgs.Length ) { StripInvert.WideMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the longest list the wide search takes; 1000, was 600)
 				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)

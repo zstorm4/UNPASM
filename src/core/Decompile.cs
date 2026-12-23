@@ -4042,6 +4042,17 @@ namespace Unpasm {
 			}
 			return null;
 		}
+		// (FirstUseClimb's best order after a short climb, for the annealing to start from: asked once a list)
+		static XbMesh _FirstUseOf;
+		static Dictionary<XbCluster, List<int[]>> _FirstUseKept = new Dictionary<XbCluster, List<int[]>>();
+		public static List<int[]> _FirstUseBest( XbMesh Mesh, XbCluster Cluster ) {
+			if( _FirstUseOf != Mesh ) { _FirstUseOf = Mesh; _FirstUseKept.Clear(); }
+			List<int[]> P;
+			if( _FirstUseKept.TryGetValue( Cluster, out P ) ) return P;
+			P = FirstUseClimb.Solve( Mesh, Cluster, 4000, 1, long.MaxValue ) ?? FirstUseClimb.BestOrder;
+			_FirstUseKept[Cluster] = P;
+			return P;
+		}
 		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
 			List<int[]> VBTris = Mesh.Triangles( Cluster );
 			if( VBTris.Count != Tris.Count ) return false;
@@ -4197,6 +4208,7 @@ namespace Unpasm {
 			StripInvert.QuickExtraAt = s_bCollectOnly ? -1 : OwnSpec != null ? 1 : 0;
 			StripInvert.Specs = null;
 			StripInvert.PosOf = i => i >= 0 && i < Mesh.VBs[Cluster.VB].VtxCount ? (Vec3?)_VPos( Mesh, Cluster.VB, i ) : null;
+			StripInvert.FirstUseStart = () => _FirstUseBest( Mesh, Cluster );
 			if( SampleSum && Sum != null ) {
 				StripInvert.Specs = new List<StripInvert.SumSpec>();
 				if( OwnSpec != null ) StripInvert.Specs.Add( OwnSpec );

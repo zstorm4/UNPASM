@@ -1058,6 +1058,17 @@ namespace Unpasm {
 					StripInvert.AnnealOff = aSib != null;
 					List<int[]> RI;
 					try {
+#if LMTOOLS
+						// (lab, UNPASM_INVONCE=<faces>: the list of that many faces searched this once, no sum asked, its order written to UNPASM_INVOUT, and out)
+						int nOnce;
+						if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_INVONCE" ), out nOnce ) && nOnce == ListFaces.Count + StripFaces.Count ) {
+							RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, null, out bGoodI, out sNote );
+							Console.WriteLine( "once: {0} faces, {1}, {2}: {3}", nOnce, nPass == 0 ? "with collision" : "without", RI != null ? "SOLVED" : "left", sNote );
+							string sOnce = Environment.GetEnvironmentVariable( "UNPASM_INVOUT" );
+							if( RI != null && sOnce != null ) System.IO.File.WriteAllText( sOnce, string.Join( " ", RI.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) );
+							Environment.Exit( 0 );
+						}
+#endif
 						RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
 					} finally {
 						StripInvert.WideNow = false;

@@ -2040,7 +2040,7 @@ namespace Unpasm {
 #else
 		const bool s_bForceFirst = false;
 #endif
-		public static int ForceRuns = 60000, ForceRunFaces = 30000000, ForceRounds = 4, ForceSide = 12, ForcePairs = 24, ForcePairSlack = 1100, ForcePairMoves, ForceClimbs, ForceSolved, ForceSteps;
+		public static int ForceRuns = 8000, ForceRunFaces = 30000000, ForceRounds = 4, ForceSide = 12, ForcePairs = 24, ForcePairSlack = 1100, ForcePairMoves, ForceClimbs, ForceSolved, ForceSteps;
 		int m_nForceRuns, m_nForceSteps;
 		class FRes {
 			public int Wrong, Dead, Off, Rounds;

@@ -247,6 +247,105 @@ namespace Unpasm {
 				}
 			}
 		}
+#if LMTOOLS
+		// UNPASM_TRYORDERS=<file>: orders for a list worked out elsewhere, one a line (<mesh> <list start>: v,v,v v,v,v ... in the VB's numbers), each asked of
+		// the stripper, the first uses and the collision data; the first that all of them give is taken, else the search starts from the one that comes furthest...
+		static List<int[]> _TryOrders( XbMesh Mesh, XbCluster C, List<int[]> ListFaces, List<int[]> StripFaces, Func<Func<int[], int[]>> MakeChain, Func<List<int[]>, bool> Sum ) {
+			string sFile = Environment.GetEnvironmentVariable( "UNPASM_TRYORDERS" );
+			if( sFile == null || s_bCollectOnly ) return null;
+			string sHead = Mesh.Name + " " + C.ListStart + ": ";
+			int nAsked = 0, nStrips = 0, nUses = 0;
+			foreach( string sLine in System.IO.File.ReadLines( sFile ).Where( q => q.StartsWith( sHead ) ) ) {
+				List<int[]> O = sLine.Substring( sHead.Length ).Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Select( q => q.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+				nAsked++;
+				StripOrder.OpenOnly = true;
+				StripOrder.Solve( ListFaces, StripFaces, 100, 1, O, MakeChain, Sum );
+				StripOrder.OpenOnly = false;
+				bool bW = StripOrder.Whole( O ), bU = StripOrder.FirstUseOk( O );
+				if( bW ) nStrips++; if( bU ) nUses++;
+				if( bW && bU && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, C, O ) ) { Console.WriteLine( "  tryorders: {0} list at {1}: order {2} right", Mesh.Name, C.ListStart, nAsked ); return O; }
+			}
+			if( nAsked > 0 ) Console.WriteLine( "  tryorders: {0} list at {1}: {2} orders, {3} with the strips, {4} with the first uses, none with all", Mesh.Name, C.ListStart, nAsked, nStrips, nUses );
+			return null;
+		}
+#endif
+		// A segment off with one undrawn material: its place among the drawn ones is known by the vertices only where it shares their buffer, and by the
+		// leaves' packets only where no packet holds triangles of the materials on both sides of it (pasm puts a triangle in the leaf's packet of its kind,
+		// whichever material came before).  So every other place that gives the leaves' packets in the master's order, the segment asked again at each.
+		// (godm_bars: after the first material, where the leaves' first packets have triangles of the first and the second.)
+		public static bool NoDrawPlaces = true;			// (--nonodrawplaces)
+		static bool _NoDrawPlacePass( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, HashSet<int> SegOff ) {
+			bool bAny = false;
+			foreach( _SegCtx x in Ctxs ) {
+				if( !SegOff.Contains( x.Seg ) || !_SphereOff( Mesh, x ) ) continue;
+				List<ApeMaterial> Was = x.Ape.Materials.ToList();
+				List<ApeMaterial> Undrawn = Was.Where( m => (m.Flags & 0x01) != 0 ).ToList();
+				if( Undrawn.Count != 1 || Was.Count < 3 ) continue;
+				ApeMaterial U = Undrawn[0];
+				// (each collision triangle's material: a drawn list's by its face, else the undrawn one)
+				Dictionary<XbCluster, ApeMaterial> MtlOf = new Dictionary<XbCluster, ApeMaterial>();
+				foreach( _Redo r in x.Redos ) MtlOf[r.Cluster] = r.Mtl;
+				Dictionary<string, ApeMaterial> ByFace = new Dictionary<string, ApeMaterial>();
+				bool bKnown = true;
+				HashSet<int> DrawnVB = new HashSet<int>(), UndrawnVB = new HashSet<int>();
+				Dictionary<ApeMaterial, int> VBOf = new Dictionary<ApeMaterial, int>();
+				foreach( XbMaterial xm in Mesh.Materials ) foreach( XbCluster c in xm.Clusters.Where( c => c.Seg == x.Seg ) ) {
+					ApeMaterial am;
+					if( !MtlOf.TryGetValue( c, out am ) ) { bKnown = false; continue; }
+					VBOf[am] = c.VB;
+					foreach( int[] t in Mesh.Triangles( c ) ) ByFace[c.VB + ":" + _RotKey( t[0], t[1], t[2] )] = am;
+				}
+				List<XbCollTri> Coll = Mesh.CollTris.Where( q => q.Seg == x.Seg ).ToList();
+				if( !bKnown || Coll.Count == 0 ) continue;
+				Dictionary<XbCollTri, ApeMaterial> Of = new Dictionary<XbCollTri, ApeMaterial>();
+				foreach( XbCollTri q in Coll ) {
+					ApeMaterial am;
+					// (a collision triangle has the face's corners 0, 2, 1)
+					if( !ByFace.TryGetValue( q.VB + ":" + _RotKey( q.Idx[0], q.Idx[2], q.Idx[1] ), out am ) ) { am = U; UndrawnVB.Add( q.VB ); }
+					Of[q] = am;
+				}
+				if( UndrawnVB.Count == 0 ) continue;
+				var Leaves = Coll.GroupBy( q => (q.Tree << 16) | q.Node ).Select( g => g.GroupBy( q => q.Packet ).OrderBy( p => p.Key ).Select( p => p.Select( q => Of[q] ).Distinct().ToArray() ).ToArray() ).ToArray();
+				Func<bool> Holds = () => {
+					List<ApeMaterial> KM = _KongMtls( x.Ape );
+					foreach( var Leaf in Leaves ) { int nLast = -1; foreach( var P in Leaf ) { int n = P.Min( am => KM.IndexOf( am ) ); if( n < nLast ) return false; nLast = n; } }
+					return true;
+				};
+				if( !Holds() ) { _ComboNote( "{0} seg {1}: the leaves' packets are not in its materials' order as it stands", Mesh.Name, x.Seg ); continue; }
+				int nWas = Was.IndexOf( U ), nTried = 0;
+				uint[] anWas = x.Ape.Indices.ToArray();
+				Vec3[] Pos0 = x.Ape.Verts.Select( v => v.Pos ).ToArray();
+				Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+				Action Undo = () => {
+					x.Ape.Materials.Clear(); x.Ape.Materials.AddRange( Was );
+					for( int k = 0; k < anWas.Length; k++ ) x.Ape.Indices[k] = anWas[k];
+					for( int k = 0; k < Pos0.Length; k++ ) x.Ape.Verts[k].Pos = Pos0[k];
+					_FinalOrder = new Dictionary<XbCluster, List<int[]>>( WasFinal );
+				};
+				bool bDone = false;
+				for( int p = 0; p < Was.Count && !bDone; p++ ) {
+					if( p == nWas ) continue;
+					// (not past a material whose vertices are in its buffer)
+					if( Enumerable.Range( Math.Min( p, nWas ), Math.Abs( p - nWas ) + 1 ).Any( k => { int vb; return Was[k] != U && VBOf.TryGetValue( Was[k], out vb ) && UndrawnVB.Contains( vb ); } ) ) continue;
+					x.Ape.Materials.Remove( U ); x.Ape.Materials.Insert( p, U );
+					if( !Holds() ) { Undo(); continue; }
+					nTried++;
+					string sSteps = string.Join( " ", _SegSumSteps( Mesh, x.Seg, x.Ape ) );
+					if( _SphereOff( Mesh, x ) && Mesh.Bones.Count > 0 ) SphereFit.Fit( Mesh, _FitSegs );
+					bDone = !_SphereOff( Mesh, x );
+					if( !bDone && UseOrder.On ) {
+						s_bNatural = true;
+						try { _ComboSegments( Mesh, f, new List<_SegCtx> { x }, new HashSet<int> { x.Seg }, null ); } finally { s_bNatural = false; }
+						bDone = !_SphereOff( Mesh, x );
+					}
+					if( !bDone ) { _ComboSegments( Mesh, f, new List<_SegCtx> { x }, new HashSet<int> { x.Seg }, null ); bDone = !_SphereOff( Mesh, x ); }
+					_ComboNote( "{0} seg {1}: its undrawn material at place {2} of {3} in place of {4} (sum {5} steps off there): {6}", Mesh.Name, x.Seg, p, Was.Count, nWas, sSteps, bDone ? "right" : "not right" );
+					if( !bDone ) Undo();
+				}
+				if( bDone ) bAny = true;
+			}
+			return bAny;
+		}
 		static IEnumerable<int[]> _PrimPerms( int n ) {
 			if( n == 1 ) return new[] { new[] { 0 } };
 			if( n == 2 ) return new[] { new[] { 0, 1 }, new[] { 1, 0 } };

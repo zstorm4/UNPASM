@@ -1835,6 +1835,9 @@ namespace Unpasm {
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMB" ), out n ) ) ShortClimb = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMBRUNS" ), out n ) ) ShortClimbRuns = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTPAIRNEAR" ), out n ) ) ShortPairNear = n;
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FORCERUNS" ), out n ) ) { ForceRuns = n; ForceRunFaces = int.MaxValue; }
+			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FORCESIDE" ), out n ) ) ForceSide = n;
+			if( Environment.GetEnvironmentVariable( "UNPASM_FORCECLIMB" ) == "0" ) ForceClimb = false;
 		}
 #endif
 		class WState {
@@ -2023,6 +2026,275 @@ namespace Unpasm {
 #if LMTOOLS
 			if( Diag ) Console.WriteLine( "    inv:   short pair: none from round {0}; {1} moves, runs {2}", nBad, M.Count, m_nShortRuns - nRuns0 );
 #endif
+			return false;
+		}
+		// ForceClimb (agent 8m): an order judged by a FORCED run: at a round that commits something the compiled list has not, a right
+		// experiment is committed in its place (a reset face's where one is right, else the best right one of any face) and the run
+		// goes on, so every round of the order is judged, not only those before the first wrong one.  The count of wrong rounds is
+		// what the moves bring down: a move that puts one late round right shows at once, where the first wrong round stays put
+		// (the lists whose rounds need several moves together: no one of them gets the first wrong round further).
+		// In the wide pass only, after the beam and the short moves, taken only where it solves the list; --noforceclimb...
+		public static bool ForceClimb = true;
+#if LMTOOLS
+		static bool s_bForceFirst = Environment.GetEnvironmentVariable( "UNPASM_FORCEFIRST" ) == "1";		// (lab: the climb at once, without the beam and the short moves)
+#else
+		const bool s_bForceFirst = false;
+#endif
+		public static int ForceRuns = 60000, ForceRunFaces = 30000000, ForceRounds = 4, ForceSide = 12, ForcePairs = 24, ForcePairSlack = 1100, ForcePairMoves, ForceClimbs, ForceSolved, ForceSteps;
+		int m_nForceRuns, m_nForceSteps;
+		class FRes {
+			public int Wrong, Dead, Off, Rounds;
+			public List<int> Bad = new List<int>();				// (the wrong rounds)
+			public List<int[]> BadSmp = new List<int[]>();		// (their reset faces, in order)
+			public List<int[]> BadOff = new List<int[]>();		// (those of them in the way)
+			public List<int[]> BadStarts = new List<int[]>();
+			public List<int[]> BadWant = new List<int[]>();		// (the faces whose best experiment is right there)
+			public List<int> BadPick = new List<int>();			// (the face whose experiment was committed)
+			public ulong Sig;				// (of the wrong rounds and their reset faces)
+			public long Cost { get { return (long)Dead * 1000000 + (long)Wrong * 1000 + Off; } }
+		}
+		int[] _FcStart;
+		FRes _EvalF( int[] Ord, int[] Rot, bool bRecord ) {
+			FRes R = new FRes();
+			int[] anFV = _FV( Ord, Rot );
+			Sim.Init( anFV, N, MaxVS, Ord );
+			bool[] InTemp = new bool[N + TStrips.Count];
+			int nRound = 0;
+			Sim.Hold = true;
+			try {
+				while( true ) {
+					int[] Starts = bRecord ? Sim.PeekStarts() : null;
+					bool bMore = Sim.Round();
+					if( Sim.RoundBest >= 0 ) {
+						SExp W = Sim.RoundWon;
+						if( _Cons( W, Ord, InTemp, true ) ) Sim.CommitAt( Sim.RoundWonAt, W );
+						else {
+							// (the reset faces' best experiments: the right one worth most, the first of them; those in its way)
+							int[] Smp = Sim.RoundFaces.Where( f => f >= 0 ).ToArray();
+							SExp[] X = new SExp[Smp.Length];
+							bool[] abCons = new bool[Smp.Length];
+							float fCons = -1;
+							int nPick = -1;
+							for( int k = 0; k < Smp.Length; k++ ) {
+								int j;
+								X[k] = Sim.BestExperiment( Smp[k], out j );
+								abCons[k] = _Cons( X[k], Ord, InTemp, false );
+								if( abCons[k] && X[k].Val > fCons ) { fCons = X[k].Val; nPick = k; }
+							}
+							int nOff = 0;
+							bool bPast = false;
+							List<int> Offs = bRecord ? new List<int>() : null;
+							for( int k = 0; k < Smp.Length; k++ ) {
+								if( abCons[k] && X[k].Val == fCons ) bPast = true;
+								if( !abCons[k] && (X[k].Val > fCons || (X[k].Val == fCons && !bPast)) ) { nOff++; if( bRecord ) Offs.Add( Ord[Smp[k]] ); }
+							}
+							int nPickAt = nPick >= 0 ? Smp[nPick] : -1;
+							SExp XP = nPick >= 0 ? X[nPick] : null;
+							List<int> Want = bRecord ? new List<int>() : null;
+							if( nPick < 0 || bRecord ) {
+								// (no reset face has a right one: the best right one of any face, the first of them)
+								// (and how near a reset start the nearest right face is: the faces not in a strip a reset point meets before it)
+								float fAny = -1;
+								if( _FcStart == null || _FcStart.Length < N ) _FcStart = new int[N];
+								int[] St = Sim.RoundStarts;
+								for( int p = 0; p < N; p++ ) _FcStart[p] = 0;
+								for( int k = 0; k < Sim.RoundStartCount; k++ ) _FcStart[St[k]] = 1;
+								// (from the last start before the end, going round)
+								int nSince = -1, nNear = int.MaxValue;
+								for( int p = 0; p < N; p++ ) { if( _FcStart[p] != 0 ) nSince = 0; if( nSince >= 0 && Sim.StripId[p] < 0 ) nSince++; }
+								for( int p = 0; p < N; p++ ) {
+									if( _FcStart[p] != 0 ) nSince = 0;
+									if( Sim.StripId[p] >= 0 ) continue;
+									int j;
+									SExp x = Sim.BestExperiment( p, out j );
+									bool bC = _Cons( x, Ord, InTemp, false );
+									if( bC ) {
+										if( bRecord ) Want.Add( Ord[p] );
+										if( nPick < 0 && x.Val > fAny ) { fAny = x.Val; nPickAt = p; XP = x; }
+										if( nSince >= 0 && nSince < nNear ) nNear = nSince;
+										// (or the places to the next start: a face put before it each)
+										for( int k = 0; k < Sim.RoundStartCount; k++ ) if( St[k] >= p && St[k] - p < nNear ) nNear = St[k] - p;
+									}
+									if( nSince >= 0 ) nSince++;
+								}
+								if( nPick < 0 ) nOff = 20 + Math.Min( nNear, 400 );
+							}
+							R.Wrong++;
+							R.Sig = (R.Sig ^ (ulong)(uint)nRound) * 0x9E3779B97F4A7C15UL;
+							foreach( int q in Smp ) R.Sig = (R.Sig ^ (ulong)(uint)Ord[q]) * 0x9E3779B97F4A7C15UL;
+							R.Off += nOff;
+							if( bRecord ) {
+								R.Bad.Add( nRound );
+								R.BadSmp.Add( Smp.Select( q => Ord[q] ).ToArray() );
+								R.BadOff.Add( Offs.ToArray() );
+								R.BadStarts.Add( Starts );
+								R.BadWant.Add( Want.ToArray() );
+								R.BadPick.Add( nPickAt < 0 ? -1 : Ord[nPickAt] );
+							}
+							if( nPickAt < 0 ) {
+								// (no face's best experiment is right: the run ends here, the faces left counted)
+								for( int p = 0; p < N; p++ ) if( Sim.StripId[p] < 0 ) R.Dead++;
+								break;
+							}
+							_Cons( XP, Ord, InTemp, true );
+							Sim.CommitAt( nPickAt, XP );
+						}
+						nRound++;
+					}
+					if( !bMore ) break;
+				}
+			} finally { Sim.Hold = false; }
+			R.Rounds = nRound;
+			return R;
+		}
+#if LMTOOLS
+		void _ForceDump( int[] Ord, FRes F, string sWhat ) {
+			Console.WriteLine( "    inv:   forced{0}: {1} wrong rounds of {2}, {3} faces left dead, {4} in the way: rounds {5}", sWhat, F.Wrong, F.Rounds, F.Dead, F.Off, string.Join( " ", F.Bad ) );
+			if( !Diag2 && F.Wrong > 5 ) return;
+			int[] anPos = new int[N];
+			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+			for( int k = 0; k < F.Bad.Count; k++ ) Console.WriteLine( "    inv:     forced round {0}: reset {1} (starts {2}); in the way {3}; right: {4}; committed from {5}", F.Bad[k], string.Join( ",", F.BadSmp[k].Select( id => id + "@" + anPos[id] ) ), string.Join( ",", F.BadStarts[k] ), string.Join( ",", F.BadOff[k] ), string.Join( ",", F.BadWant[k].Select( id => id + "@" + anPos[id] ) ), F.BadPick[k] );
+		}
+#endif
+		// (the moves for the first wrong rounds of a forced run: a right face to a reset face's place or a reset start; a face in the
+		// way to an end or a start; any face just before one in the way (it is met first) or to an end (every place between moves one))
+		List<int[]> _ForceCands( int[] Ord, FRes F, bool bNear ) {
+			List<int[]> C = new List<int[]>();
+			HashSet<long> Had = new HashSet<long>();
+			int[] anPos = new int[N];
+			for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+			Action<int, int> Add = ( a, b ) => {
+				if( b < 0 || b >= N || a == b ) return;
+				if( Had.Add( ((long)a << 32) | (uint)b ) ) { C.Add( new[] { a, b, 0 } ); C.Add( new[] { a, b, 1 } ); }
+			};
+			int nR = Math.Min( F.Bad.Count, ForceRounds );
+			for( int k = 0; k < nR; k++ ) {
+				List<int> Places = new List<int>();
+				foreach( int id in F.BadSmp[k] ) { Places.Add( anPos[id] ); Places.Add( anPos[id] - 1 ); }
+				foreach( int st in F.BadStarts[k] ) { Places.Add( st ); Places.Add( st - 1 ); }
+				foreach( int id in F.BadWant[k] ) foreach( int b in Places ) Add( anPos[id], b );
+				// (the faces a reset point meets before a right face: behind it, or before the start; and the right face to their places)
+				foreach( int id in F.BadWant[k] ) {
+					int w = anPos[id], nSt = -1;
+					foreach( int st in F.BadStarts[k] ) if( st <= w && st > nSt ) nSt = st;
+					if( nSt < 0 || w - nSt > 40 ) continue;
+					for( int q = w - 1; q >= nSt; q-- ) { Add( q, w ); Add( q, nSt - 1 ); Add( w, q ); }
+				}
+				// (a right face that cannot go to a start: the start brought to it, a place a move: a face from before the start to
+				// behind the right face, or one from behind it to before it; the two right faces nearest a start each way)
+				if( F.BadOff[k].Length == F.BadSmp[k].Length ) {
+					foreach( int id in F.BadWant[k].OrderBy( q => { int w = anPos[q], d = int.MaxValue; foreach( int st in F.BadStarts[k] ) if( st <= w && w - st < d ) d = w - st; return d; } ).Take( 2 ) ) {
+						int w = anPos[id], nSt = -1;
+						foreach( int st in F.BadStarts[k] ) if( st <= w && st > nSt ) nSt = st;
+						for( int a = nSt - 1; a >= 0; a-- ) Add( a, w );
+					}
+					foreach( int id in F.BadWant[k].OrderBy( q => { int w = anPos[q], d = int.MaxValue; foreach( int st in F.BadStarts[k] ) if( st >= w && st - w < d ) d = st - w; return d; } ).Take( 2 ) ) {
+						int w = anPos[id];
+						for( int a = w + 1; a < N; a++ ) Add( a, w );
+					}
+				}
+				foreach( int id in F.BadOff[k] ) {
+					Add( anPos[id], 0 ); Add( anPos[id], N - 1 );
+					foreach( int st in F.BadStarts[k] ) { Add( anPos[id], st - 1 ); Add( anPos[id], st ); }
+				}
+			}
+			if( bNear ) {
+				// (a pair's second move: only the moves above, and any face just before a face in the way of a right reset face, dragged)
+				for( int k = 0; k < Math.Min( nR, 2 ); k++ ) {
+					if( F.BadOff[k].Length == F.BadSmp[k].Length ) continue;
+					foreach( int id in F.BadOff[k] ) for( int a = 0; a < N; a++ ) {
+						int b = a < anPos[id] ? anPos[id] - 1 : anPos[id];
+						if( a != b && Had.Add( ((long)a << 32) | (uint)b ) ) C.Add( new[] { a, b, 0 } );
+					}
+				}
+				return C;
+			}
+			for( int k = 0; k < nR; k++ ) {
+				foreach( int id in F.BadOff[k] ) for( int a = 0; a < N; a++ ) { Add( a, anPos[id] ); Add( a, anPos[id] - 1 ); }
+			}
+			for( int a = 0; a < N; a++ ) { Add( a, N - 1 ); Add( a, 0 ); }
+			return C;
+		}
+		bool _ForceClimb( ref int[] Ord, ref int[] Rot, ref Res Cur ) {
+			int nMax = Math.Min( ForceRuns, ForceRunFaces / Math.Max( N, 1 ) );
+			HashSet<ulong> Seen = new HashSet<ulong>();
+			int[] O = Ord, Rt = Rot;
+			Seen.Add( _Hash( O ) ^ _Hash( Rt ) );
+			FRes F = _EvalF( O, Rt, true );
+			m_nForceRuns = 1; m_nForceSteps = 0;
+			int nSide = 0;
+#if LMTOOLS
+			if( Diag ) _ForceDump( O, F, "" );
+#endif
+			while( m_nForceRuns < nMax ) {
+				if( F.Wrong == 0 && F.Dead == 0 ) {
+					Res Rn = _Eval( O, Rt, true );
+					if( Rn.Solved || Rn.Bad > Rn.Rounds ) { Ord = O; Rot = Rt; Cur = Rn; return true; }
+					break;
+				}
+				List<int[]> C = _ForceCands( O, F, false );
+				_Intro( O );
+				int[] BestO = null, BestR = null, SideO = null, SideR = null;
+				string sBest = null, sSide = null;
+				bool bSideSig = false;		// (the move kept for a step aside changes the wrong rounds)
+				// (the moves that leave the count as it is, or a round worse, with other rounds wrong: the first moves of pairs)
+				List<int[]> PairO = new List<int[]>(), PairR = new List<int[]>();
+				List<long> PairCost = new List<long>();
+				List<string> PairS = new List<string>();
+				foreach( int[] c in C ) {
+					if( m_nForceRuns >= nMax ) break;
+					int[] NewRot = new int[N];
+					int[] New = c[2] == 0 ? _Shift( O, c[0], c[1], Rt, NewRot ) : _IntroMove( O, c[0], c[1], Rt, NewRot );
+					if( New == null || !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+					FRes Fn = _EvalF( New, NewRot, false );
+					m_nForceRuns++;
+					string sMove = null;
+#if LMTOOLS
+					if( Diag ) sMove = string.Format( "face {0} {1} -> {2} {3}", O[c[0]], c[0], c[1], c[2] == 0 ? "dragged" : "rebuilt" );
+#endif
+					if( Fn.Cost < F.Cost ) { BestO = New; BestR = NewRot; sBest = sMove; break; }
+					if( Fn.Sig == F.Sig ) { if( Fn.Cost == F.Cost && SideO == null ) { SideO = New; SideR = NewRot; sSide = sMove; } continue; }
+					if( Fn.Cost == F.Cost && !bSideSig ) { SideO = New; SideR = NewRot; sSide = sMove; bSideSig = true; }
+					if( Fn.Cost <= F.Cost + ForcePairSlack && Fn.Dead == 0 ) { PairO.Add( New ); PairR.Add( NewRot ); PairCost.Add( Fn.Cost ); PairS.Add( sMove ); }
+				}
+				if( BestO == null && PairO.Count > 0 ) {
+					// (none brings it down: two at once, the second by the first's own wrong rounds)
+					int[] anBy = Enumerable.Range( 0, PairO.Count ).OrderBy( i => PairCost[i] ).ThenBy( i => i ).Take( ForcePairs ).ToArray();
+					foreach( int i in anBy ) {
+						if( BestO != null || m_nForceRuns >= nMax ) break;
+						FRes F1 = _EvalF( PairO[i], PairR[i], true );
+						List<int[]> C2 = _ForceCands( PairO[i], F1, true );
+						_Intro( PairO[i] );
+						foreach( int[] c in C2 ) {
+							if( m_nForceRuns >= nMax ) break;
+							int[] NewRot = new int[N];
+							int[] New = c[2] == 0 ? _Shift( PairO[i], c[0], c[1], PairR[i], NewRot ) : _IntroMove( PairO[i], c[0], c[1], PairR[i], NewRot );
+							if( New == null || Seen.Contains( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+							FRes Fn = _EvalF( New, NewRot, false );
+							m_nForceRuns++;
+							if( Fn.Cost >= F.Cost ) continue;
+							Seen.Add( _Hash( New ) ^ _Hash( NewRot ) );
+							BestO = New; BestR = NewRot; ForcePairMoves++;
+#if LMTOOLS
+							if( Diag ) sBest = PairS[i] + ", then " + string.Format( "face {0} {1} -> {2} {3}", PairO[i][c[0]], c[0], c[1], c[2] == 0 ? "dragged" : "rebuilt" );
+#endif
+							break;
+						}
+					}
+				}
+				if( BestO == null ) {
+					// (none brings it down: a move that leaves it as it is, a few times)
+					if( SideO == null || nSide >= ForceSide ) break;
+					nSide++;
+					BestO = SideO; BestR = SideR; sBest = sSide;
+				} else nSide = 0;
+				FRes Fb = _EvalF( BestO, BestR, true );
+#if LMTOOLS
+				if( Diag ) { Console.WriteLine( "    inv:   forced: {0}: cost {1} -> {2}; runs {3}", sBest, F.Cost, Fb.Cost, m_nForceRuns ); _ForceDump( BestO, Fb, "" ); }
+#endif
+				O = BestO; Rt = BestR; F = Fb;
+				m_nForceSteps++;
+			}
 			return false;
 		}
 		bool _WideBeam( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
@@ -2391,6 +2663,7 @@ namespace Unpasm {
 #endif
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTONLY" ) != null ) { Note = "start file only"; return null; }
+			if( s_bForceFirst && !m_bWide ) { Note = "lab: the wide pass only"; return null; }
 #endif
 			if( StartOrd != null ) {
 				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();
@@ -2414,12 +2687,13 @@ namespace Unpasm {
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
 			int[] OrdW0 = m_bWide ? (int[])Ord.Clone() : null, RotW0 = m_bWide ? (int[])Rot.Clone() : null;
 			Res CurW0 = Cur;
-			if( m_bWide && !Cur.Solved ) {
+			int[] OrdFc0 = m_bWide ? (int[])Ord.Clone() : null, RotFc0 = m_bWide ? (int[])Rot.Clone() : null;
+			if( m_bWide && !Cur.Solved && !s_bForceFirst ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
 			// (agent 8, lab: where the beam does not solve it, the short moves from the same first order; taken only where they solve it,
 			// so the searches after this one go on as they did)
-			if( m_bWide && !Cur.Solved && ShortClimb > 0 ) {
+			if( m_bWide && !Cur.Solved && ShortClimb > 0 && !s_bForceFirst ) {
 				Res CurS = CurW0;
 				ShortClimbs++;
 				m_nShortMax = Math.Min( ShortClimbRuns, ShortClimbFaces / Math.Max( N, 1 ) );
@@ -2427,6 +2701,20 @@ namespace Unpasm {
 				ShortClimbSteps += m_nShortSteps;
 				First += " [short moves, " + m_nShortRuns + " runs, " + m_nShortSteps + " steps: " + (CurS.Solved ? "ok" : CurS.Bad + "/" + CurS.Rounds) + "]";
 				if( CurS.Solved ) { Ord = OrdW0; Rot = RotW0; Cur = CurS; ShortSolved++; }
+			}
+			// (agent 8m: where neither solves it, the climb on forced runs, from the pass's first order and then from the furthest one;
+			// taken only where it solves the list, so the searches after this one go on as they did)
+			if( m_bWide && !Cur.Solved && ForceClimb ) {
+				ForceClimbs++;
+				for( int nFrom = 0; nFrom < 2 && !Cur.Solved; nFrom++ ) {
+					int[] OrdFc = nFrom == 0 ? OrdFc0 : Ord, RotFc = nFrom == 0 ? RotFc0 : Rot;
+					Res CurFc = nFrom == 0 ? CurW0 : Cur;
+					if( nFrom == 1 && (Cur.Bad > Cur.Rounds || Ord.SequenceEqual( OrdFc0 )) ) break;
+					bool bF = _ForceClimb( ref OrdFc, ref RotFc, ref CurFc );
+					ForceSteps += m_nForceSteps;
+					First += " [forced runs" + (nFrom == 1 ? ", from the furthest order" : "") + ", " + m_nForceRuns + " runs, " + m_nForceSteps + " steps: " + (bF ? (CurFc.Solved ? "ok" : CurFc.Bad + "/" + CurFc.Rounds) : "no") + "]";
+					if( bF && CurFc.Solved ) { Ord = OrdFc; Rot = RotFc; Cur = CurFc; ForceSolved++; }
+				}
 			}
 			System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
 			long nWork0 = Sim.Work + Sim.Scan / ScanPerWork;

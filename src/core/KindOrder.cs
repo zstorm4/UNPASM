@@ -632,8 +632,9 @@ namespace Unpasm {
 		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols, Func<int, int> Score = null, int nTries = 12 ) {
 			int nWrong = 0, nPut = 0, nFull = 0, nBig = 0, nLeft = 0, nGain = 0;
 			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
-				ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg;
-				if( m.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( g.Key.Vol )) ) continue;
+				ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg; int nVolume;
+				if( !sg.Name.StartsWith( "vol" ) || !int.TryParse( sg.Name.Substring( 3 ).Split( '_' )[0], out nVolume ) ) continue;		// (the volume's number, as lmpack has it: a world mesh's own is another where a volume has none)
+				if( m.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( nVolume )) ) continue;
 				uint[] Old = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray();		// (both lists' From count in it: their places are apart)
 				foreach( ListIn L in g ) {
 					if( L.Want.Count < 12 || L.In.Count != L.Want.Count || L.From.Count != L.Want.Count ) continue;
@@ -671,7 +672,7 @@ namespace Unpasm {
 					};
 					// (several source orders strip alike, and the lightmap's charts follow the source's order: the answer is kept where no chart of the
 					// volume moves from its place in retail, else the next one is asked for)
-					bool bDone = false, bFull = false; uint[] Was = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray(); int nBase = Score == null ? 0 : Score( g.Key.Vol );
+					bool bDone = false, bFull = false; uint[] Was = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray(); int nBase = Score == null ? 0 : Score( nVolume );
 					for( int nTry = 0; nTry < (Score == null ? 1 : nTries) && !bDone; nTry++ ) {
 						List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / L.Want.Count ) ), L.Want.Count * 7919 + C.ListStart + nTry * 104729, null, Mesh.CollTris.Count > 0 ? MakeChain : null, null );
 						bFull = P != null && StripOrder.Perfect( P ) && StripOrder.IndicesRight( P );
@@ -691,7 +692,7 @@ namespace Unpasm {
 						}
 						if( !bOk ) break;
 						foreach( var x in Put ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)m.FirstIndex + x.Item1 * 3 + c] = x.Item2[c];
-						int nNow = Score == null ? 0 : Score( g.Key.Vol );
+						int nNow = Score == null ? 0 : Score( nVolume );
 						if( s_bSay && Score != null ) Console.WriteLine( "      answer {0}: {1} triangles at retail's texels, {2} before", nTry, nNow, nBase );
 						if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; break; }
 						for( int k = 0; k < Was.Length; k++ ) sg.Indices[(int)m.FirstIndex + k] = Was[k];

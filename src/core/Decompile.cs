@@ -2424,6 +2424,17 @@ namespace Unpasm {
 			if( a == null ) _VPosAt[nVB] = a = Enumerable.Range( 0, (int)Mesh.VBs[nVB].VtxCount ).Select( v => Mesh.GetVertex( nVB, v ).Pos ).ToArray();
 			return a[i];
 		}
+		// (an order a walk gives must also have the stripper write the compiled strips' indices: Perfect asks for the faces and first uses
+		// alone, and a strip's first face turned can draw the same faces with a swap less: grdzzobby00's list at 2511, a fan of 8, came out
+		// of the material's joint pass 2 indices short.  The walks go on over such orders as before; only what they give is held to it;
+		// --nowalkindices)
+		public static bool WalkIndices = true;
+		public static int WalkIdxBad;
+		static bool _WalkIdxOK( List<int[]> O ) {
+			if( !WalkIndices || StripOrder.IndicesRight( O ) ) return true;
+			WalkIdxBad++;
+			return false;
+		}
 		static List<List<int[]>> _LegalWalk( XbMesh Mesh, XbCluster c, List<int[]> O0, int nSeed, Func<List<int[]>, ulong> Key, Func<List<int[]>, bool> Keep, int nKeep, out string sNote, Func<List<int[]>, int[]> Steps = null ) {
 			Random Rng = new Random( nSeed );
 			List<int[]> Cur = O0.Select( f => (int[])f.Clone() ).ToList();
@@ -2467,7 +2478,7 @@ namespace Unpasm {
 				}
 				ulong nKey = Key( O );
 				Keys.Add( nKey );
-				if( Out.Count < nKeep && (Keep == null || Keep( O )) && KeptKeys.Add( nKey ) ) { Out.Add( O.Select( f => (int[])f.Clone() ).ToList() ); nKept++; }
+				if( Out.Count < nKeep && (Keep == null || Keep( O )) && !KeptKeys.Contains( nKey ) && _WalkIdxOK( O ) && KeptKeys.Add( nKey ) ) { Out.Add( O.Select( f => (int[])f.Clone() ).ToList() ); nKept++; }
 			}
 			StripOrder.Perfect( O0 );
 			Prof.Out();
@@ -2514,7 +2525,7 @@ namespace Unpasm {
 				Cur = O;
 				nCur = nD;
 				if( nD < nBest ) nBest = nD;
-				if( nD == 0 ) Hit = O;
+				if( nD == 0 && _WalkIdxOK( O ) ) Hit = O;
 			}
 			Prof.Out( "targetwalk" );
 			StripOrder.Perfect( O0 );

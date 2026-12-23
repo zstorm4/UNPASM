@@ -598,18 +598,20 @@ namespace Unpasm {
 		// The stripped lists the source's order does not give: an order that gives the compiled strips' indices, the vertices' numbers and
 		// the collision data's order, by the object meshes' search (StripOrder / StripInvert), put in the places the list's triangles have
 		// now.  nMax: no list over so many triangles...
-		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> OnlyVols ) {
+		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols ) {
 			int nWrong = 0, nPut = 0, nFull = 0, nBig = 0, nLeft = 0;
 			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
 				ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg;
-				if( m.Layers[0].TwoSided != 0 || (OnlyVols != null && !OnlyVols.Contains( g.Key.Vol )) ) continue;
+				if( m.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( g.Key.Vol )) ) continue;
 				uint[] Old = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray();
 				foreach( ListIn L in g ) {
 					if( L.Want.Count < 12 || L.In.Count != L.Want.Count || L.From.Count != L.Want.Count ) continue;
 					XbMesh Mesh = L.Mesh; XbCluster C = L.C;
+					if( C.Strips.Count == 0 ) continue;		// (never stripped in retail: a two-sided material whose cut pieces Direct could not fold)
 					List<int[]> ListFaces = L.Want.Take( C.ListTriCount ).ToList(), StripFaces = L.Want.Skip( C.ListTriCount ).ToList();
 					if( StripOrder.DrawsAs( L.In, ListFaces, StripFaces ) ) continue;
 					nWrong++;
+					if( L.From.Max() * 3 + 2 >= Old.Length ) { nLeft++; continue; }		// (a list drawn from two of the source's materials: Factory 14.2)
 					if( L.Want.Count > nMax ) { nBig++; continue; }
 					ushort[] anIB = Mesh.IBs[C.IB];
 					StripOrder.TargetStrips = C.Strips.Select( st => Enumerable.Range( st.Start, st.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList();

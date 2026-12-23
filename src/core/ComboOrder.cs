@@ -731,9 +731,9 @@ namespace Unpasm {
 		}
 		// (a material of several lists that no combination gives: climbed, a list at a time, each from where the ones before it have
 		// brought the sum, its segment's sum kept)
-		public static int ComboClimbLists = 6;
+		public static int ComboClimbLists = 6, ComboFreeLists = 4;
 		static HashSet<ulong> _ClimbedFrom = new HashSet<ulong>();
-		static bool _ClimbMaterial( XbMesh Mesh, List<_SegCtx> Ctxs, XbMaterial m ) {
+		static bool _ClimbMaterial( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, XbMaterial m ) {
 			if( ComboClimb <= 0 ) return false;
 			// (from the same orders once: it would come to the same end)
 			ulong nKey = (ulong)Mesh.Materials.IndexOf( m );
@@ -778,6 +778,40 @@ namespace Unpasm {
 				if( bSegNow && !_SegSumRight( Mesh, L.X.Seg, L.X.Ape ) ) break;
 				if( _MtlSumRight( Mesh, m, null, null ) == 1 ) return true;
 				Climbed.Clear();
+			}
+			// (none with the segments held: a list whose segment has others climbed without its segment's sum, which those must give again)
+			if( _MtlSumRight( Mesh, m, null, null ) != 1 ) {
+				Vec3[][] Pos0 = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
+				var Free = Rs.Where( q => q.Key.Redos.Count > 1 ).Select( q => new KeyValuePair<_SegCtx, _CList>( q.Key, _MakeCList( Mesh, q.Key, q.Value ) ) ).Where( q => q.Value != null && _SegSumRight( Mesh, q.Key.Seg, q.Key.Ape ) )
+					.Select( q => new KeyValuePair<int, _CList>( _Pull( q.Value, 1 ), q.Value ) ).Where( q => q.Key > 0 ).OrderByDescending( q => q.Key ).Take( ComboFreeLists ).ToList();
+				foreach( var kv in Free ) for( int nSeed = 0; nSeed < ComboSweeps; nSeed++ ) {
+					_CList L = kv.Value;
+					L.Found.Clear();
+					string sNote = _Climb( Mesh, L, new[] { false, true }, nSeed, 1 );
+					bool bBack = false;
+					if( L.Found.Count > 0 ) {
+						uint[] anWas = L.X.Ape.Indices.ToArray();
+						Dictionary<XbCluster, List<int[]>> Final0 = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+						if( _WriteCombo( Mesh, L, L.Found[0] ) && _MtlSumRight( Mesh, m, null, null ) == 1 ) {
+							if( _SegSumRight( Mesh, L.X.Seg, L.X.Ape ) ) bBack = true;
+							else {
+								SphereFit.Fit( Mesh, _FitSegs );
+								bBack = !_SphereOff( Mesh, L.X );
+								if( !bBack ) {
+									for( int s = 0; s < Pos0.Length; s++ ) for( int i = 0; i < Pos0[s].Length; i++ ) f.Segments[s].Verts[i].Pos = Pos0[s][i];
+									bBack = _ComboSegments( Mesh, f, new List<_SegCtx> { L.X }, new HashSet<int> { L.X.Seg }, L.C ) && !_SphereOff( Mesh, L.X );
+								}
+							}
+						}
+						if( !bBack ) {
+							for( int s = 0; s < Pos0.Length; s++ ) for( int i = 0; i < Pos0[s].Length; i++ ) f.Segments[s].Verts[i].Pos = Pos0[s][i];
+							for( int k = 0; k < anWas.Length; k++ ) L.X.Ape.Indices[k] = anWas[k];
+							_FinalOrder = Final0;
+						}
+					}
+					_ComboNote( "{0} material {1} seg {2} list at {3} without its segment's sum: climbed {4}{5}", Mesh.Name, Mesh.Materials.IndexOf( m ), L.X.Seg, L.C.ListStart, sNote, L.Found.Count == 0 ? "" : bBack ? "; the segment given again" : "; the segment not given again" );
+					if( bBack ) return true;
+				}
 			}
 			foreach( var kv in Was ) for( int k = 0; k < kv.Value.Length; k++ ) kv.Key.Ape.Indices[k] = kv.Value[k];
 			_FinalOrder = WasFinal;
@@ -848,9 +882,12 @@ namespace Unpasm {
 				// its alone and off first, then the biggest)
 				if( ComboClimb > 0 && !bDone ) {
 					Func<_CList, bool> OwnOff = l => l.M.Clusters.Count == 1 && _MtlSumRight( Mesh, l.M, null, null ) == 0;
-					_Redo[] aRedo = Ls.Where( l => l.N >= 12 && (bSeg || OwnOff( l )) ).OrderBy( l => OwnOff( l ) ? 0 : 1 ).ThenByDescending( l => l.N ).Select( l => l.R ).ToArray();
+					
 					for( int nSweep = 0; nSweep < (bSeg ? ComboSweeps : 1) && !bDone; nSweep++ ) {
 						bool bMoved = false;
+								// (the lists that can bring the sum nearer, the oftenest first: _Pull; asked again as the sum moves)
+								_Redo[] aRedo = Ls.Where( l => l.N >= 12 && (bSeg || OwnOff( l )) ).Select( l => _MakeCList( Mesh, x, l.R ) ).Where( l => l != null )
+									.Select( l => new KeyValuePair<int, _CList>( OwnOff( l ) ? 1000 + l.N : _Pull( l, 0 ), l ) ).Where( q => q.Key > 0 ).OrderByDescending( q => q.Key ).Select( q => q.Value.R ).ToArray();
 						foreach( _Redo r in aRedo ) {
 							_CList L = _MakeCList( Mesh, x, r );
 							if( L == null ) continue;
@@ -908,7 +945,7 @@ namespace Unpasm {
 				} else {
 					foreach( XbMaterial m in Mesh.Materials ) {
 						if( m.Clusters.Count < 2 || !_MtlOff( Mesh, m ) ) continue;
-						if( _ComboMaterial( Mesh, f, Ctxs, m, 0 ) || (ComboTol > 0 && Mesh.Bones.Count > 0 && _ComboMaterial( Mesh, f, Ctxs, m, ComboTol )) || (ComboWhole > 0 && _ComboMaterial( Mesh, f, Ctxs, m, -1 )) || _ClimbMaterial( Mesh, Ctxs, m ) ) bAny = true;
+						if( _ComboMaterial( Mesh, f, Ctxs, m, 0 ) || (ComboTol > 0 && Mesh.Bones.Count > 0 && _ComboMaterial( Mesh, f, Ctxs, m, ComboTol )) || (ComboWhole > 0 && _ComboMaterial( Mesh, f, Ctxs, m, -1 )) || _ClimbMaterial( Mesh, f, Ctxs, m ) ) bAny = true;
 					}
 				}
 			}
@@ -1118,6 +1155,22 @@ namespace Unpasm {
 				for( int k = 0; k < m.NumIndices; k++ ) f.Segments[s].Indices[(int)m.FirstIndex + k] = _ResumeApe.Segments[s].Indices[(int)From.FirstIndex + k];
 			}
 			if( nDiff > 0 ) Console.WriteLine( "  resume: {0}: {1} materials not in the earlier file", Mesh.Name, nDiff );
+			// (a list written on copies of its vertices was not found by its own when it was asked for, and was searched: its known order
+			// is made the one the .ape has now, else a late pass works from an order that is not written.  grdhshady01 segment 36)
+			foreach( _SegCtx x in _SegCtxs ) foreach( _Redo r in x.Redos ) {
+				if( r.Written == null || !_FinalOrder.ContainsKey( r.Cluster ) ) continue;
+				List<int[]> VBT = Mesh.Triangles( r.Cluster ), O = new List<int[]>();
+				if( VBT.Count != r.Orig.Count || r.Tris.Count != r.Orig.Count ) continue;
+				bool[] abW = new bool[r.Written.Count], abO = new bool[r.Orig.Count];
+				foreach( uint[] t in _ApeTris( x.Ape, r.Mtl ) ) {
+					int e = Enumerable.Range( 0, r.Written.Count ).FirstOrDefault( q => !abW[q] && r.Written[q].OrderBy( i => i ).SequenceEqual( t.OrderBy( i => i ) ) );
+					uint[] a = t.Select( i => r.Tris[e][Math.Max( 0, Array.IndexOf( r.Written[e], i ) )] ).ToArray();
+					int o = Enumerable.Range( 0, r.Orig.Count ).FirstOrDefault( q => !abO[q] && r.Orig[q].OrderBy( i => i ).SequenceEqual( a.OrderBy( i => i ) ) );
+					abW[e] = abO[o] = true;
+					O.Add( a.Select( i => VBT[o][Math.Max( 0, Array.IndexOf( r.Orig[o], i ) )] ).ToArray() );
+				}
+				if( abO.All( q => q ) ) _FinalOrder[r.Cluster] = O; else Console.WriteLine( "  resume: {0} seg {1} list at {2}: its written order not read back", Mesh.Name, x.Seg, r.Cluster.ListStart );
+			}
 		}
 #endif
 	}

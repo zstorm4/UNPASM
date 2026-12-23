@@ -2697,6 +2697,8 @@ namespace Unpasm {
 					Console.WriteLine( "    inv: start file: solved {0}, wrong round {1} of {2}; order {3}", RD.Solved, RD.Bad, RD.Rounds, string.Join( " ", OrdD.Select( id => id + "r" + RotD[id] ) ) );
 					if( Diag ) _Dump( OrdD, RotD, RD );
 					if( _Valid( OrdD, RotD ) ) { m_ArtOrd = OrdD; m_ArtRot = RotD; }
+					// (UNPASM_INVSTARTTAKE: solved, it is the search's order)
+					if( RD.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVSTARTTAKE" ) != null && _Valid( OrdD, RotD ) ) { Ord = OrdD; Rot = RotD; Cur = RD; First += " [start file taken]"; }
 					{
 						Sim.Init( _FV( OrdD, RotD ), N, MaxVS );
 						while( Sim.Round() ) { }

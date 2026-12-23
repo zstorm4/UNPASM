@@ -3039,7 +3039,8 @@ namespace Unpasm {
 #if LMTOOLS
 			// (UNPASM_INVSTARTFILE: a diagnostic: the order in that file, "a,b,c a,b,c ..." faces as corners, checked and judged)
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTFILE" ) != null ) {
-				string[] asF = System.IO.File.ReadAllText( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTFILE" ) ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries );
+				// (several files, ';' between them: the one of as many faces as the list)
+				string[] asF = Environment.GetEnvironmentVariable( "UNPASM_INVSTARTFILE" ).Split( ';' ).Select( q => System.IO.File.ReadAllText( q ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries ) ).OrderBy( q => q.Length == N ? 0 : 1 ).First();
 				int[] OrdD = new int[N], RotD = new int[N];
 				bool[] abU = new bool[N];
 				bool bAll = asF.Length == N;
@@ -3058,6 +3059,8 @@ namespace Unpasm {
 					Console.WriteLine( "    inv: start file: solved {0}, wrong round {1} of {2}; order {3}", RD.Solved, RD.Bad, RD.Rounds, string.Join( " ", OrdD.Select( id => id + "r" + RotD[id] ) ) );
 					if( Diag ) _Dump( OrdD, RotD, RD );
 					if( _Valid( OrdD, RotD ) ) { m_ArtOrd = OrdD; m_ArtRot = RotD; }
+					// (UNPASM_INVSTARTTAKE: solved, it is the search's order)
+					if( RD.Solved && Environment.GetEnvironmentVariable( "UNPASM_INVSTARTTAKE" ) != null && _Valid( OrdD, RotD ) ) { Ord = OrdD; Rot = RotD; Cur = RD; First += " [start file taken]"; }
 					{
 						Sim.Init( _FV( OrdD, RotD ), N, MaxVS );
 						while( Sim.Round() ) { }

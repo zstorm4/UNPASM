@@ -167,7 +167,7 @@ namespace Unpasm {
 						// lightmap, never merge across volumes, while unlit ones (DO_NOT_LM, vertex radiosity) merged world-wide and took
 						// a place in each volume's material sequence ahead of its lit ones, which retail's atlas shows they did not have;
 						// only where the data file says so ("#! u1tag"))...
-						if( Rec != null && Rec.U1Tag ) {
+						if( Rec != null && Rec.U1Tag && !Rec.Kinds ) {
 							int nTagged = LmData.TagUnlitSlot( r.Ape );
 							if( nTagged > 0 ) r.Warnings.Insert( 0, string.Format( "{0} materials without a lightmap name tagged with their segment's", nTagged ) );
 						}
@@ -181,6 +181,12 @@ namespace Unpasm {
 							r.Warnings.Insert( 0, LmUncut.ApplyFrom( r.Ape, w, Rec ) );
 						}
 						r.Ape.DropFlatMaterials();
+						// (and, only where the data file says so ("#! kinds" [direct]), the materials as pasm's one kong segment had them,
+						// last of all: KindOrder.cs.  The budget stays the one of the source before it: the same triangles in another order)...
+						if( Rec != null && Rec.Kinds ) {
+							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
+							foreach( string sKinds in KindOrder.Step( r.Ape, w, Rec.KindsDirect ) ) r.Warnings.Insert( 0, sKinds );
+						}
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)

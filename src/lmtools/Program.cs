@@ -4685,6 +4685,8 @@ namespace Unpasm {
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
 			bool bRefit = Wanted.Remove( "--refit" );
 			if( Wanted.Remove( "--nostepkey" ) ) ApeTris.StepKey = false;				// (a triangle "#! apetris -step" moved keyed for "#! order" by its corners as moved, as before 12/23)
+			// (--kinds, --kindsdirect: every world as its data file's "#! kinds" / "#! kinds direct" would have it)
+			bool bKinds = Wanted.Remove( "--kinds" ), bKindsDirect = Wanted.Remove( "--kindsdirect" );
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
 			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
@@ -4797,7 +4799,7 @@ namespace Unpasm {
 						// a place in each volume's material sequence (GetIdenticalMaterial, AddMatToSeg) ahead of its lit ones, which
 						// retail's atlas shows they did not have (Work5 notes 12/03); only where the answer says so ("#! u1tag"), since the tag
 						// lost in pasm on City 2 and Research 2; UNPASM_U1TAG=0 leaves them as they were even then)...
-						if( Rec != null && Rec.U1Tag && Environment.GetEnvironmentVariable( "UNPASM_U1TAG" ) != "0" ) {
+						if( Rec != null && Rec.U1Tag && !(bKinds || bKindsDirect || Rec.Kinds) && Environment.GetEnvironmentVariable( "UNPASM_U1TAG" ) != "0" ) {
 							int nTagged = LmData.TagUnlitSlot( r.Ape );
 							if( nTagged > 0 ) r.Warnings.Insert( 0, string.Format( "{0} materials without a lightmap name tagged with their segment's", nTagged ) );
 						}
@@ -4811,6 +4813,12 @@ namespace Unpasm {
 							r.Warnings.Insert( 0, LmUncut.ApplyFrom( r.Ape, w, Rec ) );		// (the data file's "#! uncut..." lines: Uncut.cs)
 						}
 						r.Ape.DropFlatMaterials();
+						// (and, only where the data file says so ("#! kinds" [direct]), the materials as pasm's one kong segment had them,
+						// last of all: KindOrder.cs.  The budget stays the one of the source before it: the same triangles in another order)...
+						if( bKinds || bKindsDirect || (Rec != null && Rec.Kinds) ) {
+							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
+							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKindsDirect || (Rec != null && Rec.KindsDirect) ) ) r.Warnings.Insert( 0, sKinds );
+						}
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)

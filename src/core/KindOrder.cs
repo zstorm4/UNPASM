@@ -284,6 +284,14 @@ namespace Unpasm {
 			return string.Format( "kinds: {0} materials of {1} volumes as {2} kinds in retail's order ({3} kept apart by name, {5} undrawn ones; {4} undrawn materials with no place)", L.Count, Seqs.Count, Order.Count, nSplit + nParted, L.Count - Seqs.Sum( q => q.Count ), nUndrawn );
 		}
 
+		// The data file's "#! kinds" [direct]...
+		public static List<string> Step( ApeFile f, XbWorld w, bool bDirect ) {
+			var Out = new List<string>();
+			if( bDirect ) Out.Add( Direct( f, w ) );
+			Out.Add( Apply( f, w ) );
+			return Out;
+		}
+
 		static readonly HashSet<int> s_Translucent = new HashSet<int> { 2, 5, 8, 16, 18, 20, 21, 22, 23, 29, 30, 31 };	// (KongDef.cpp _IsTranslucent)
 
 		// KongMesh_t::AddMatToSeg: opaque before translucent, in each a higher order number first, equals as they come...

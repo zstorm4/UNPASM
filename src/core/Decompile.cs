@@ -5018,8 +5018,9 @@ namespace Unpasm {
 			// materials have it.  No compiled material holds it, but pasm's lightmapper multiplies its bounce shot by
 			// the tint of the material under the hottest texel (Radiosity.cpp FindHighestEnergy()), and a placed
 			// object's undrawn triangles are in its lightmap (LightMapGen.cpp AddVolumeKongMesh()): black shot nothing...
-			m.Commands.Tint = new Vec3( 1, 1, 1 );
-			m.Layers[0].Commands.Tint = new Vec3( 1, 1, 1 );
+			// (not in a world's volumes: pasm leaves their undrawn triangles out of the lighting, LMG_StaticallyLightMaterial(), so it
+			// reads no tint there, and the .wld stays as it was)
+			if( !KeepLightMaps ) m.Commands.Tint = m.Layers[0].Commands.Tint = new Vec3( 1, 1, 1 );
 			return m;
 		}
 

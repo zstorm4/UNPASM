@@ -94,6 +94,22 @@ namespace Unpasm {
 		// A compiled shape size back to its source size: divided by its matrix row's length (see Shape.Orientation)...
 		static float _Unscale( float fSize, Vec3 Row ) { double f = _Len( Row ); return f > 1e-6 ? (float)(fSize / f) : fSize; }
 
+		// A data file's lines name a volume's materials by their number and a material's triangles by their number and first corner
+		// ("#! apetris -turn vol03 20 0,5,6"), as the decompiler numbered them when the files were made (12/18): that numbering is
+		// part of the files' format, and what the object meshes' work changed since is left out while a world is read, or the edits
+		// fall on other triangles (12/23: 30 worlds stopped at a triangle that was not there, 20 more were edited in the wrong
+		// places without a word).  It decides nothing in the end: the "#! order" lines, and KindOrder, put the triangles and
+		// materials in pasm's order after the edits.  An undrawn material's place could not be a volume's own in any case: pasm
+		// makes one material of each kind over the whole world (ApeToKongFormat.cpp 505-560), and every volume takes them in that
+		// order.  Returns what puts the switches back...
+		static Action _DataFileRules() {
+			bool bPlace = Decompile.CollOnlyPlace, bPacket = Decompile.CollOnlyPacketOrder, bInvert = Decompile.Invert, bFold = Decompile.FoldRepeats, bIndex = StripOrder.IndexCheck, bCopy = Decompile.CopyPlace;
+			int nX87 = NvStrip.X87;
+			Decompile.CollOnlyPlace = Decompile.CollOnlyPacketOrder = Decompile.Invert = Decompile.FoldRepeats = Decompile.CopyPlace = StripOrder.IndexCheck = false;
+			NvStrip.X87 = 0;
+			return () => { Decompile.CollOnlyPlace = bPlace; Decompile.CollOnlyPacketOrder = bPacket; Decompile.Invert = bInvert; Decompile.FoldRepeats = bFold; StripOrder.IndexCheck = bIndex; Decompile.CopyPlace = bCopy; NvStrip.X87 = nX87; };
+		}
+
 		public static Result World( XbWorld w, string sName ) {
 			Result r = new Result();
 			ApeFile f = new ApeFile();
@@ -103,6 +119,7 @@ namespace Unpasm {
 
 			// Geometry, by volume...
 			Decompile.KeepLightMaps = true;
+			Action Back = _DataFileRules();
 			Decompile.WorldLightMapped = w.Meshes.Any( m => m.Materials.Any( x => x.LightMaps.Count > 0 ) );
 			Decompile.VrFloor = Decompile.VrTests ? Decompile.WorldVrFloor( w ) : null;
 			try {
@@ -123,6 +140,7 @@ namespace Unpasm {
 					}
 				}
 			} finally {
+				Back();
 				Decompile.KeepLightMaps = false;
 			}
 

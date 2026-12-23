@@ -5304,7 +5304,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocollonlyfirst" ) { Decompile.CollOnlyFirst = false; continue; }		// (a drawn material's first vertex for an undrawn group's place counted with the vertices the group shares, as before)
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
-				if( asArgs[i] == "--x87" && i + 1 < asArgs.Length ) { NvStrip.X87 = int.Parse( asArgs[++i] ); continue; }		// (the stripper's ties: 0 as before, 3 pasm's)
+				if( asArgs[i] == "--x87" && i + 1 < asArgs.Length ) { NvStrip.X87 = int.Parse( asArgs[++i] ); continue; }		// (the stripper's ties and reset point: 0 as before, 7 pasm's)
 				if( asArgs[i] == "--noonelayerlerp" ) { Decompile.OneLayerLerp = false; continue; }		// (a lerp shader on one layer written as two layers, as before)
 				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }

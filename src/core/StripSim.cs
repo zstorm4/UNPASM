@@ -379,14 +379,14 @@ namespace Unpasm {
 		// (where the next reset point starts looking: for the search, without taking it)
 		public int PeekStart() {
 			if( _bFirstTime ) { int n = _FindStartPoint(); if( n != -1 ) return n; }
-			return (int)((double)(N - 1) * (double)_fMeshJump);
+			return NvStrip.JumpTo( N, _fMeshJump );
 		}
 		// (the places the coming round's reset points start looking from, were none of them to run out)
 		public int[] PeekStarts() {
 			int[] an = new int[Samples];
 			float f = _fMeshJump;
 			for( int i = 0; i < Samples; i++ ) {
-				an[i] = (i == 0 && _bFirstTime) ? PeekStart() : (int)((double)(N - 1) * (double)f);
+				an[i] = (i == 0 && _bFirstTime) ? PeekStart() : NvStrip.JumpTo( N, f );
 				f += 0.1f;
 				if( f > 1.0f ) f = 0.05f;
 			}
@@ -399,9 +399,9 @@ namespace Unpasm {
 				startPoint = _FindStartPoint();
 				_bFirstTime = false;
 			} else {
-				startPoint = (int)((double)(N - 1) * (double)_fMeshJump);
+				startPoint = NvStrip.JumpTo( N, _fMeshJump );
 			}
-			if( startPoint == -1 ) startPoint = (int)((double)(N - 1) * (double)_fMeshJump);
+			if( startPoint == -1 ) startPoint = NvStrip.JumpTo( N, _fMeshJump );
 			int i = startPoint;
 			do {
 				if( StripId[i] < 0 ) { result = i; break; }

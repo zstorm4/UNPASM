@@ -76,6 +76,7 @@ namespace Unpasm {
 		public const int CacheSize = 18, MinStrip = 12, Samples = 10;		// (pasm: cache 24 - 6, strips of 12 and more)
 		public static bool Memo = true;			// (--nostripmemo: every experiment run)
 		public static int MemoMax = 80000000;		// (bytes kept / 4: some 300 MB; then all let go)
+		public static bool MemoIds = true;		// (--nomemoids: what an Init without ids kept, by the faces' places, taken for the ids of the next one)
 		public int N;
 		public int[] FV;				// (3 a face, as they go in)
 		int[] _EV0, _EV1, _EF0, _EF1, _EN0, _EN1, _Head, _FE, _NF;
@@ -100,7 +101,7 @@ namespace Unpasm {
 		int[] _VertAt, _VertF;			// (each vertex's faces' ids: _VertF from _VertAt[v] to _VertAt[v + 1])
 		Dictionary<ulong, SComp> _Sets = new Dictionary<ulong, SComp>();
 		long _nKept;
-		bool _bKept;
+		bool _bKept, _bKeptPlaces;		// (_bKeptPlaces: kept with the places for ids, good for no other Init)
 		public long Hits, Misses;
 		// (the last round: the faces its reset points gave, in order, -1 for one that gave a face again; each experiment's
 		// worth, six a reset point in the same order (KeepAll); the one committed, by its place among them)
@@ -133,8 +134,9 @@ namespace Unpasm {
 			}
 			if( _Head == null || _Head.Length < nMaxV + 1 ) { _Head = new int[nMaxV + 1]; _Stamp = new int[nMaxV + 1]; _nStamp = 0; _Sig = new ulong[nMaxV + 1]; _SigAt = new int[nMaxV + 1]; _nInit = 0; _VisAt = new int[nMaxV + 1]; _nVis = 0; ClearMemo(); }
 			if( N >= 0xffff || nMaxV > 0xffff ) throw new ArgumentException( "a list of " + N + " faces, vertices to " + nMaxV );
-			if( anId == null || !Memo || _nKept > MemoMax || (_bKept && _Comp0.Length != N) ) ClearMemo();
+			if( anId == null || !Memo || (MemoIds && _bKeptPlaces) || _nKept > MemoMax || (_bKept && _Comp0.Length != N) ) ClearMemo();
 			_Id = anId ?? _IdentId;
+			_bKeptPlaces = anId == null;
 			_nInit++;
 			_nNM = 0;
 			int[] FE = _FE, EF0 = _EF0, EF1 = _EF1, Head = _Head;
@@ -556,6 +558,19 @@ namespace Unpasm {
 		int m_nWonFace;
 		public int RoundWonAt { get { return m_nWonFace; } }
 		public void CommitAt( int nFace, SExp x ) { _Commit( x, _Comp[_Id[nFace]] ); }
+
+		// (a round in two halves, for StripInvert's _Anneal: the reset faces, then the face whose best experiment is committed, whatever
+		// the others are worth).  False when no face is left...
+		public bool SampleRound() {
+			RoundFaces.Clear();
+			for( int i = 0; i < Samples; i++ ) {
+				int next = _ResetPoint();
+				if( next < 0 ) { Done = true; break; }
+				if( !RoundFaces.Contains( next ) ) RoundFaces.Add( next );
+			}
+			return RoundFaces.Count > 0;
+		}
+		public void CommitFace( int nFace ) { int n; SExp x = BestExperiment( nFace, out n ); _Commit( x, _Comp[_Id[nFace]] ); }
 
 		void _Commit( SExp x, SComp C ) {
 			All.Add( x );

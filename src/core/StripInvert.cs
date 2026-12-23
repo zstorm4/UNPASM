@@ -18,7 +18,7 @@ using System.Linq;
 
 namespace Unpasm {
 
-	class StripInvert {
+	partial class StripInvert {
 		public static int Tried, Found, NoOrder, SumFound, DragBad;
 		public static bool Diag, Diag2;
 #if LMTOOLS
@@ -60,6 +60,9 @@ namespace Unpasm {
 		public static bool WideSearch = true, WideSweep = true;		// (WideSweep: also from the sweep's first orders, where the first orders' wide search leaves the list: godm_sbri00 495, grmrrata_00 599 with the short moves; --nowidesweep)
 		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 1000, TurnFirstAll = 7, TurnFirstRuns = 2500;
 		bool m_bWide, m_bTurned, m_bOff;
+#if LMTOOLS
+		static bool s_bAnnealOnly = Environment.GetEnvironmentVariable( "UNPASM_ANNEALONLY" ) != null;
+#endif
 		List<int[]> _Twins;
 		int[] _TwName;			// (by a face's name now: the name it was given, StripOrder's)
 		Res _TwTried;
@@ -369,6 +372,7 @@ namespace Unpasm {
 		}
 		// (InTemp: the list faces committed so far; bApply: add this experiment's to them)
 		bool _Cons( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
+			if( m_bHidOwn && !m_bInCons ) return _ConsOwn( x, Ord, InTemp, bApply );
 			_Added.Clear();
 			bool bOK = true;
 			foreach( SPiece p in Sim.Pieces( x ) ) {
@@ -380,7 +384,7 @@ namespace Unpasm {
 						if( id >= NList ) { bOK = false; break; }
 						// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
 						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
-						if( !bOK && HiddenLearn && _LearnHidden( Sim.Faces( p ), Ord, InTemp ) ) {
+						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
 							// (the ties read again with a hidden face: the experiment from the start)
 							foreach( int a in _Added ) InTemp[a] = false;
 							return _Cons( x, Ord, InTemp, bApply );
@@ -675,6 +679,7 @@ namespace Unpasm {
 		}
 		Res _Eval( int[] Ord, int[] Rot, bool bRecord ) {
 			Res R = new Res();
+			if( m_bHidOwn ) _HidBase();
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			if( bRecord ) R.StrRound = Enumerable.Repeat( int.MaxValue, N ).ToArray();
@@ -746,6 +751,7 @@ namespace Unpasm {
 		}
 		List<Tab> _Tables( int[] Ord, int[] Rot, int nUpTo ) {
 			List<Tab> T = new List<Tab>();
+			if( m_bHidOwn ) _HidBase();
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
@@ -1643,7 +1649,21 @@ namespace Unpasm {
 			Tried++;
 			FailOrd = null; FailRot = null;
 			Prof.In( "inv" );
+#if LMTOOLS
+			// (lab: UNPASM_ANNEALONLY: the annealing alone)
+			bool bOnlyA = s_bAnnealOnly && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn;
+			if( bOnlyA ) nBudget = 1;
+#endif
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+#if LMTOOLS
+			if( bOnlyA && R == null ) {
+				s = new StripInvert();
+				s.m_bAnneal = s.m_bHidOwn = true;
+				R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote = s.Note;
+				return R;
+			}
+#endif
 			Prof.Out( "inv" );
 			sNote = s.Note;
 			// (not solved, and the list has two same faces: once more with their collision triangles exchanged where a round is wrong)
@@ -1686,6 +1706,20 @@ namespace Unpasm {
 				}
 				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
 			}
+			// (still not: every round's wrongness added up and annealed: StripAnneal.cs)
+			if( R == null && AnnealSearch && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				StripInvert s5 = new StripInvert();
+				s5.m_bAnneal = s5.m_bHidOwn = true;
+				bool bGood5;
+				Prof.In( "invanneal" );
+				List<int[]> R5 = s5._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood5 );
+				Prof.Out( "invanneal" );
+				AnnealLists++;
+				sNote += " [annealed: " + s5.Note + "]";
+				if( R5 != null ) { R = R5; bGood = bGood5; AnnealSolved++; }
+				else { FailOrd = FOrd; FailRot = FRot; }
+			}
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
 			return R;
@@ -1698,7 +1732,8 @@ namespace Unpasm {
 		// (gocc_sky02 list 0: the art's order, each face from its compiled corner, has every round right and the strips out as
 		// 0 1 2 6 4 5 3).  Each such face alone, then two, then (TurnFirstAll faces or fewer) all together...
 		bool _TurnFirst( int[] Ord, ref int[] Rot, ref Res Cur ) {
-			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
+			// (with the ids: without them what this run kept, by place, was taken for the faces of the runs after it, 12/22-12/23)
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS, StripSim.MemoIds ? Ord : null );
 			while( Sim.Round() ) { }
 			Sim.Finish();
 			List<int> C = new List<int>();
@@ -2056,6 +2091,7 @@ namespace Unpasm {
 		int[] _FcStart;
 		FRes _EvalF( int[] Ord, int[] Rot, bool bRecord ) {
 			FRes R = new FRes();
+			if( m_bHidOwn ) _HidBase();
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
@@ -2215,6 +2251,7 @@ namespace Unpasm {
 			for( int a = 0; a < N; a++ ) { Add( a, N - 1 ); Add( a, 0 ); }
 			return C;
 		}
+		public static bool ForceHidOwn = true;		// (--noforcehidown)
 		bool _ForceClimb( ref int[] Ord, ref int[] Rot, ref Res Cur ) {
 			int nMax = Math.Min( ForceRuns, ForceRunFaces / Math.Max( N, 1 ) );
 			HashSet<ulong> Seen = new HashSet<ulong>();
@@ -2228,8 +2265,16 @@ namespace Unpasm {
 #endif
 			while( m_nForceRuns < nMax ) {
 				if( F.Wrong == 0 && F.Dead == 0 ) {
+					// (every round right: the strips' first faces turned, then the commits their order needs asked for)
 					Res Rn = _Eval( O, Rt, true );
-					if( Rn.Solved || Rn.Bad > Rn.Rounds ) { Ord = O; Rot = Rt; Cur = Rn; return true; }
+					if( !Rn.Solved && Rn.Bad > Rn.Rounds ) { int[] RotT = Rt; if( _TurnFirst( O, ref RotT, ref Rn ) ) Rt = RotT; }
+					if( Rn.Solved ) { Ord = O; Rot = Rt; Cur = Rn; return true; }
+					if( Rn.Bad > Rn.Rounds && StripPred == null && _StripOrder( O, Rt ) ) {
+						F = _EvalF( O, Rt, true );
+						m_nForceRuns++;
+						if( F.Wrong > 0 || F.Dead > 0 ) continue;
+					}
+					if( Rn.Bad > Rn.Rounds ) { Ord = O; Rot = Rt; Cur = Rn; return true; }
 					break;
 				}
 				List<int[]> C = _ForceCands( O, F, false );
@@ -2663,7 +2708,7 @@ namespace Unpasm {
 #endif
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTONLY" ) != null ) { Note = "start file only"; return null; }
-			if( s_bForceFirst && !m_bWide ) { Note = "lab: the wide pass only"; return null; }
+			if( s_bForceFirst && !m_bWide && !m_bAnneal ) { Note = "lab: the wide pass only"; return null; }
 #endif
 			if( StartOrd != null ) {
 				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();
@@ -2688,6 +2733,10 @@ namespace Unpasm {
 			int[] OrdW0 = m_bWide ? (int[])Ord.Clone() : null, RotW0 = m_bWide ? (int[])Rot.Clone() : null;
 			Res CurW0 = Cur;
 			int[] OrdFc0 = m_bWide ? (int[])Ord.Clone() : null, RotFc0 = m_bWide ? (int[])Rot.Clone() : null;
+			// (the list's own ties, before the searches learn hidden faces: the climb's runs start from them, as the annealing's)
+			int[][] PredFc0 = ListPred;
+			List<int[]>[] HidFc0 = m_aHid == null ? null : m_aHid.Select( L => L == null ? null : new List<int[]>( L ) ).ToArray();
+			if( m_bAnneal && !Cur.Solved ) First += _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
 			if( m_bWide && !Cur.Solved && !s_bForceFirst ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
@@ -2710,7 +2759,13 @@ namespace Unpasm {
 					int[] OrdFc = nFrom == 0 ? OrdFc0 : Ord, RotFc = nFrom == 0 ? RotFc0 : Rot;
 					Res CurFc = nFrom == 0 ? CurW0 : Cur;
 					if( nFrom == 1 && (Cur.Bad > Cur.Rounds || Ord.SequenceEqual( OrdFc0 )) ) break;
+					// (hidden faces learnt a strip and a run at a time, StripAnneal.cs; put back where the climb does not solve it)
+					int[][] PredWas = ListPred;
+					List<int[]>[] HidWas = m_aHid;
+					List<int>[] StripPredWas = StripPred;
+					if( ForceHidOwn ) { m_bHidOwn = true; m_PredBase = PredFc0; m_HidBase = HidFc0; }
 					bool bF = _ForceClimb( ref OrdFc, ref RotFc, ref CurFc );
+					if( !bF || !CurFc.Solved ) { m_bHidOwn = false; ListPred = PredWas; m_aHid = HidWas; StripPred = StripPredWas; }
 					ForceSteps += m_nForceSteps;
 					First += " [forced runs" + (nFrom == 1 ? ", from the furthest order" : "") + ", " + m_nForceRuns + " runs, " + m_nForceSteps + " steps: " + (bF ? (CurFc.Solved ? "ok" : CurFc.Bad + "/" + CurFc.Rounds) : "no") + "]";
 					if( bF && CurFc.Solved ) { Ord = OrdFc; Rot = RotFc; Cur = CurFc; ForceSolved++; }

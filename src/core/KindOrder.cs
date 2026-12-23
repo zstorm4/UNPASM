@@ -409,9 +409,9 @@ namespace Unpasm {
 						if( nPass == 1 ) v = new[] { v[1], v[0], v[2] };
 						List<Tuple<ListIn, int[]>> h;
 						if( !Of.TryGetValue( _Wound( v[0].Pos, v[1].Pos, v[2].Pos ), out h ) || h.Count == 0 ) continue;
-						// (of several on these corners the one with the source's texture coordinates)
+						// (of several on these corners the one with the source's texture coordinates and exact place)
 						int nAt = 0;
-						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ); } ); } ).First();
+						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + _Off( x.Pos, v[k].Pos ); } ); } ).First();
 						h[nAt].Item1.In.Add( _Turned( h[nAt], v ) );
 						h[nAt].Item1.From.Add( (int)(n / 3) );
 						h.RemoveAt( nAt );
@@ -420,16 +420,28 @@ namespace Unpasm {
 			}
 			return Out;
 		}
+		// (copies of a triangle stacked on it can differ in the last bits of a corner alone, and a chart turns on those: Corrosion volume 2
+		// material 9, triangles 135 and 200)
+		static double _Off( Vec3 a, Vec3 b ) { return 1000.0 * (Math.Abs( (double)a.X - b.X ) + Math.Abs( (double)a.Y - b.Y ) + Math.Abs( (double)a.Z - b.Z )); }
 		static string _P( Vec3 p ) { return Math.Round( p.X * 1000.0 ) + "," + Math.Round( p.Y * 1000.0 ) + "," + Math.Round( p.Z * 1000.0 ); }
 		static string _Wound( Vec3 a, Vec3 b, Vec3 c ) {
 			string[] s = { _P( a ), _P( b ), _P( c ) }; int k = 0;
 			for( int i = 1; i < 3; i++ ) if( string.CompareOrdinal( s[i], s[k] ) < 0 ) k = i;
 			return s[k] + "|" + s[(k + 1) % 3] + "|" + s[(k + 2) % 3];
 		}
+		// Which of q's corners each of p's is, for the turn (or the turn of q reversed) that brings them nearest...
+		static int[] _Turn( Vec3[] p, Vec3[] q, bool bReversed ) {
+			int[] Best = null; double fBest = double.MaxValue;
+			for( int r = 0; r < 3; r++ ) {
+				int[] an = Enumerable.Range( 0, 3 ).Select( c => bReversed ? (r + 3 - c) % 3 : (r + c) % 3 ).ToArray();
+				double f = Enumerable.Range( 0, 3 ).Sum( c => _Off( p[c], q[an[c]] ) );
+				if( f < fBest ) { fBest = f; Best = an; }
+			}
+			return Best;
+		}
 		static int[] _Turned( Tuple<ListIn, int[]> h, ApeVert[] v ) {
-			int[] t = h.Item2; string s = _P( v[0].Pos );
-			for( int k = 0; k < 3; k++ ) if( _P( h.Item1.Mesh.GetVertex( h.Item1.C.VB, t[k] ).Pos ) == s ) return new[] { t[k], t[(k + 1) % 3], t[(k + 2) % 3] };
-			return t;
+			int[] t = h.Item2, an = _Turn( v.Select( x => x.Pos ).ToArray(), t.Select( i => h.Item1.Mesh.GetVertex( h.Item1.C.VB, i ).Pos ).ToArray(), false );
+			return new[] { t[an[0]], t[an[1]], t[an[2]] };
 		}
 
 		// Whether the stripper gives the compiled list for the source's order, and whether the list's new vertices are numbered as the
@@ -533,11 +545,14 @@ namespace Unpasm {
 					List<int> h; bool bTurn = false;
 					if( !Src.TryGetValue( _Wound( p[0], p[1], p[2] ), out h ) || h.Count == 0 ) { bTurn = true; if( !bTwo || !Src.TryGetValue( _Wound( p[1], p[0], p[2] ), out h ) || h.Count == 0 ) { bOk = false; return null; } }
 					int n = h[0];
-					if( h.Count > 1 ) n = h.OrderBy( x => Enumerable.Range( 0, 3 ).Sum( c => { XbMesh.Vertex a = L[j].Mesh.GetVertex( L[j].C.VB, t[c] ); return Enumerable.Range( 0, 3 ).Select( e => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + x * 3 + e]] ).Where( e => _P( e.Pos ) == _P( p[c] ) ).Select( e => (double)Math.Abs( a.U[0] - e.U[0] ) + Math.Abs( a.V[0] - e.V[0] ) ).DefaultIfEmpty( 1e9 ).Min(); } ) ).First();
+					if( h.Count > 1 ) n = h.OrderBy( x => Enumerable.Range( 0, 3 ).Sum( c => { XbMesh.Vertex a = L[j].Mesh.GetVertex( L[j].C.VB, t[c] ); return Enumerable.Range( 0, 3 ).Select( e => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + x * 3 + e]] ).Where( e => _P( e.Pos ) == _P( p[c] ) ).Select( e => (double)Math.Abs( a.U[0] - e.U[0] ) + Math.Abs( a.V[0] - e.V[0] ) + _Off( a.Pos, e.Pos ) ).DefaultIfEmpty( 1e9 ).Min(); } ) ).First();
 					h.Remove( n );
 					uint[] i = new uint[3];
+					// (the source's corners as one turn of the triangle, the other way round for a back: a sliver has two corners within a rounding
+					// of each other, and matched one by one both took the same vertex: Corrosion volume 2 material 9, triangle 200)
+					int[] anTo = _Turn( p, Enumerable.Range( 0, 3 ).Select( x => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + x]].Pos ).ToArray(), bTurn );
 					for( int c = 0; c < 3; c++ ) {
-						int e = Enumerable.Range( 0, 3 ).FirstOrDefault( x => _P( sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + x]].Pos ) == _P( p[c] ) );
+						int e = anTo[c];
 						i[c] = sg.Indices[(int)m.FirstIndex + n * 3 + e];
 						if( bTurn ) {
 							// (pasm's back was the art's front: its normals the other way)
@@ -632,7 +647,7 @@ namespace Unpasm {
 						Queue<int> h;
 						if( !By.TryGetValue( Decompile._RotKey( P[k][0], P[k][1], P[k][2] ), out h ) || h.Count == 0 ) { bOk = false; break; }
 						int nIn = h.Dequeue(), nSrc = L.From[nIn]; uint[] i = new uint[3];
-						for( int c = 0; c < 3; c++ ) i[c] = Old[nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];
+						for( int c = 0; c < 3; c++ ) i[c] = Old[nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];		// (vertex numbers: exact)
 						Put.Add( Tuple.Create( Slots[k], i ) );
 					}
 					if( !bOk ) { nLeft++; continue; }

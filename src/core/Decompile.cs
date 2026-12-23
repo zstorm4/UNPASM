@@ -644,7 +644,8 @@ namespace Unpasm {
 
 		// (from its saved order when there is one that is right for it, MeshOrders.cs; else searched)
 		public static ApeFile Mesh( XbMesh Mesh, out string sAid ) {
-			ApeFile f = MeshOrders.Replay( Mesh, out sAid ) ?? _MeshOf( Mesh, out sAid );
+			ApeFile f = MeshOrders.Replay( Mesh, out sAid );
+			if( f == null ) { f = _MeshOf( Mesh, out sAid ); f = _SiblingPass( Mesh, f, ref sAid ); }
 			_KeptEnd( Mesh );
 			Prof.Dump( Mesh.Name );
 			return f;
@@ -747,18 +748,18 @@ namespace Unpasm {
 				return f;
 			}
 #if LMTOOLS
-			_ResumeRest( Mesh, f );
+			if( _Given == null ) _ResumeRest( Mesh, f );		// (_SiblingPass's second time: its orders, not the file's)
 			if( _ResumeApe == null )
 #endif
-			{ Prof.In( "twinpass" ); if( TwinCarry ) _TwinPass( Mesh ); Prof.Out(); }
+			{ Prof.In( "twinpass" ); if( TwinCarry && _Given == null ) _TwinPass( Mesh ); Prof.Out(); }
 			_TwinSolved.Clear(); _TwinLeft.Clear();
 #if LMTOOLS
 			if( _ResumeApe == null ) {
 #endif
 			Prof.In( "mtlsum" );
-			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
+			if( MultiSum && _SegCtxs.Count > 0 && _Given == null ) _MaterialSumPass( Mesh );
 			Prof.Out(); Prof.In( "mtljoint" );
-			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
+			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 && _Given == null ) _MaterialJointPass( Mesh );
 			Prof.Out();
 #if LMTOOLS
 			}
@@ -4496,9 +4497,25 @@ namespace Unpasm {
 #if LMTOOLS
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
 #endif
-#if LMTOOLS
 			List<int[]> WasForce = _ForceOrder;
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _GivenOrder( Mesh, Cluster, VBTris );
+#if LMTOOLS
 			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _ResumeOrder( Mesh, Cluster, Tris, VBTris );
+#endif
+#if LMTOOLS
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _TryOrders( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum );
+			if( Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) != null && _SolveInput == null && !s_bCollectOnly && !abFlip.Any( b => b ) && StripFaces.Count > 0 ) {
+				string sNote; List<int[]> U = _UseOrder( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum, out sNote );
+				if( U == null && _ForceOrder != null && Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) == "2" ) {
+					int nW = 0; string sWas = "";
+					foreach( List<int[]> O in UseOrder.Orders( ListFaces.Concat( StripFaces ).ToList(), v => _VPos( Mesh, Cluster.VB, v ), StripOrder.LoOverride, f => { List<int[]> TT = ListFaces.Concat( StripFaces ).ToList(); _CollFace q; return _CollOf( Mesh, Cluster ).ByFace.TryGetValue( _RotKeyN( TT[f][0], TT[f][1], TT[f][2] ), out q ) && q.T.Length == 1 ? q.T[0] : null; } ) ) {
+						string sW = string.Join( " ", O.Select( t => _RotKey( t[0], t[1], t[2] ) ) ); if( sW == sWas ) continue; sWas = sW; nW++;
+						List<int> D = Enumerable.Range( 0, O.Count ).Where( i => _RotKey( O[i][0], O[i][1], O[i][2] ) != _RotKey( _ForceOrder[i][0], _ForceOrder[i][1], _ForceOrder[i][2] ) ).ToList();
+						Console.WriteLine( "    walk {0}: {1} of {2} faces elsewhere, first at {3}", nW, D.Count, O.Count, D.Count > 0 ? D[0] + ": " + string.Join( " ", Enumerable.Range( Math.Max( 0, D[0] - 2 ), Math.Min( 6, O.Count - Math.Max( 0, D[0] - 2 ) ) ).Select( i => string.Join( ",", O[i] ) ) ) + "   known " + string.Join( " ", Enumerable.Range( Math.Max( 0, D[0] - 2 ), Math.Min( 6, O.Count - Math.Max( 0, D[0] - 2 ) ) ).Select( i => string.Join( ",", _ForceOrder[i] ) ) ) : "-" );
+					}
+				}
+				Console.WriteLine( "  useorder: {0} list at {1} ({2} faces, {3}): {4} {5}", Mesh.Name, Cluster.ListStart, Tris.Count, bColl ? "collision" : "no collision", U != null ? "FOUND" : "left", sNote );
+			}
 #endif
 			// (TwinCarry: the list's twin key, and an order a twin list of this mesh was solved with, in this list's vertices)
 			string sTwin = TwinCarry && bColl && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
@@ -4510,8 +4527,15 @@ namespace Unpasm {
 			Prof.Out();
 #if LMTOOLS
 			if( Prof.On && _ForceOrder == null && !StripOrder.OpenOnly ) Console.WriteLine( "  proflist: {0}\t{1}\t{2}\t{3}\t{4:F0}\t{5}\t{6}\t{7}\t{8}", Mesh.Name, Cluster.ListStart, Tris.Count, Prof.Path(), Prof.Ms( nProf0 ), P == null ? "none" : StripOrder.Perfect( P ) ? "right" : "part", Sum == null ? "-" : P != null && Sum( P ) ? "sum" : "nosum", _ExtraSum != null ? "x" : "-", StripOrder.InvertNote );
-			_ForceOrder = WasForce;
 #endif
+			_ForceOrder = WasForce;
+			// (nothing found it: the order read off the vertices' numbers, UseOrder.cs)
+			if( P == null && UseOrder.On && WasForce == null && _SolveInput == null && !s_bCollectOnly && !_TwinOnly && !Mesh.GameCube && StripFaces.Count > 0 && !abFlip.Any( b => b ) ) {
+				string sNote;
+				P = _UseOrder( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum, out sNote );
+				if( P != null ) UseOrdersFound++;
+				_ComboNote( "{0} list at {1} ({2} faces) not solved: by its vertices' numbers: {3}", Mesh.Name, Cluster.ListStart, Tris.Count, sNote );
+			}
 			if( sTwin != null && _SolveInput == null ) {
 				Func<List<int[]>, bool> GoodOrder = O => O != null && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, Cluster, O );
 				bool bGoodP = !_TwinOnly && GoodOrder( P );

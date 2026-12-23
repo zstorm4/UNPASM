@@ -751,6 +751,7 @@ namespace Unpasm {
 #endif
 			{ Prof.In( "twinpass" ); if( TwinCarry ) _TwinPass( Mesh ); Prof.Out(); }
 			_TwinSolved.Clear(); _TwinLeft.Clear();
+			_ShapeSolved.Clear(); _ShapeLeft.Clear();
 #if LMTOOLS
 			if( _ResumeApe == null ) {
 #endif
@@ -2154,6 +2155,23 @@ namespace Unpasm {
 			}
 			return sb.ToString();
 		}
+		// Lists of one shape (ShapeCarry, --noshapecarry): the same faces place for place whatever the vertices' numbers (named by their
+		// first use in the compiled list), as a mesh's LODs that draw the same part again on vertices some of which are new
+		// (godt_statue 0, 312, 624: one list three times, the first solved in 1 run, the others left).  The stripper sees no vertex
+		// numbers, so one input order draws all of them; a list the search leaves is given the order one of its shape was solved with...
+		public static bool ShapeCarry = true;
+		public static int ShapeCarried, ShapeTried;
+		static Dictionary<string, List<List<int[]>>> _ShapeSolved = new Dictionary<string, List<List<int[]>>>();
+		static Dictionary<XbCluster, string> _ShapeLeft = new Dictionary<XbCluster, string>();
+		static Dictionary<int, int> _ShapeNames( IEnumerable<int[]> Faces ) {
+			Dictionary<int, int> Name = new Dictionary<int, int>();
+			foreach( int[] f in Faces ) foreach( int v in f ) if( !Name.ContainsKey( v ) ) Name[v] = Name.Count;
+			return Name;
+		}
+		public static string ShapeKey( List<int[]> Faces, XbCluster Cluster ) {
+			Dictionary<int, int> Name = _ShapeNames( Faces );
+			return Cluster.ListTriCount + "/" + string.Join( ",", Cluster.Strips.Select( st => st.TriCount ) ) + "/" + string.Join( " ", Faces.Select( f => Name[f[0]] + "," + Name[f[1]] + "," + Name[f[2]] ) );
+		}
 		static List<int[]> _TwinLocal( List<int[]> P, List<int[]> ListFaces, List<int[]> StripFaces, XbCluster Cluster ) {
 			List<int> V = _TwinVerts( ListFaces, StripFaces );
 			Dictionary<int, int> Loc = new Dictionary<int, int>();
@@ -2174,18 +2192,19 @@ namespace Unpasm {
 			foreach( _SegCtx x in _SegCtxs ) {
 				foreach( _Redo r in x.Redos ) {
 					string sKey;
-					if( !_TwinLeft.TryGetValue( r.Cluster, out sKey ) || !_TwinSolved.ContainsKey( sKey ) ) continue;
+					bool bTwin = _TwinLeft.TryGetValue( r.Cluster, out sKey ) && _TwinSolved.ContainsKey( sKey );
+					if( !bTwin && !(_ShapeLeft.TryGetValue( r.Cluster, out sKey ) && _ShapeSolved.ContainsKey( sKey )) ) continue;
 					int nNum = (int)r.Mtl.NumIndices;
 					List<int[]> WasOrder;
 					_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
 					bool bSegWas = _SegSumNow( Mesh, x.Seg, x.Ape );
 					List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
-					int nCarried0 = TwinCarried;
+					int nCarried0 = TwinCarried + ShapeCarried;
 					_TwinOnly = true;
 					bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
 					_TwinOnly = false;
 					ApartTris.Clear();
-					if( !bOK || TwinCarried == nCarried0 || T2.Count * 3 != nNum ) {
+					if( !bOK || TwinCarried + ShapeCarried == nCarried0 || T2.Count * 3 != nNum ) {
 						if( WasOrder != null ) _FinalOrder[r.Cluster] = WasOrder; else _FinalOrder.Remove( r.Cluster );
 						continue;
 					}
@@ -4265,6 +4284,32 @@ namespace Unpasm {
 					if( !_TwinSolved.ContainsKey( sTwin ) ) _TwinSolved[sTwin] = _TwinLocal( P, ListFaces, StripFaces, Cluster );
 					_TwinLeft.Remove( Cluster );
 				} else _TwinLeft[Cluster] = sTwin;
+			}
+			if( ShapeCarry && _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) {
+				List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
+				string sShape = ShapeKey( FA, Cluster );
+				Func<List<int[]>, bool> Good = O => O != null && StripOrder.Perfect( O ) && StripOrder.IndicesRight( O ) && _SegCollOrderOk( Mesh, Cluster, O );
+				bool bGood = Good( P );
+				List<List<int[]>> K;
+				if( !bGood && _ShapeSolved.TryGetValue( sShape, out K ) ) {
+					Dictionary<int, int> At = _ShapeNames( FA ).ToDictionary( q => q.Value, q => q.Key );
+					foreach( List<int[]> L in K ) {
+						ShapeTried++;
+						List<int[]> C = L.Select( f => f.Select( i => At[i] ).ToArray() ).ToList();
+						List<int[]> P2 = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, C, bColl ? MakeChain : null, Sum );
+						bGood = Good( P2 );
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_TWINDIAG" ) != null ) Console.WriteLine( "  shape: {0} cluster at {1}: the order of a list of its shape: as it is strips {2}, indices {3}, collision {4}; searched from it: {5}", Mesh.Name, Cluster.ListStart, StripOrder.Perfect( C ), StripOrder.IndicesRight( C ), _SegCollOrderOk( Mesh, Cluster, C ), P2 == null ? "none" : bGood ? "taken" : "not right" );
+#endif
+						if( bGood ) { P = P2; ShapeCarried++; break; }
+					}
+				}
+				if( bGood ) {
+					Dictionary<int, int> Name = _ShapeNames( FA );
+					if( !_ShapeSolved.TryGetValue( sShape, out K ) ) _ShapeSolved[sShape] = K = new List<List<int[]>>();
+					if( K.Count < 4 ) K.Add( P.Select( f => f.Select( i => Name[i] ).ToArray() ).ToList() );
+					_ShapeLeft.Remove( Cluster );
+				} else _ShapeLeft[Cluster] = sShape;
 			}
 			// (faces to flip and no order found from them: StripInvert's order of the faces as drawn, with each of those
 			// turned back the art's way, kept if the stripper then draws the compiled strips; a flipped face's own winding

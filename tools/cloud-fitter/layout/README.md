@@ -19,3 +19,4 @@ Result: volume 2 materials 23-27 and volume 3 materials 43-45 reordered, 3791 ->
 ## we08 (Dec 23)
 - `we08/`: the tools adapted to we08 (no two-sided materials; order lines only), plus `rseqc.py` (retail order replay that picks each chart's starting triangle), `relocate.py`, `marg.py` (keeps volume 1 from fitting one lumel size smaller than retail, which would move every map-0 triangle) and `w08.py` writer. See `we08/NOTES.md`.
 - Result: all 7856 of 7856 triangles at retail's texels (was 5416), we08 2.585 -> 2.376 (data commit 354bea7).
+- we07 (agentC, Dec 22-23): gs3/gs4/gs5 searches on volumes 1-6 with a Python copy of lmpack (s7.py, fast7.py). Result: 8008 of 12025 triangles at retail's texels (was 6339), we07 2.279 -> 2.232 by triangle, all texels 2.429 -> 2.369, vertex-lit unchanged (data commit c8c78d7). Graded on all four measures and baked twice.

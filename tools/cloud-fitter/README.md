@@ -30,3 +30,5 @@ we02's west tunnel doorway: a cluster of tiny fitted lamps sat on the arch's fix
 
 ## Whole-level refit with the fixed simulator (tune/levelfit/)
 One simulator run (PASMRASTER=1, -bounce, -samples 1000000, UNPASM_LOCAL=pasm's Local) holds every lamp plus moved/scaled copies for derivatives; a linear model through pasm's grow and blur (saturated texels get zero derivative, the shot scaled by the shooter's radiance) is solved by bounded least squares on by-triangle, texel and vertex-lit rows, re-linearised each round with half-step moves. Lamps that reach placed objects are frozen; the shooter is held so the shot stays on its texel. we02: 145 lamps, 3.746 -> 3.180 by triangle (forecast 3.234), all texels 3.107 -> 2.723, vertex-lit 2.027 -> 1.505, objects 1.423 -> 1.360 (data 9bf39ad).
+
+Second round (tune/levelfit2/): central differences for lamps near a surface plane, exact per-lamp selection from simulated variants, L1 weights for vertex-lit. we02 3.180 -> 2.880 (forecast 2.900), all texels 2.522, vertex-lit 1.360, objects unchanged (data 4e08fca).

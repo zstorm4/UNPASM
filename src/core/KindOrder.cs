@@ -598,12 +598,43 @@ namespace Unpasm {
 		// The stripped lists the source's order does not give: an order that gives the compiled strips' indices, the vertices' numbers and
 		// the collision data's order, by the object meshes' search (StripOrder / StripInvert), put in the places the list's triangles have
 		// now.  nMax: no list over so many triangles...
-		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols ) {
-			int nWrong = 0, nPut = 0, nFull = 0, nBig = 0, nLeft = 0;
+		// The order P moved towards Q's (the source's, which the charts were found with): each face put behind the one before it in Q, and turned
+		// to Q's first corner, wherever the strips stay retail's...
+		static List<int[]> _Toward( List<int[]> P, List<int[]> Q, Func<List<int[]>, bool> Ok ) {
+			if( !Ok( P ) ) return P;
+			Func<int[], string> Key = t => Decompile._RotKey( t[0], t[1], t[2] );
+			var Rank = new Dictionary<int[], int>(); var By = new Dictionary<string, Queue<int>>();
+			for( int k = 0; k < Q.Count; k++ ) { Queue<int> h; string q = Key( Q[k] ); if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
+			var Cur = P.Select( t => (int[])t.Clone() ).ToList();
+			foreach( int[] t in Cur ) { Queue<int> h; if( !By.TryGetValue( Key( t ), out h ) || h.Count == 0 ) return P; Rank[t] = h.Dequeue(); }
+			int[][] Of = new int[Q.Count][]; foreach( var kv in Rank ) Of[kv.Value] = kv.Key;
+			for( int q = 0; q < Q.Count; q++ ) {		// (the turns first: they cost no place)
+				int[] t = Of[q], Was = (int[])t.Clone();
+				if( t[0] == Q[q][0] ) continue;
+				Array.Copy( Q[q], t, 3 ); if( !Ok( Cur ) ) Array.Copy( Was, t, 3 );
+			}
+			for( int nPass = 0; nPass < 4; nPass++ ) {
+				bool bAny = false;
+				for( int q = 0; q < Q.Count; q++ ) {
+					int[] t = Of[q]; int nAt = Cur.IndexOf( t ), nTo = nAt;
+					while( nTo > 0 && Rank[Cur[nTo - 1]] > q ) nTo--;		// (ahead of the later ones right before it; then as far as the strips let it)
+					for( ; nTo < nAt; nTo += Math.Max( 1, (nAt - nTo) / 2 ) ) {
+						Cur.RemoveAt( nAt ); Cur.Insert( nTo, t );
+						if( Ok( Cur ) ) { bAny = true; break; }
+						Cur.RemoveAt( nTo ); Cur.Insert( nAt, t );
+					}
+				}
+				if( !bAny ) break;
+			}
+			return Cur;
+		}
+
+		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols, Func<int, int> Score = null, int nTries = 12 ) {
+			int nWrong = 0, nPut = 0, nFull = 0, nBig = 0, nLeft = 0, nGain = 0;
 			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
 				ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg;
 				if( m.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( g.Key.Vol )) ) continue;
-				uint[] Old = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray();
+				uint[] Old = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray();		// (both lists' From count in it: their places are apart)
 				foreach( ListIn L in g ) {
 					if( L.Want.Count < 12 || L.In.Count != L.Want.Count || L.From.Count != L.Want.Count ) continue;
 					XbMesh Mesh = L.Mesh; XbCluster C = L.C;
@@ -638,28 +669,39 @@ namespace Unpasm {
 							return new[] { (h[n].Tree << 24) | (h[n].Node << 8) | h[n].Packet, h[n].Order, h[n].Idx[0] };
 						};
 					};
-					List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / L.Want.Count ) ), L.Want.Count * 7919 + C.ListStart, null, Mesh.CollTris.Count > 0 ? MakeChain : null, null );
-					bool bFull = P != null && StripOrder.Perfect( P ) && StripOrder.IndicesRight( P );
-					StripOrder.TargetStrips = null; StripOrder.LoOverride = -1;
-					if( s_bSay ) Console.WriteLine( "  {0}.{1} {2}: {3} triangles: {4}", g.Key.Vol, g.Key.Compiled, g.Key.Tex, L.Want.Count, P == null ? "left" : bFull ? "found" : "found, vertices in another order" );
-					if( P == null ) { nLeft++; continue; }
-					// (each face back to the source triangle on its corners; the list's places in the source, filled in P's order)
-					var By = new Dictionary<string, Queue<int>>();
-					for( int k = 0; k < L.In.Count; k++ ) { string q = Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
-					int[] Slots = L.From.OrderBy( x => x ).ToArray(); var Put = new List<Tuple<int, uint[]>>(); bool bOk = true;
-					for( int k = 0; k < P.Count && bOk; k++ ) {
-						Queue<int> h;
-						if( !By.TryGetValue( Decompile._RotKey( P[k][0], P[k][1], P[k][2] ), out h ) || h.Count == 0 ) { bOk = false; break; }
-						int nIn = h.Dequeue(), nSrc = L.From[nIn]; uint[] i = new uint[3];
-						for( int c = 0; c < 3; c++ ) i[c] = Old[nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];		// (vertex numbers: exact)
-						Put.Add( Tuple.Create( Slots[k], i ) );
+					// (several source orders strip alike, and the lightmap's charts follow the source's order: the answer is kept where no chart of the
+					// volume moves from its place in retail, else the next one is asked for)
+					bool bDone = false, bFull = false; uint[] Was = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray(); int nBase = Score == null ? 0 : Score( g.Key.Vol );
+					for( int nTry = 0; nTry < (Score == null ? 1 : nTries) && !bDone; nTry++ ) {
+						List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / L.Want.Count ) ), L.Want.Count * 7919 + C.ListStart + nTry * 104729, null, Mesh.CollTris.Count > 0 ? MakeChain : null, null );
+						bFull = P != null && StripOrder.Perfect( P ) && StripOrder.IndicesRight( P );
+						if( s_bSay ) Console.WriteLine( "  {0}.{1} {2}: {3} triangles: {4}", g.Key.Vol, g.Key.Compiled, g.Key.Tex, L.Want.Count, P == null ? "left" : bFull ? "found" : "found, vertices in another order" );
+						if( P == null ) break;
+						if( Score != null ) P = _Toward( P, L.In, x => StripOrder.Perfect( x ) && (!bFull || StripOrder.IndicesRight( x )) );
+						// (each face back to the source triangle on its corners; the list's places in the source, filled in P's order)
+						var By = new Dictionary<string, Queue<int>>();
+						for( int k = 0; k < L.In.Count; k++ ) { string q = Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
+						int[] Slots = L.From.OrderBy( x => x ).ToArray(); var Put = new List<Tuple<int, uint[]>>(); bool bOk = true;
+						for( int k = 0; k < P.Count && bOk; k++ ) {
+							Queue<int> h;
+							if( !By.TryGetValue( Decompile._RotKey( P[k][0], P[k][1], P[k][2] ), out h ) || h.Count == 0 ) { bOk = false; break; }
+							int nIn = h.Dequeue(), nSrc = L.From[nIn]; uint[] i = new uint[3];
+							for( int c = 0; c < 3; c++ ) i[c] = Old[nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];		// (vertex numbers: exact)
+							Put.Add( Tuple.Create( Slots[k], i ) );
+						}
+						if( !bOk ) break;
+						foreach( var x in Put ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)m.FirstIndex + x.Item1 * 3 + c] = x.Item2[c];
+						int nNow = Score == null ? 0 : Score( g.Key.Vol );
+						if( s_bSay && Score != null ) Console.WriteLine( "      answer {0}: {1} triangles at retail's texels, {2} before", nTry, nNow, nBase );
+						if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; break; }
+						for( int k = 0; k < Was.Length; k++ ) sg.Indices[(int)m.FirstIndex + k] = Was[k];
 					}
-					if( !bOk ) { nLeft++; continue; }
-					foreach( var x in Put ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)m.FirstIndex + x.Item1 * 3 + c] = x.Item2[c];
+					StripOrder.TargetStrips = null; StripOrder.LoOverride = -1;
+					if( !bDone ) { nLeft++; continue; }
 					nPut++; if( bFull ) nFull++;
 				}
 			}
-			return string.Format( "stripped lists: {0} not as retail's; {1} solved ({2} with the vertices in retail's order), {3} left, {4} too big", nWrong, nPut, nFull, nLeft, nBig );
+			return string.Format( "stripped lists: {0} not as retail's; {1} solved ({2} with the vertices in retail's order), {3} left, {4} too big; {5} more triangles at retail's texels", nWrong, nPut, nFull, nLeft, nBig, nGain );
 		}
 	}
 }

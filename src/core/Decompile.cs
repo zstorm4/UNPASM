@@ -752,6 +752,7 @@ namespace Unpasm {
 			{ Prof.In( "twinpass" ); if( TwinCarry ) _TwinPass( Mesh ); Prof.Out(); }
 			_TwinSolved.Clear(); _TwinLeft.Clear();
 			_ShapeSolved.Clear(); _ShapeLeft.Clear();
+			_SibSolved.Clear(); _SibLeft.Clear();
 #if LMTOOLS
 			if( _ResumeApe == null ) {
 #endif
@@ -2163,6 +2164,41 @@ namespace Unpasm {
 		public static int ShapeCarried, ShapeTried;
 		static Dictionary<string, List<List<int[]>>> _ShapeSolved = new Dictionary<string, List<List<int[]>>>();
 		static Dictionary<XbCluster, string> _ShapeLeft = new Dictionary<XbCluster, string>();
+		// (SibStart: every list solved so far, its faces in the order found as the places of their corners; and by a list left how many of
+		// them it was searched from)
+		static Dictionary<XbCluster, List<string[]>> _SibSolved = new Dictionary<XbCluster, List<string[]>>();
+		static Dictionary<XbCluster, int> _SibLeft = new Dictionary<XbCluster, int>();
+		public const int SibMax = 4, SibMin = 12;
+		static string _SibCorner( XbMesh Mesh, int nVB, int i ) {
+			Vec3 p = _VPos( Mesh, nVB, i );
+			return Math.Round( p.X * 200.0 ) + "." + Math.Round( p.Y * 200.0 ) + "." + Math.Round( p.Z * 200.0 );
+		}
+		static List<int[][]> _SibsOf( XbMesh Mesh, XbCluster Cluster, List<int[]> FA ) {
+			Dictionary<int, string> At = FA.SelectMany( f => f ).Distinct().ToDictionary( i => i, i => _SibCorner( Mesh, Cluster.VB, i ) );
+			List<int[][]> Out = new List<int[][]>();
+			foreach( var q in _SibSolved ) {
+				if( q.Key == Cluster ) continue;
+				List<string[]> S = q.Value;
+				Dictionary<string, List<int>> By = new Dictionary<string, List<int>>();
+				for( int p = 0; p < S.Count; p++ ) for( int k = 0; k < 3; k++ ) {
+					string s = S[p][k] + " " + S[p][(k + 1) % 3] + " " + S[p][(k + 2) % 3];
+					List<int> L;
+					if( !By.TryGetValue( s, out L ) ) By[s] = L = new List<int>();
+					L.Add( p * 3 + k );
+				}
+				int[] anAt = Enumerable.Repeat( -1, FA.Count ).ToArray(), anRot = Enumerable.Repeat( -1, FA.Count ).ToArray();
+				int nShared = 0;
+				for( int t = 0; t < FA.Count; t++ ) {
+					List<int> L;
+					if( !By.TryGetValue( At[FA[t][0]] + " " + At[FA[t][1]] + " " + At[FA[t][2]], out L ) || L.Count == 0 ) continue;
+					anAt[t] = L[0] / 3; anRot[t] = (3 - L[0] % 3) % 3;
+					L.RemoveAt( 0 );
+					nShared++;
+				}
+				if( nShared >= SibMin && nShared * 8 >= FA.Count ) Out.Add( new[] { anAt, anRot } );
+			}
+			return Out.OrderByDescending( S => S[0].Count( r => r >= 0 ) ).Take( SibMax ).ToList();
+		}
 		static Dictionary<int, int> _ShapeNames( IEnumerable<int[]> Faces ) {
 			Dictionary<int, int> Name = new Dictionary<int, int>();
 			foreach( int[] f in Faces ) foreach( int v in f ) if( !Name.ContainsKey( v ) ) Name[v] = Name.Count;
@@ -2193,18 +2229,22 @@ namespace Unpasm {
 				foreach( _Redo r in x.Redos ) {
 					string sKey;
 					bool bTwin = _TwinLeft.TryGetValue( r.Cluster, out sKey ) && _TwinSolved.ContainsKey( sKey );
-					if( !bTwin && !(_ShapeLeft.TryGetValue( r.Cluster, out sKey ) && _ShapeSolved.ContainsKey( sKey )) ) continue;
+					bool bShape = !bTwin && _ShapeLeft.TryGetValue( r.Cluster, out sKey ) && _ShapeSolved.ContainsKey( sKey );
+					int nSibs;
+					bool bSib = !bTwin && !bShape && StripInvert.SibStart && _SibLeft.TryGetValue( r.Cluster, out nSibs ) && nSibs < _SibSolved.Count;
+					if( bSib ) bSib = _SibsOf( Mesh, r.Cluster, Mesh.Triangles( r.Cluster ) ).Count > 0;
+					if( !bTwin && !bShape && !bSib ) continue;
 					int nNum = (int)r.Mtl.NumIndices;
 					List<int[]> WasOrder;
 					_FinalOrder.TryGetValue( r.Cluster, out WasOrder );
 					bool bSegWas = _SegSumNow( Mesh, x.Seg, x.Ape );
 					List<uint[]> T2 = r.Orig.Select( t => (uint[])t.Clone() ).ToList();
-					int nCarried0 = TwinCarried + ShapeCarried;
-					_TwinOnly = true;
+					int nCarried0 = TwinCarried + ShapeCarried + StripInvert.SibSolved;
+					_TwinOnly = !bSib;
 					bool bOK = _ReorderForStripper( Mesh, r.Cluster, T2, null, r.InColl );
 					_TwinOnly = false;
 					ApartTris.Clear();
-					if( !bOK || TwinCarried + ShapeCarried == nCarried0 || T2.Count * 3 != nNum ) {
+					if( !bOK || TwinCarried + ShapeCarried + StripInvert.SibSolved == nCarried0 || T2.Count * 3 != nNum ) {
 						if( WasOrder != null ) _FinalOrder[r.Cluster] = WasOrder; else _FinalOrder.Remove( r.Cluster );
 						continue;
 					}
@@ -4257,6 +4297,11 @@ namespace Unpasm {
 #endif
 			// (TwinCarry: the list's twin key, and an order a twin list of this mesh was solved with, in this list's vertices)
 			string sTwin = TwinCarry && bColl && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
+			StripInvert.Sibs = null;
+			if( StripInvert.SibStart && _ForceOrder == null && _SolveInput == null && !_TwinOnly && !abFlip.Any( b => b ) && _SibSolved.Count > 0 ) {
+				StripInvert.Sibs = _SibsOf( Mesh, Cluster, ListFaces.Concat( StripFaces ).ToList() );
+				if( StripInvert.Sibs.Count == 0 ) StripInvert.Sibs = null;
+			}
 			ulong nProf0 = Prof.Now();
 			Prof.In( "solve" );
 			List<int[]> P = _ForceOrder != null ? _ForceOrder : _TwinOnly ? null : !abFlip.Any( b => b ) && _SolveInput == null
@@ -4307,9 +4352,11 @@ namespace Unpasm {
 				if( bGood ) {
 					Dictionary<int, int> Name = _ShapeNames( FA );
 					if( !_ShapeSolved.TryGetValue( sShape, out K ) ) _ShapeSolved[sShape] = K = new List<List<int[]>>();
+					if( !_SibSolved.ContainsKey( Cluster ) ) _SibSolved.Add( Cluster, P.Select( f => f.Select( i => _SibCorner( Mesh, Cluster.VB, i ) ).ToArray() ).ToList() );
+					_SibLeft.Remove( Cluster );
 					if( K.Count < 4 ) K.Add( P.Select( f => f.Select( i => Name[i] ).ToArray() ).ToList() );
 					_ShapeLeft.Remove( Cluster );
-				} else _ShapeLeft[Cluster] = sShape;
+				} else { _ShapeLeft[Cluster] = sShape; _SibLeft[Cluster] = _SibSolved.Count; }
 			}
 			// (faces to flip and no order found from them: StripInvert's order of the faces as drawn, with each of those
 			// turned back the art's way, kept if the stripper then draws the compiled strips; a flipped face's own winding

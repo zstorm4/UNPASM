@@ -1691,6 +1691,95 @@ namespace Unpasm {
 			return R;
 		}
 
+		// The orders of lists that draw some of this list's faces too (SibStart, --nosibstart): a mesh's LODs are cut from one art mesh, and
+		// the faces two of them share stand much in one order.  Each: by face, its place in the other list's solved order or -1, and the
+		// corner it went in from there.  A list all else leaves is searched with the wide moves from them: its faces that bring no vertex in,
+		// whose places nothing else tells, put where the other list has them, or all it shares put in that list's order...
+		public static bool SibStart = true;
+		public static List<int[][]> Sibs;
+		public static int SibTried, SibSolved;
+		int[][] m_aSib;
+		public static List<int[]> SolveSib( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			bGood = false;
+			sNote = "";
+			int[] FOrd = FailOrd, FRot = FailRot;
+			if( OldFirst && ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) {
+				StripInvert s = new StripInvert();
+				s.m_bOld = true;
+				s.m_bWide = true;
+				OldTried++;
+				List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote += " [old vertices' faces by number: " + s.Note + "]";
+				if( R != null ) { OldSolved++; return R; }
+			}
+			if( SibStart && Sibs != null ) foreach( int[][] S in Sibs ) {
+				StripInvert s = new StripInvert();
+				s.m_aSib = S;
+				s.m_bWide = true;
+				SibTried++;
+				List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote += " [from a list with " + S[0].Count( r => r >= 0 ) + " of its faces: " + s.Note + "]";
+				if( R != null ) { SibSolved++; return R; }
+			}
+			FailOrd = FOrd; FailRot = FRot;
+			return null;
+		}
+		// First orders for a list that draws faces on vertices an earlier list brought in (OldFirst, --nooldfirst; a mesh's later LODs): such a
+		// face brings nothing in, so the first uses do not place it.  In the art they stand first, by their vertices' numbers: godt_statue
+		// 1864's quads come out of the stripper as 236-292, 941-1028 ... 214-234, the input from the first reset point's place on and
+		// round, as in the mesh's first list.  Before (or behind) the rest in the runs' order or a sweep's...
+		public static bool OldFirst = true;
+		public static int OldTried, OldSolved;
+		bool m_bOld;
+		int[] _OldOrder( int[] RotOut, int nWay ) {
+			int[] RotB = null, Base = null;
+			if( nWay >= 2 ) { if( PosOf == null ) return null; int w = nWay / 2 - 1; Base = _SweepOrder( out RotB, (w & 1) == 0, (w & 2) != 0 ); }
+			else for( int nPolicy = 0; nPolicy <= 4 && Base == null; nPolicy++ ) {
+				RotB = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				Base = nPolicy == 4 ? _FirstOrder( RotB, true ) : _RunOrder( RotB, nPolicy );
+				if( Base != null && !_Valid( Base, RotB ) ) Base = null;
+			}
+			if( Base == null ) return null;
+			int[] Old = Base.Where( id => F0[id].Max() < Lo ).OrderBy( id => F0[id].Min() ).ToArray(), New = Base.Where( id => F0[id].Max() >= Lo ).ToArray();
+			if( Old.Length == 0 || New.Length == 0 ) return null;
+			return _Rebuild( ((nWay & 1) == 0 ? Old.Concat( New ) : New.Concat( Old )).ToArray(), RotB, RotOut, new int[0] );
+		}
+		int[] _SibOrder( int[] RotOut, bool bAll ) {
+			int[] Rot0 = null, Base = null;
+			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
+				Rot0 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				Base = nPolicy == 4 ? _FirstOrder( Rot0, true ) : _RunOrder( Rot0, nPolicy );
+				if( Base != null && _Valid( Base, Rot0 ) ) break;
+				Base = null;
+			}
+			if( Base == null ) return null;
+			_Intro( Base );
+			bool[] abMove = new bool[N];
+			for( int i = 0; i < N; i++ ) abMove[Base[i]] = m_aSib[0][Base[i]] >= 0 && (bAll || _IntroN[Base[i]] == 0);
+			// (each shared face after the one before it in the other list's order; the others stay behind the face they stood behind)
+			int[] Shared = Enumerable.Range( 0, N ).Where( id => m_aSib[0][id] >= 0 ).OrderBy( id => m_aSib[0][id] ).ToArray();
+			List<int>[] After = new List<int>[N + 1];
+			for( int i = 0; i <= N; i++ ) After[i] = new List<int>();
+			int nWas = N;
+			foreach( int id in Shared ) { if( abMove[id] ) After[nWas].Add( id ); nWas = id; }
+			int nPrev = N;
+			foreach( int id in Base ) if( !abMove[id] ) { After[nPrev].Add( id ); nPrev = id; }
+			List<int> Pref = new List<int>();
+			Stack<int> Todo = new Stack<int>();
+			foreach( int id in Enumerable.Reverse( After[N] ) ) Todo.Push( id );
+			// (a face's shared followers right behind it, then the rest of the base)
+			while( Todo.Count > 0 ) {
+				int id = Todo.Pop();
+				Pref.Add( id );
+				foreach( int q in After[id].Where( q => !abMove[q] ) ) Todo.Push( q );
+				foreach( int q in After[id].Where( q => abMove[q] ) ) Todo.Push( q );
+			}
+			if( Pref.Count != N ) return null;
+			int[] RotIn = new int[N];
+			for( int id = 0; id < N; id++ ) RotIn[id] = RotFix[id] >= 0 ? RotFix[id] : m_aSib[1][id] >= 0 ? m_aSib[1][id] : Rot0[id];
+			return _Rebuild( Pref.ToArray(), RotIn, RotOut, new int[0] );
+		}
+
 		// The strips' first faces turned (WideSearch): where every round is right and the strips come out in another order, and
 		// nothing says from which corner a face went in.  SplitUpStripsAndOptimize takes the strip of the most vertex-cache hits
 		// next, and UpdateCacheStrip puts a face's vertices in the cache in the order of its corners: of a strip's first face all
@@ -2278,10 +2367,19 @@ namespace Unpasm {
 			int[] Ord = null;
 			Res Cur = null;
 			string sFirst = "";
-			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
+			for( int nPolicy = 0; nPolicy <= (m_bOld ? 9 : 4); nPolicy++ ) {
 				int[] RotP = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
 				int[] OrdP;
-				if( m_bSweepStart ) {
+				if( m_aSib != null && nPolicy < 2 ) {
+					RotP = new int[N];
+					OrdP = _SibOrder( RotP, nPolicy == 1 );
+					if( OrdP == null || !_Valid( OrdP, RotP ) ) { sFirst += " -"; continue; }
+				} else if( m_aSib != null ) break;
+				else if( m_bOld ) {
+					RotP = new int[N];
+					OrdP = _OldOrder( RotP, nPolicy );
+				}
+				else if( m_bSweepStart ) {
 					if( nPolicy == 4 ) break;
 					OrdP = _SweepOrder( out RotP, (nPolicy & 1) == 0, (nPolicy & 2) != 0 );
 				} else OrdP = nPolicy == 4 ? _FirstOrder( RotP, true ) : _RunOrder( RotP, nPolicy );
@@ -2290,7 +2388,7 @@ namespace Unpasm {
 				sFirst += " " + (RP.Solved ? "ok" : RP.Bad + "/" + RP.Rounds);
 				if( RP.Solved && Good != null && Good( _Out( OrdP, RotP ) ) ) { Cur = RP; Ord = OrdP; Rot = RotP; sFirst += "+"; break; }
 				if( Cur == null || RP.Better( Cur ) ) { Cur = RP; Ord = OrdP; Rot = RotP; }
-				if( aInfo == null && nPolicy == 0 && !m_bSweepStart ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
+				if( aInfo == null && nPolicy == 0 && !m_bSweepStart && m_aSib == null && !m_bOld ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
 			}
 			// A small list: every order that keeps the packets' orders and the first uses, run.  Few of them give the compiled
 			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is

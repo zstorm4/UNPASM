@@ -1067,6 +1067,11 @@ namespace Unpasm {
 						Prof.Out();
 						if( sLate != "" ) InvertNote += " [" + sLate + "]";
 					}
+					if( RI == null && nPassD < 2 && ((StripInvert.SibStart && StripInvert.Sibs != null) || StripInvert.OldFirst) ) {
+						string sSib;
+						RI = StripInvert.SolveSib( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sSib );
+						InvertNote += sSib;
+					}
 					if( RI == null && nPassD == 0 && TwinColl ) {
 						// (two faces on the same corners, the same way round: which of them the compiled list writes first the stripper decides,
 						// which has the earlier collision triangle the input's order; the collision triangles were dealt in the compiled

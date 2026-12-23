@@ -1750,7 +1750,16 @@ namespace Unpasm {
 				StartOrd = OrdF; StartRot = RotF;
 				try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
 				Console.WriteLine( "  orddir: {0} ({1} faces, {2}): {3}: {4}", System.IO.Path.GetFileName( sF ), FA.Count, aInfo == null ? "without collision" : "with collision", R == null ? "NOT right" : "right", s.Note );
+				if( R == null && Drift ) {
+					// (not right as it stands: Drift from it)
+					s = new StripInvert();
+					s.m_bDrift = true;
+					StartOrd = (int[])OrdF.Clone(); StartRot = (int[])RotF.Clone();
+					try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+					Console.WriteLine( "  orddir: drift from it: {0}: {1}", R == null ? "NOT right" : "right", s.Note );
+				}
 				if( R == null ) continue;
+				if( Environment.GetEnvironmentVariable( "UNPASM_ORDOUT" ) != null ) System.IO.File.WriteAllText( Environment.GetEnvironmentVariable( "UNPASM_ORDOUT" ), string.Join( " ", R.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) );
 				sNote = "from " + System.IO.Path.GetFileName( sF ) + ": " + s.Note;
 				_SibKeep[h] = new _SibKept { Note = sNote, Ord = (int[])LastOrd.Clone(), Rot = (int[])LastRot.Clone() };
 				return R;
@@ -1879,6 +1888,38 @@ namespace Unpasm {
 		public static bool OldFirst = true;
 		public static int OldTried, OldSolved;
 		bool m_bOld;
+#if LMTOOLS
+		// (UNPASM_MANYORDS=<file>: orders by the compiled faces' places, "id:turn id:turn ..." a line: each made valid (_Rebuild) and run; the best is
+		// started from)
+		bool _ManyOrds( string sFile, ref int[] OrdB, ref int[] RotB, ref Res CurB ) {
+			int nLine = 0, nRun = 0, nBest = -1;
+			int[] anHist = new int[400];
+			HashSet<ulong> Seen = new HashSet<ulong>();
+			m_bDrift = true;
+			foreach( string sL in System.IO.File.ReadLines( sFile ) ) {
+				nLine++;
+				string[] as2 = sL.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				if( as2.Length != N ) continue;
+				int[] O = new int[N], R = new int[N], RO = new int[N];
+				for( int i = 0; i < N; i++ ) { string[] q = as2[i].Split( ':' ); O[i] = int.Parse( q[0] ); R[O[i]] = RotFix[O[i]] >= 0 ? RotFix[O[i]] : int.Parse( q[1] ); }
+				int[] New = _Rebuild( O, R, RO, new int[0] );
+				if( New == null || !_Valid( New, RO ) || !Seen.Add( _Hash( New ) ^ _Hash( RO ) ) ) continue;
+				Res x = _Eval( New, RO, false );
+				nRun++;
+				anHist[Math.Min( 399, x.Bad )]++;
+				int s = _DriftScore( x );
+				if( s > nBest ) { nBest = s; OrdB = New; RotB = RO; CurB = x; }
+				if( x.Solved ) break;
+			}
+			m_bDrift = false;
+			Console.WriteLine( "  manyords: {0} lines, {1} run; best {2}; by wrong round: {3}", nLine, nRun, CurB == null ? "-" : CurB.Solved ? "SOLVED" : CurB.Bad + "/" + CurB.Rounds, string.Join( " ", Enumerable.Range( 0, 400 ).Where( i => anHist[i] > 0 ).Select( i => i + ":" + anHist[i] ) ) );
+			if( CurB == null ) return false;
+			CurB = _Eval( OrdB, RotB, true );
+			int[] RotX = RotB;
+			Console.WriteLine( "  manyords: best order {0}", string.Join( " ", Array.ConvertAll( OrdB, id => id + ":" + RotX[id] ) ) );
+			return true;
+		}
+#endif
 		int[] _OldOrder( int[] RotOut, int nWay ) {
 			int[] RotB = null, Base = null;
 			if( nWay >= 2 ) { if( PosOf == null ) return null; int w = nWay / 2 - 1; Base = _SweepOrder( out RotB, (w & 1) == 0, (w & 2) != 0 ); }
@@ -2656,6 +2697,9 @@ namespace Unpasm {
 				Cur = _Eval( Ord, Rot, true );
 				First += " [start from the order without: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_MANYORDS" ) != null && m_bOld ) { int[] OrdM = null, RotM = null; Res CurM = null; if( _ManyOrds( Environment.GetEnvironmentVariable( "UNPASM_MANYORDS" ), ref OrdM, ref RotM, ref CurM ) ) { Ord = OrdM; Rot = RotM; Cur = CurM; } }
+#endif
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );

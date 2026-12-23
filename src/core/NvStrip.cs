@@ -776,6 +776,8 @@ namespace Unpasm {
 			if( Good == null ? R == null : !bAsked && _SumMiss == null ) _Olds[h] = new _Old { R = R == null ? null : R.Select( f => (int[])f.Clone() ).ToList(), Prefix = LastPrefix, Counts = _OldCounts().Select( ( n, i ) => n - an[i] ).ToArray() };
 			return R;
 		}
+		// (each face's collision triangle in a sibling mesh, for the list being solved: Decompile._SiblingInfo; null: none looked for)
+		public static Func<int[][]> SiblingInfo;
 		static bool s_bInvertOnly, s_bInvertReached, s_bInvertGood, s_bInvertColl;
 		public static bool CollRule = true, NoCollRule = true;
 		static Func<Func<int[], int[]>> s_MakeChain;
@@ -1045,6 +1047,7 @@ namespace Unpasm {
 					HashSet<string> SeenF = new HashSet<string>();
 					foreach( int[] f in StripFaces.Concat( ListFaces ) ) if( !SeenF.Add( string.Join( ",", f.OrderBy( i => i ) ) ) ) bDups = true;
 				}
+				int[][] aSib = aInfoAll == null && SiblingInfo != null ? SiblingInfo() : null;
 				for( int nPassD = 0; nPassD < (bDups ? 4 : 2); nPassD++ ) {
 					int nPass = nPassD & 1;
 					if( nPass == 0 && aInfoAll == null ) continue;
@@ -1052,11 +1055,25 @@ namespace Unpasm {
 					bool bGoodI;
 					string sNote;
 					StripInvert.WideNow = true;
+					StripInvert.AnnealOff = aSib != null;
 					List<int[]> RI;
 					try {
 						RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
 					} finally {
 						StripInvert.WideNow = false;
+						StripInvert.AnnealOff = false;
+					}
+					if( RI == null && nPassD == 1 && aSib != null ) {
+						// (no collision data of its own: a sibling mesh's for the same list (SiblingColl.cs))
+						string sSib;
+						StripInvert.WideNow = true;
+						try {
+							RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, aSib, InvertBudget, nSeed, Good, out bGoodI, out sSib );
+						} finally {
+							StripInvert.WideNow = false;
+						}
+						sNote += "; with a sibling's collision: " + sSib;
+						if( RI != null ) Decompile.SiblingSolved++;
 					}
 					StripInvert.DupOwn = false;
 					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;

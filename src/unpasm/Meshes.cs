@@ -104,6 +104,7 @@ namespace Unpasm {
 						Recipes.Add( Recipe );
 					}
 				}
+				Decompile.SiblingMaster = Master;
 				Func<string, ApeFile> Decompiled = sName => {
 					string sNoAid;
 					return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );

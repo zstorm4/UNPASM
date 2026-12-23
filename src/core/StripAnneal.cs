@@ -18,6 +18,7 @@ namespace Unpasm {
 
 	partial class StripInvert {
 		public static bool AnnealSearch = true;
+		public static bool AnnealOff;		// (set by StripOrder where a sibling's collision data is to be tried after this search)
 		public static int AnnealMaxFaces = 1000, AnnealRuns = 60000, AnnealStarts = 3, AnnealLists, AnnealSolved;
 		public static double AnnealHot = 1.2, AnnealCold = 0.12;
 		bool m_bAnneal;

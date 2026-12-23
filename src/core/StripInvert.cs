@@ -1651,7 +1651,7 @@ namespace Unpasm {
 			Prof.In( "inv" );
 #if LMTOOLS
 			// (lab: UNPASM_ANNEALONLY: the annealing alone)
-			bool bOnlyA = s_bAnnealOnly && WideNow && StartPref == null && StartOrd == null && !DupOwn;
+			bool bOnlyA = s_bAnnealOnly && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn;
 			if( bOnlyA ) nBudget = 1;
 #endif
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
@@ -1707,7 +1707,7 @@ namespace Unpasm {
 				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
 			}
 			// (still not: every round's wrongness added up and annealed: StripAnneal.cs)
-			if( R == null && AnnealSearch && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
+			if( R == null && AnnealSearch && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
 				int[] FOrd = FailOrd, FRot = FailRot;
 				StripInvert s5 = new StripInvert();
 				s5.m_bAnneal = true;

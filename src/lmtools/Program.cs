@@ -5367,6 +5367,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--slowfirst" && i + 1 < asArgs.Length ) { sSlowFirst = asArgs[++i]; continue; }		// (a times.tsv of an earlier run: the meshes in the order of the time they took, the longest first)...
 				if( asArgs[i] == "--nofastmoves" ) { StripInvert.FastMoves = false; continue; }		// (StripInvert: each move looked at whole: the same answers, slower)...
 				if( asArgs[i] == "--nofastrun" ) { StripOrder.FastRun = false; continue; }		// (every order judged through NvStrip, not by StripSim with its experiments kept: the same answers, slower)...
+				if( asArgs[i] == "--nosiblingcoll" ) { Decompile.SiblingColl = false; continue; }		// (a list with no collision data not searched with a sibling mesh's: SiblingColl.cs)...
 				if( asArgs[i] == "--noanneal" ) { StripInvert.AnnealSearch = false; continue; }		// (a list every search leaves not annealed: StripAnneal.cs)...
 				if( asArgs[i] == "--anneal" && i + 2 < asArgs.Length ) { StripInvert.AnnealRuns = int.Parse( asArgs[++i] ); StripInvert.AnnealStarts = int.Parse( asArgs[++i] ); continue; }		// (runs a start, starts)...
 				if( asArgs[i] == "--nomemoids" ) { StripSim.MemoIds = false; continue; }		// (StripSim: what a run without the faces' ids kept is not let go)...
@@ -5501,6 +5502,7 @@ namespace Unpasm {
 						Recipes.Add( Recipe );
 					}
 				}
+				Decompile.SiblingMaster = Master;
 				Func<string, ApeFile> Decompiled = sName => {
 					string sNoAid;
 					return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );
@@ -5655,7 +5657,7 @@ namespace Unpasm {
 			if( Environment.GetEnvironmentVariable( "UNPASM_VALIDCHECK" ) != null ) Console.WriteLine( "unpasm: windowed validity checks: {0}, against the whole check {1} differ (this process)", StripInvert.ValidInChecked, StripInvert.ValidInBad );
 			Console.WriteLine( "unpasm: lists solved without the collision data only, searched with it again from that order: {0} solved of {1}", StripOrder.HintSolved, StripOrder.HintTried );
 			Console.WriteLine( "unpasm: lists left with the collision data, searched again with two same faces' collision triangles exchanged: {0} solved in {1} searches", StripOrder.TwinCollSolved, StripOrder.TwinCollTried );
-			Console.WriteLine( "unpasm: lists still left, annealed: {0} solved of {1}", StripInvert.AnnealSolved, StripInvert.AnnealLists );
+			Console.WriteLine( "unpasm: lists still left, annealed: {0} solved of {1}; {2} solved with a sibling mesh's collision data", StripInvert.AnnealSolved, StripInvert.AnnealLists, Decompile.SiblingSolved );
 			Console.WriteLine( "unpasm: lists left by the searches, searched again furthest order first: {0} solved of {1} ({2} by the strips' first faces turned)", StripInvert.WideSolved, StripInvert.WideLists, StripInvert.WideTurns );
 			Console.WriteLine( "unpasm: short moves judged by the stripper: {0} lists solved of {1} tried ({2} steps, {3} pairs)", StripInvert.ShortSolved, StripInvert.ShortClimbs, StripInvert.ShortClimbSteps, StripInvert.ShortPairs );
 			Console.WriteLine( "unpasm: lists with two same faces left by the search, searched again with their collision triangles exchanged where a round is wrong: {0} solved of {1} ({2} exchanges kept)", StripInvert.TwinSolved, StripInvert.TwinLists, StripInvert.TwinRelabels );

@@ -81,6 +81,10 @@ namespace Unpasm {
 			asArgs = asArgs.Where( x => x != "-direct" ).ToArray();
 			int nSearch = Array.IndexOf( asArgs, "-search" ), nMax = nSearch > 0 ? int.Parse( asArgs[nSearch + 1] ) : 0;
 			if( nSearch > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nSearch && i != nSearch + 1 ).ToArray();
+			// (-novols <n,n,...>: the volumes the search leaves alone, those where lmpack found a chart moved)
+			int nNo = Array.IndexOf( asArgs, "-novols" );
+			HashSet<int> No = nNo > 0 ? new HashSet<int>( asArgs[nNo + 1].Split( new[] { ',' }, StringSplitOptions.RemoveEmptyEntries ).Select( int.Parse ) ) : null;
+			if( nNo > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nNo && i != nNo + 1 ).ToArray();
 			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x != "-v" ), StringComparer.OrdinalIgnoreCase );
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
@@ -92,7 +96,7 @@ namespace Unpasm {
 					if( bCast ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Forecast( f, w ) ); continue; }
 					if( sOut != null ) {
 						if( bDirect ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Direct( f, w ) );
-						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, null ) );
+						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No ) );
 						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w ) );
 						File.WriteAllBytes( Path.Combine( sOut, e.Base.ToLowerInvariant() + ".wld" ), f.Write() );
 						continue;

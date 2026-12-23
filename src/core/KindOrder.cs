@@ -18,7 +18,7 @@ namespace Unpasm {
 	static class KindOrder {
 		public static bool s_bSay = false;		// (the kinds parted, told)
 		// A source material: its segment (volume), the compiled material most of its triangles are in (-1: undrawn)...
-		public class Mat { public int Seg, Idx, Vol, Compiled; public ApeMaterial M; public string Kind; public string Tex, Name; public int Id, No; public ApeSegment Sg; }
+		public class Mat { public int Seg, Idx, Vol, Compiled; public ApeMaterial M; public string Kind; public string Tex, Name; public int Id, No; public ApeSegment Sg; public bool Later; }
 
 		// Every source material with its compiled one.  The kind is pasm's (LmData._KindKey), with the automatic layer IDs
 		// the compiled material has: two materials with other IDs were never one kind...
@@ -61,7 +61,10 @@ namespace Unpasm {
 		// place of one among the volume's materials: after the last material whose vertices start before its own in its buffer,
 		// and, where it starts the buffer, after the start of the buffer before and before the start of the next...
 		static List<Mat> _Sequence( List<Mat> Vol, XbMesh Mesh ) {
-			var Seq = Vol.Where( a => a.Compiled >= 0 ).OrderBy( a => a.Compiled ).ToList();
+			var Seq = Vol.Where( a => a.Compiled >= 0 ).OrderBy( a => a.Compiled ).ThenBy( a => a.Idx ).ToList();
+			// (several kinds can compile to one material, one that differs in its collision setting or lightmap flags alone: it stands where
+			// the first of them was made, and says of the others only that they came later: Journey 1 volume 46, tile05 with another between)
+			for( int i = 1; i < Seq.Count; i++ ) Seq[i].Later = Seq[i].Compiled == Seq[i - 1].Compiled;
 			var Undrawn = Vol.Where( a => a.Compiled < 0 ).ToList();
 			if( Undrawn.Count == 0 || Seq.Count == 0 ) return Seq;
 			var Drawn = new HashSet<long>();
@@ -206,7 +209,7 @@ namespace Unpasm {
 			foreach( var q in Seqs ) foreach( Mat a in q ) if( !Num.ContainsKey( a.Name ) ) { Num[a.Name] = Names.Count; Names.Add( a.Name ); }
 			// (the drawn ones first: their order is retail's own.  An undrawn one's place is read from the vertex buffers, which bound it;
 			// it is put between its neighbours in each volume, and where that fits no order it is another kind there)
-			var Drawn = Seqs.Select( q => q.Where( a => a.Compiled >= 0 ).ToList() ).ToList();
+			var Drawn = Seqs.Select( q => q.Where( a => a.Compiled >= 0 && !a.Later ).ToList() ).ToList();
 			var Nums = Drawn.Select( q => q.Select( a => Num[a.Name] ).ToArray() ).ToList();
 			var Base = Enumerable.Range( 0, Names.Count ).ToList();
 			// (the automatic IDs count the world's kinds as they are linked: in each group AddMatToSeg makes, a lower ID was made earlier)
@@ -221,9 +224,19 @@ namespace Unpasm {
 			int nParted = Base.Count - Names.Count, nUndrawn = 0;
 			var Copies = new Dictionary<int, List<int>>();
 			foreach( var q in Seqs ) for( int i = 0; i < q.Count; i++ ) {
-				if( q[i].Compiled >= 0 ) continue;
+				if( q[i].Compiled >= 0 && !q[i].Later ) continue;
 				int k = Num[q[i].Name]; List<int> C; if( !Copies.TryGetValue( k, out C ) ) Copies[k] = C = new List<int> { k };
-				Mat Before = q.Take( i ).LastOrDefault( x => x.Compiled >= 0 ), After = q.Skip( i + 1 ).FirstOrDefault( x => x.Compiled >= 0 );
+				Mat Before = q.Take( i ).LastOrDefault( x => x.Compiled >= 0 && !x.Later ), After = q.Skip( i + 1 ).FirstOrDefault( x => x.Compiled >= 0 && !x.Later );
+				if( q[i].Later ) {
+					// (a later one: where the source's own order has it, if the world's order lets it, else anywhere after the first)
+					Mat First1 = Before, Prev = q.Where( x => x.Compiled >= First1.Compiled && !x.Later && x.Idx < q[i].Idx ).OrderBy( x => x.Idx ).LastOrDefault(), Next = q.Where( x => x.Compiled > First1.Compiled && !x.Later && x.Idx > q[i].Idx ).OrderBy( x => x.Idx ).FirstOrDefault();
+					if( Next != null && Prev != null && Next.Compiled > Prev.Compiled ) {
+						Nums.Add( new[] { First1.No, k } ); if( Prev != First1 ) Nums.Add( new[] { Prev.No, k } ); Nums.Add( new[] { k, Next.No } );
+						if( _Circles( Nums, Base.Count, null ) == 0 ) { q[i].No = k; continue; }
+						Nums.RemoveRange( Nums.Count - (Prev != First1 ? 3 : 2), Prev != First1 ? 3 : 2 );
+					}
+					After = null;
+				}
 				for( int c = 0; ; c++ ) {
 					bool bNew = c == C.Count;
 					if( bNew ) { C.Add( Base.Count ); Base.Add( k ); nUndrawn++; }
@@ -312,12 +325,13 @@ namespace Unpasm {
 				var In = g.GroupBy( a => KindOf[a.M] ).ToDictionary( x => x.Key, x => x.ToList() );
 				var Seq = new List<ApeMaterial>();
 				foreach( ApeMaterial m in Made ) if( In.ContainsKey( m ) ) _Link( Seq, m );
-				var Got = Seq.SelectMany( m => In[m].Where( a => a.Compiled >= 0 ).Select( a => a.Compiled ).Distinct() ).ToList();
+				var Got = Seq.SelectMany( m => In[m].Where( a => a.Compiled >= 0 ).Select( a => a.Compiled ) ).Distinct().ToList();
 				XbVisVolume Vis = w.Volumes.FirstOrDefault( x => x.WorldGeo == g.Key );
 				if( Vis != null && Seq.Count > 0 ) LastKind.Add( Tuple.Create( Vis.Key, World.IndexOf( Seq[Seq.Count - 1] ) ) );
 				nVols++;
 				bool bGood = true;
 				for( int i = 1; i < Got.Count; i++ ) if( Got[i] < Got[i - 1] ) bGood = false;
+				if( s_bSay ) Console.WriteLine( "  walk {0}: {1}", In.Values.First()[0].Sg.Name, string.Join( " ", Seq.Select( m => string.Join( "+", In[m].Select( a => a.Compiled + ((a.M.Flags & 0x84) != 0 ? "u" : "") ) ) + ":" + In[m][0].Tex ) ) );
 				if( bGood ) nGood++;
 				else if( s_bSay ) Console.WriteLine( "  vol {0}: {1}", g.Key, string.Join( " ", Got ) );
 				foreach( Mat a in g ) if( a.Id >= 0 ) { nIds++; int n; if( Id.TryGetValue( KindOf[a.M], out n ) && n == a.Id ) nIdGood++; }

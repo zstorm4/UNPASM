@@ -2495,7 +2495,7 @@ namespace Unpasm {
 							foreach( int[] x in Inf ) if( x != null && !PacketNo.ContainsKey( x[0] ) ) PacketNo[x[0]] = PacketNo.Count;
 							string sColl = string.Join( " ", Inf.Select( x => x == null ? "-" : PacketNo[x[0]] + "." + Inf.Count( y => y != null && y[0] == x[0] && y[1] < x[1] ) + ":" + x[2] ) );
 							Func<string, string> Hash = t => { using( var md = System.Security.Cryptography.MD5.Create() ) return BitConverter.ToString( md.ComputeHash( System.Text.Encoding.ASCII.GetBytes( t ) ) ).Replace( "-", "" ).Substring( 0, 16 ); };
-							Console.WriteLine( "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}", sName, c.Seg, c.LOD, c.ListStart, T.Count, c.ListTriCount, c.StripCount, nColl, sStatus, Hash( sFaces ), Hash( sFaces + "#" + sColl ) );
+							Console.WriteLine( "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}\t{11}", sName, c.Seg, c.LOD, c.ListStart, T.Count, c.ListTriCount, c.StripCount, nColl, sStatus, Hash( sFaces ), Hash( sFaces + "#" + sColl ), Hash( Decompile.ShapeKey( T, c ) ) );
 						}
 					}
 					return 0;
@@ -5301,6 +5301,10 @@ namespace Unpasm {
 				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)
 				if( asArgs[i] == "--notwinrelabel" ) { StripInvert.TwinRelabel = false; continue; }		// (StripInvert: two same faces' collision triangles not exchanged where a round is wrong)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)
+				if( asArgs[i] == "--nodrift" ) { StripInvert.Drift = false; continue; }		// (a list left by the search not searched by many cheap runs)
+				if( asArgs[i] == "--nooldfirst" ) { StripInvert.OldFirst = false; continue; }		// (a list left by the search not searched with its faces on an earlier list's vertices first, by number)
+				if( asArgs[i] == "--nosibstart" ) { StripInvert.SibStart = false; continue; }		// (a list left by the search not searched from the order of a solved list that has some of its faces)
+				if( asArgs[i] == "--noshapecarry" ) { Decompile.ShapeCarry = false; continue; }		// (a list left by the search not given the order a list of the same shape was solved with)
 				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)

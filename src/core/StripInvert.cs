@@ -697,6 +697,16 @@ namespace Unpasm {
 						foreach( ushort id in W.F ) if( id != 0xffff ) R.StrRound[id] = nRound;
 					}
 					if( !_Cons( W, Ord, InTemp, true ) ) {
+						if( m_bDrift ) {
+							// (Drift's slope: the experiments that stand in the way of the round's best right one, or none right at all)
+							float fCons = -1;
+							int nAt = -1, nOff = 0;
+							List<SExp> E = Sim.RoundOf;
+							bool[] ab = new bool[E.Count];
+							for( int i = 0; i < E.Count; i++ ) { ab[i] = E[i] != W && _Cons( E[i], Ord, InTemp, false ); if( ab[i] && E[i].Val > fCons ) { fCons = E[i].Val; nAt = i; } }
+							for( int i = 0; i < E.Count; i++ ) if( !ab[i] && (E[i].Val > fCons || (E[i].Val == fCons && i < nAt)) ) nOff++;
+							R.Off = nAt < 0 ? 1000 : nOff;
+						}
 						R.Bad = nRound; R.Rounds = nRound + 1;
 						if( m_bOff ) {
 							// (each reset face's best experiment, the first of the most: right or not)
@@ -1619,7 +1629,7 @@ namespace Unpasm {
 		// one asked about, as the passes over a mesh ask again with other sums; --nolistmemo: not)
 		class _None { public string Note; public int[] FOrd, FRot, Counts; }
 		static Dictionary<ulong, _None> _Nones = new Dictionary<ulong, _None>();
-		public static void NoneClear() { _Nones.Clear(); }
+		public static void NoneClear() { _Nones.Clear(); _SibKeep.Clear(); }
 		static ulong _HashOf( ulong h, int[] a ) { if( a == null ) return (h ^ 0x51) * 1099511628211UL; foreach( int v in a ) { h = (h ^ (uint)v) * 0x9E3779B97F4A7C15UL; h ^= h >> 31; } return (h ^ (uint)a.Length) * 1099511628211UL; }
 		public static ulong HashList( ulong h, IEnumerable<int[]> L ) { foreach( int[] a in L ) h = _HashOf( h, a ); return h ^ (h >> 29); }
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
@@ -1723,6 +1733,274 @@ namespace Unpasm {
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
 			return R;
+		}
+
+		// The orders of lists that draw some of this list's faces too (SibStart, --nosibstart): a mesh's LODs are cut from one art mesh, and
+		// the faces two of them share stand much in one order.  Each: by face, its place in the other list's solved order or -1, and the
+		// corner it went in from there.  A list all else leaves is searched with the wide moves from them: its faces that bring no vertex in,
+		// whose places nothing else tells, put where the other list has them, or all it shares put in that list's order...
+		public static bool SibStart = true;
+		public static List<int[][]> Sibs;
+		public static int SibTried, SibSolved;
+		int[][] m_aSib;
+		// (what these searches found for a list, kept while the mesh is worked on, as the passes over a mesh ask again with other sums: the
+		// order, gone on from the next time, or none)
+		class _SibKept { public string Note; public int[] Ord, Rot; }
+		static Dictionary<ulong, _SibKept> _SibKeep = new Dictionary<ulong, _SibKept>();
+		public static List<int[]> SolveSib( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			ulong h = HashList( HashList( HashList( 29, ListFaces ) * 31, StripFaces ) * 31, TargetStrips );
+			h = _HashOf( h, new[] { nLo, aInfo == null ? 0 : 1, nBudget, nSeed, SibStart && Sibs != null ? Sibs.Count : 0 } );
+			if( aInfo != null ) h = HashList( h, aInfo );
+			_SibKept x;
+			List<int[]> R;
+			if( _SibKeep.TryGetValue( h, out x ) ) {
+				bGood = false;
+				sNote = x.Note;
+				if( x.Ord == null ) return null;
+				StripInvert s = new StripInvert();
+				StartOrd = (int[])x.Ord.Clone(); StartRot = (int[])x.Rot.Clone();
+				try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+				sNote = "from the order kept: " + s.Note;
+				return R;
+			}
+#if LMTOOLS
+			// (UNPASM_ORDDIR=<folder>: an order found elsewhere, "v,v,v v,v,v ..." in the VB's numbers, in a file of its own (*.ord): the one
+			// that has just this list's faces is started from, and judged as any other)
+			if( Environment.GetEnvironmentVariable( "UNPASM_ORDDIR" ) != null ) foreach( string sF in System.IO.Directory.GetFiles( Environment.GetEnvironmentVariable( "UNPASM_ORDDIR" ), "*.ord" ).OrderBy( f => f, StringComparer.Ordinal ) ) {
+				List<int[]> FA = ListFaces.Concat( StripFaces ).ToList(), OF = System.IO.File.ReadAllText( sF ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries ).Select( q => q.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+				if( OF.Count != FA.Count ) continue;
+				int[] OrdF = new int[FA.Count], RotF = new int[FA.Count];
+				bool[] ab = new bool[FA.Count];
+				bool bAll = true;
+				for( int i = 0; i < OF.Count && bAll; i++ ) {
+					int[] q = OF[i];
+					int nId = -1;
+					for( int id = 0; id < FA.Count && nId < 0; id++ ) for( int r = 0; r < 3; r++ ) if( !ab[id] && FA[id][r] == q[0] && FA[id][(r + 1) % 3] == q[1] && FA[id][(r + 2) % 3] == q[2] ) { nId = id; RotF[id] = r; break; }
+					if( nId < 0 ) { bAll = false; break; }
+					ab[nId] = true; OrdF[i] = nId;
+				}
+				if( !bAll ) continue;
+				StripInvert s = new StripInvert();
+				StartOrd = OrdF; StartRot = RotF;
+				try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+				Console.WriteLine( "  orddir: {0} ({1} faces, {2}): {3}: {4}", System.IO.Path.GetFileName( sF ), FA.Count, aInfo == null ? "without collision" : "with collision", R == null ? "NOT right" : "right", s.Note );
+				if( R == null && Drift ) {
+					// (not right as it stands: Drift from it)
+					s = new StripInvert();
+					s.m_bDrift = true;
+					StartOrd = (int[])OrdF.Clone(); StartRot = (int[])RotF.Clone();
+					try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+					Console.WriteLine( "  orddir: drift from it: {0}: {1}", R == null ? "NOT right" : "right", s.Note );
+				}
+				if( R == null ) continue;
+				if( Environment.GetEnvironmentVariable( "UNPASM_ORDOUT" ) != null ) System.IO.File.WriteAllText( Environment.GetEnvironmentVariable( "UNPASM_ORDOUT" ), string.Join( " ", R.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) );
+				sNote = "from " + System.IO.Path.GetFileName( sF ) + ": " + s.Note;
+				_SibKeep[h] = new _SibKept { Note = sNote, Ord = (int[])LastOrd.Clone(), Rot = (int[])LastRot.Clone() };
+				return R;
+			}
+#endif
+			R = _SolveSibAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote );
+			_SibKeep[h] = new _SibKept { Note = sNote, Ord = R == null ? null : (int[])LastOrd.Clone(), Rot = R == null ? null : (int[])LastRot.Clone() };
+			return R;
+		}
+		static List<int[]> _SolveSibAll( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			bGood = false;
+			sNote = "";
+			int[] FOrd = FailOrd, FRot = FailRot;
+			if( OldFirst && ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) {
+				StripInvert s = new StripInvert();
+				s.m_bOld = true;
+				s.m_bWide = true;
+				OldTried++;
+				List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote += " [old vertices' faces by number: " + s.Note + "]";
+				if( R != null ) { OldSolved++; return R; }
+			}
+			if( Drift && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
+				for( int nW = 0; nW < 2; nW++ ) {
+					StripInvert s = new StripInvert();
+					s.m_bDrift = true;
+					s.m_bOld = nW == 1;
+					if( nW == 1 && !ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) break;
+					DriftTried++;
+					List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+					sNote += " [drift: " + s.Note + "]";
+					if( R != null ) { DriftSolved++; return R; }
+				}
+			}
+			if( SibStart && Sibs != null ) foreach( int[][] S in Sibs ) {
+				StripInvert s = new StripInvert();
+				s.m_aSib = S;
+				s.m_bWide = true;
+				SibTried++;
+				List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote += " [from a list with " + S[0].Count( r => r >= 0 ) + " of its faces: " + s.Note + "]";
+				if( R != null ) { SibSolved++; return R; }
+			}
+			FailOrd = FOrd; FailRot = FRot;
+			return null;
+		}
+		// The search by many cheap runs (Drift, --nodrift): what the other searches leave wants several moves none of which gets the order
+		// further by itself, and they take only moves that do or that the tables like.  Here any move is run: a face, a stretch of the
+		// order or all the faces that hang together put elsewhere, or a face with no collision corner turned; one that loses nothing is
+		// always kept (so the order drifts between its equals), one that loses rounds now and then.  Counts only, its own seed...
+		public static bool Drift = true;
+		public static long DriftFaces = 60000000;		// (faces run since the last gain at most: 900,000 runs of a list of 67 faces; DriftMore times that in all)
+		public static int DriftMore = 6, DriftBack = 20000;
+		static readonly double[] s_afDrift = { 2.0, 1.2, 0.7, 0.4 };		// (how readily a loss is kept: another each time it goes back to the furthest)
+		public static int DriftTried, DriftSolved;
+		bool m_bDrift;
+		static int _DriftScore( Res R ) { return R.Solved ? int.MaxValue : R.Bad > R.Rounds ? (R.Rounds + 1) * 4 + R.Sub : R.Bad * 4 + (R.Off < 0 || R.Off >= 1000 ? 0 : R.Off == 1 ? 3 : R.Off <= 3 ? 2 : 1); }
+		bool _Drift( ref int[] Ord, ref int[] Rot, ref Res Cur, int nSeed, out int nRuns ) {
+			Random Rnd = new Random( nSeed ^ 0x2f6e2b1 );
+			long nMax = DriftFaces / N;
+#if LMTOOLS
+			long nX;
+			if( long.TryParse( Environment.GetEnvironmentVariable( "UNPASM_DRIFTFACES" ), out nX ) ) nMax = nX / N;
+#endif
+			// (the faces that hang together over shared vertices)
+			int[] Up = Enumerable.Range( 0, N ).ToArray();
+			Func<int, int> Top = i => { while( Up[i] != i ) i = Up[i] = Up[Up[i]]; return i; };
+			Dictionary<int, int> By = new Dictionary<int, int>();
+			for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { int q; if( By.TryGetValue( v, out q ) ) Up[Top( id )] = Top( q ); else By[v] = id; }
+			int[] Comp = Enumerable.Range( 0, N ).Select( id => Top( id ) ).ToArray();
+			int[] Free = Enumerable.Range( NList, N - NList ).Where( id => RotFix[id] < 0 ).ToArray();
+			int[] O = Ord, R = Rot, BestO = Ord, BestR = Rot;
+			int s = _DriftScore( Cur ), nBest = s;
+			Res BestRes = Cur;
+			int[] New = new int[N], Pick = new int[N], Rest = new int[N];
+			long nSince = 0;
+			nRuns = 0;
+			int nCycle = 0;
+			for( long n = 0; n < nMax * DriftMore * 4 && nSince < nMax && nRuns < nMax * DriftMore; n++ ) {
+				int[] RT = R;
+				int nKind = Rnd.Next( 100 );
+				if( Free.Length > 0 && nKind < 15 ) {
+					RT = (int[])R.Clone();
+					int id = Free[Rnd.Next( Free.Length )];
+					RT[id] = (RT[id] + 1 + Rnd.Next( 2 )) % 3;
+					Array.Copy( O, New, N );
+				} else {
+					int a = Rnd.Next( N ), nP = 0, nR = 0, nTo;
+					if( nKind < 45 ) {
+						int c = Comp[O[a]];
+						for( int i = 0; i < N; i++ ) if( Comp[O[i]] == c ) Pick[nP++] = O[i]; else Rest[nR++] = O[i];
+						if( nR == 0 ) continue;
+					} else {
+						int nLen = nKind < 75 ? 1 : 2 + Rnd.Next( 1 + Rnd.Next( Math.Max( 1, Math.Min( N / 3, 24 ) ) ) );
+						if( a + nLen > N ) nLen = N - a;
+						if( nLen == N ) continue;
+						for( int i = 0; i < N; i++ ) if( i >= a && i < a + nLen ) Pick[nP++] = O[i]; else Rest[nR++] = O[i];
+					}
+					if( nP > 1 && Rnd.Next( 12 ) == 0 ) Array.Reverse( Pick, 0, nP );
+					nTo = Rnd.Next( 3 ) == 0 ? Math.Max( 0, Math.Min( nR, a + Rnd.Next( -6, 7 ) ) ) : Rnd.Next( nR + 1 );
+					Array.Copy( Rest, 0, New, 0, nTo ); Array.Copy( Pick, 0, New, nTo, nP ); Array.Copy( Rest, nTo, New, nTo + nP, nR - nTo );
+				}
+				int[] RotN = new int[N], OrdN = _Rebuild( New, RT, RotN, new int[0] );
+				if( OrdN == null || (RT == R && OrdN.SequenceEqual( O )) || !_Valid( OrdN, RotN ) ) continue;
+				Res Rn = _Eval( OrdN, RotN, false );
+				nRuns++; nSince++;
+				int sN = _DriftScore( Rn );
+				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / s_afDrift[nCycle & 3] ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
+				if( sN > nBest ) { nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
+				if( Rn.Solved ) break;
+				// (long without a gain: back to the furthest)
+				if( nSince > 0 && nSince % DriftBack == 0 ) { nCycle++; O = BestO; R = BestR; s = nBest; }
+			}
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   drift: {0} runs, to round {1} of {2}{3}", nRuns, BestRes.Bad, BestRes.Rounds, BestRes.Solved ? ": solved" : "" );
+#endif
+			if( nBest <= _DriftScore( Cur ) ) return false;
+			Ord = BestO; Rot = BestR; Cur = _Eval( Ord, Rot, true );
+			return true;
+		}
+
+		// First orders for a list that draws faces on vertices an earlier list brought in (OldFirst, --nooldfirst; a mesh's later LODs): such a
+		// face brings nothing in, so the first uses do not place it.  In the art they stand first, by their vertices' numbers: godt_statue
+		// 1864's quads come out of the stripper as 236-292, 941-1028 ... 214-234, the input from the first reset point's place on and
+		// round, as in the mesh's first list.  Before (or behind) the rest in the runs' order or a sweep's...
+		public static bool OldFirst = true;
+		public static int OldTried, OldSolved;
+		bool m_bOld;
+#if LMTOOLS
+		// (UNPASM_MANYORDS=<file>: orders by the compiled faces' places, "id:turn id:turn ..." a line: each made valid (_Rebuild) and run; the best is
+		// started from)
+		bool _ManyOrds( string sFile, ref int[] OrdB, ref int[] RotB, ref Res CurB ) {
+			int nLine = 0, nRun = 0, nBest = -1;
+			int[] anHist = new int[400];
+			HashSet<ulong> Seen = new HashSet<ulong>();
+			m_bDrift = true;
+			foreach( string sL in System.IO.File.ReadLines( sFile ) ) {
+				nLine++;
+				string[] as2 = sL.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				if( as2.Length != N ) continue;
+				int[] O = new int[N], R = new int[N], RO = new int[N];
+				for( int i = 0; i < N; i++ ) { string[] q = as2[i].Split( ':' ); O[i] = int.Parse( q[0] ); R[O[i]] = RotFix[O[i]] >= 0 ? RotFix[O[i]] : int.Parse( q[1] ); }
+				int[] New = _Rebuild( O, R, RO, new int[0] );
+				if( New == null || !_Valid( New, RO ) || !Seen.Add( _Hash( New ) ^ _Hash( RO ) ) ) continue;
+				Res x = _Eval( New, RO, false );
+				nRun++;
+				anHist[Math.Min( 399, x.Bad )]++;
+				int s = _DriftScore( x );
+				if( s > nBest ) { nBest = s; OrdB = New; RotB = RO; CurB = x; }
+				if( x.Solved ) break;
+			}
+			m_bDrift = false;
+			Console.WriteLine( "  manyords: {0} lines, {1} run; best {2}; by wrong round: {3}", nLine, nRun, CurB == null ? "-" : CurB.Solved ? "SOLVED" : CurB.Bad + "/" + CurB.Rounds, string.Join( " ", Enumerable.Range( 0, 400 ).Where( i => anHist[i] > 0 ).Select( i => i + ":" + anHist[i] ) ) );
+			if( CurB == null ) return false;
+			CurB = _Eval( OrdB, RotB, true );
+			int[] RotX = RotB;
+			Console.WriteLine( "  manyords: best order {0}", string.Join( " ", Array.ConvertAll( OrdB, id => id + ":" + RotX[id] ) ) );
+			return true;
+		}
+#endif
+		int[] _OldOrder( int[] RotOut, int nWay ) {
+			int[] RotB = null, Base = null;
+			if( nWay >= 2 ) { if( PosOf == null ) return null; int w = nWay / 2 - 1; Base = _SweepOrder( out RotB, (w & 1) == 0, (w & 2) != 0 ); }
+			else for( int nPolicy = 0; nPolicy <= 4 && Base == null; nPolicy++ ) {
+				RotB = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				Base = nPolicy == 4 ? _FirstOrder( RotB, true ) : _RunOrder( RotB, nPolicy );
+				if( Base != null && !_Valid( Base, RotB ) ) Base = null;
+			}
+			if( Base == null ) return null;
+			int[] Old = Base.Where( id => F0[id].Max() < Lo ).OrderBy( id => F0[id].Min() ).ToArray(), New = Base.Where( id => F0[id].Max() >= Lo ).ToArray();
+			if( Old.Length == 0 || New.Length == 0 ) return null;
+			return _Rebuild( ((nWay & 1) == 0 ? Old.Concat( New ) : New.Concat( Old )).ToArray(), RotB, RotOut, new int[0] );
+		}
+		int[] _SibOrder( int[] RotOut, bool bAll ) {
+			int[] Rot0 = null, Base = null;
+			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
+				Rot0 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				Base = nPolicy == 4 ? _FirstOrder( Rot0, true ) : _RunOrder( Rot0, nPolicy );
+				if( Base != null && _Valid( Base, Rot0 ) ) break;
+				Base = null;
+			}
+			if( Base == null ) return null;
+			_Intro( Base );
+			bool[] abMove = new bool[N];
+			for( int i = 0; i < N; i++ ) abMove[Base[i]] = m_aSib[0][Base[i]] >= 0 && (bAll || _IntroN[Base[i]] == 0);
+			// (each shared face after the one before it in the other list's order; the others stay behind the face they stood behind)
+			int[] Shared = Enumerable.Range( 0, N ).Where( id => m_aSib[0][id] >= 0 ).OrderBy( id => m_aSib[0][id] ).ToArray();
+			List<int>[] After = new List<int>[N + 1];
+			for( int i = 0; i <= N; i++ ) After[i] = new List<int>();
+			int nWas = N;
+			foreach( int id in Shared ) { if( abMove[id] ) After[nWas].Add( id ); nWas = id; }
+			int nPrev = N;
+			foreach( int id in Base ) if( !abMove[id] ) { After[nPrev].Add( id ); nPrev = id; }
+			List<int> Pref = new List<int>();
+			Stack<int> Todo = new Stack<int>();
+			foreach( int id in Enumerable.Reverse( After[N] ) ) Todo.Push( id );
+			// (a face's shared followers right behind it, then the rest of the base)
+			while( Todo.Count > 0 ) {
+				int id = Todo.Pop();
+				Pref.Add( id );
+				foreach( int q in After[id].Where( q => !abMove[q] ) ) Todo.Push( q );
+				foreach( int q in After[id].Where( q => abMove[q] ) ) Todo.Push( q );
+			}
+			if( Pref.Count != N ) return null;
+			int[] RotIn = new int[N];
+			for( int id = 0; id < N; id++ ) RotIn[id] = RotFix[id] >= 0 ? RotFix[id] : m_aSib[1][id] >= 0 ? m_aSib[1][id] : Rot0[id];
+			return _Rebuild( Pref.ToArray(), RotIn, RotOut, new int[0] );
 		}
 
 		// The strips' first faces turned (WideSearch): where every round is right and the strips come out in another order, and
@@ -2596,10 +2874,19 @@ namespace Unpasm {
 			int[] Ord = null;
 			Res Cur = null;
 			string sFirst = "";
-			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
+			for( int nPolicy = 0; nPolicy <= (m_bOld ? 9 : 4); nPolicy++ ) {
 				int[] RotP = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
 				int[] OrdP;
-				if( m_bSweepStart ) {
+				if( m_aSib != null && nPolicy < 2 ) {
+					RotP = new int[N];
+					OrdP = _SibOrder( RotP, nPolicy == 1 );
+					if( OrdP == null || !_Valid( OrdP, RotP ) ) { sFirst += " -"; continue; }
+				} else if( m_aSib != null ) break;
+				else if( m_bOld ) {
+					RotP = new int[N];
+					OrdP = _OldOrder( RotP, nPolicy );
+				}
+				else if( m_bSweepStart ) {
 					if( nPolicy == 4 ) break;
 					OrdP = _SweepOrder( out RotP, (nPolicy & 1) == 0, (nPolicy & 2) != 0 );
 				} else OrdP = nPolicy == 4 ? _FirstOrder( RotP, true ) : _RunOrder( RotP, nPolicy );
@@ -2608,7 +2895,7 @@ namespace Unpasm {
 				sFirst += " " + (RP.Solved ? "ok" : RP.Bad + "/" + RP.Rounds);
 				if( RP.Solved && Good != null && Good( _Out( OrdP, RotP ) ) ) { Cur = RP; Ord = OrdP; Rot = RotP; sFirst += "+"; break; }
 				if( Cur == null || RP.Better( Cur ) ) { Cur = RP; Ord = OrdP; Rot = RotP; }
-				if( aInfo == null && nPolicy == 0 && !m_bSweepStart ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
+				if( aInfo == null && nPolicy == 0 && !m_bSweepStart && m_aSib == null && !m_bOld ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
 			}
 			// A small list: every order that keeps the packets' orders and the first uses, run.  Few of them give the compiled
 			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is
@@ -2731,6 +3018,9 @@ namespace Unpasm {
 				Cur = _Eval( Ord, Rot, true );
 				First += " [start from the order without: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_MANYORDS" ) != null && m_bOld ) { int[] OrdM = null, RotM = null; Res CurM = null; if( _ManyOrds( Environment.GetEnvironmentVariable( "UNPASM_MANYORDS" ), ref OrdM, ref RotM, ref CurM ) ) { Ord = OrdM; Rot = RotM; Cur = CurM; } }
+#endif
 			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
 			HashSet<ulong> Seen = new HashSet<ulong>();
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
@@ -2743,6 +3033,16 @@ namespace Unpasm {
 			if( m_bAnneal && !Cur.Solved ) First += _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
 			if( m_bWide && !Cur.Solved && !s_bForceFirst ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+			}
+			if( m_bDrift && !Cur.Solved ) {
+				int nD;
+				System.Diagnostics.Stopwatch WD = System.Diagnostics.Stopwatch.StartNew();
+				_Drift( ref Ord, ref Rot, ref Cur, nSeed, out nD );
+				First += " [drift, " + nD + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) Console.WriteLine( "  drift: {0} faces, {1} runs in {2} ms: {3}", N, nD, WD.ElapsedMilliseconds, Cur.Solved ? "solved" : Cur.Bad + "/" + Cur.Rounds );
+#endif
+				if( !Cur.Solved && !(Cur.Bad > Cur.Rounds) ) { Note = "left (first orders" + First + ")"; return null; }
 			}
 			// (agent 8, lab: where the beam does not solve it, the short moves from the same first order; taken only where they solve it,
 			// so the searches after this one go on as they did)

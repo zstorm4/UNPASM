@@ -1048,10 +1048,15 @@ namespace Unpasm {
 					foreach( int[] f in StripFaces.Concat( ListFaces ) ) if( !SeenF.Add( string.Join( ",", f.OrderBy( i => i ) ) ) ) bDups = true;
 				}
 				int[][] aSib = aInfoAll == null && SiblingInfo != null ? SiblingInfo() : null;
-				for( int nPassD = 0; nPassD < (bDups ? 4 : 2); nPassD++ ) {
+				// (...and last, for a list all of those leave, OldFirst, Drift and SibStart, with the collision data, then without: a list
+				// solved before is solved as before)
+				int nMain = bDups ? 4 : 2;
+				bool bMore = StripInvert.OldFirst || StripInvert.Drift || (StripInvert.SibStart && StripInvert.Sibs != null);
+				for( int nPassD = 0; nPassD < nMain + (bMore ? 2 : 0); nPassD++ ) {
 					int nPass = nPassD & 1;
+					bool bExtra = nPassD >= nMain;
 					if( nPass == 0 && aInfoAll == null ) continue;
-					StripInvert.DupOwn = nPassD >= 2;
+					StripInvert.DupOwn = nPassD >= 2 && !bExtra;
 					bool bGoodI;
 					string sNote;
 					StripInvert.WideNow = true;
@@ -1069,7 +1074,8 @@ namespace Unpasm {
 							Environment.Exit( 0 );
 						}
 #endif
-						RI = StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
+						RI = bExtra ? StripInvert.SolveSib( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote )
+							: StripInvert.Solve( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sNote );
 					} finally {
 						StripInvert.WideNow = false;
 						StripInvert.AnnealOff = false;
@@ -1087,7 +1093,7 @@ namespace Unpasm {
 						if( RI != null ) Decompile.SiblingSolved++;
 					}
 					StripInvert.DupOwn = false;
-					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
+					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (bExtra ? "all else left it, " : nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
 					if( RI == null && nPassD == 0 && LateStart ) {
 						string sLate;
 						Prof.In( "latestart" );
@@ -1148,7 +1154,7 @@ namespace Unpasm {
 					}
 #endif
 					if( RI == null ) continue;
-					if( nPassD >= 2 ) {
+					if( nPassD >= 2 && !bExtra ) {
 						// (this file's stripper has the repeats on the same vertices: not asked)
 						if( FirstUse( RI ) != nFUPerfect ) { InvertNote += " (first uses not right)"; continue; }
 						DupSolved++;

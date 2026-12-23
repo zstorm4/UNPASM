@@ -69,8 +69,9 @@ namespace Unpasm {
 			public float[] Mul = new float[2];
 			public int[][] Info;							// (each triangle's packet, place and first corner; null: not in collision)
 			public bool Twice;								// (triangles on the same corners: the chain hands their collision triangles out in turn)
-			public int[] VB, V, First, In, ToV;				// (its vertices in index order; O0's corners as places there; _QuickLegal's room)
-			public int[][] WantList, WantStrip;				// (the triangles as compiled, by those places)
+			public int[] VB, V, First;						// (its vertices in index order; O0's corners as places there; _QuickLegal's room)
+			public int[][] Turned;							// (O0's triangles in their three turns, made as they are asked for)
+			public List<int[]> TurnedP;
 			public List<int[]> Found = new List<int[]>();	// (orders, coded triangle * 3 + turn)
 			public int Tol;									// (steps the segment's sum may be off, for abHold)
 			public List<KeyValuePair<long, int[]>> Near;		// (not null: wanted.  Orders with the segment's sum nearer on every axis, by their steps off)
@@ -133,7 +134,7 @@ namespace Unpasm {
 		// taken is asked of StripOrder itself)
 		static bool _QuickLegal( _CList L, int[] an ) {
 			int N = L.N;
-			int[] anFirst = L.First, anIn = L.In;
+			int[] anFirst = L.First;
 			for( int i = 0; i < anFirst.Length; i++ ) anFirst[i] = -1;
 			int nNext = -1;
 			for( int t = 0; t < N; t++ ) {
@@ -142,25 +143,14 @@ namespace Unpasm {
 					int v = L.V[c + (r + k) % 3];
 					if( anFirst[v] < 0 ) {
 						anFirst[v] = t * 3 + k;
-						L.ToV[t * 3 + k] = v;
 						if( L.VB[v] >= StripOrder.LastLo ) { if( v < nNext ) return false; nNext = v; }
 					}
-					anIn[t * 3 + k] = anFirst[v];
 				}
 			}
-			List<List<int[]>> S;
-			List<int[]> G;
-			NvStrip.GenerateDrawn( anIn, 24, 12, out S, out G );
-			if( G.Count != L.WantList.Length ) return false;
-			for( int i = 0; i < G.Count; i++ ) for( int k = 0; k < 3; k++ ) if( L.ToV[G[i][k]] != L.WantList[i][k] ) return false;
-			int n = 0;
-			foreach( List<int[]> s in S ) foreach( int[] f in s ) {
-				if( n >= L.WantStrip.Length ) return false;
-				int[] w = L.WantStrip[n++];
-				int a = L.ToV[f[0]], b = L.ToV[f[1]], c = L.ToV[f[2]];
-				if( !(a == w[0] && b == w[1] && c == w[2]) && !(b == w[0] && c == w[1] && a == w[2]) && !(c == w[0] && a == w[1] && b == w[2]) ) return false;
-			}
-			return n == L.WantStrip.Length;
+			// (the stripper on the faces as they are named in O0, its experiments kept from one change to the next)
+			List<int[]> P = L.TurnedP;
+			for( int t = 0; t < N; t++ ) { int c = an[t] / 3, r = an[t] % 3; if( L.Turned[c * 3 + r] == null ) { int[] f = L.O0[c]; L.Turned[c * 3 + r] = new[] { f[r], f[(r + 1) % 3], f[(r + 2) % 3] }; } P[t] = L.Turned[c * 3 + r]; }
+			return StripOrder.Whole( P );
 		}
 		static bool _ComboLegal( XbMesh Mesh, _CList L, int[] an ) {
 			List<int[]> O = _Decode( L, an );
@@ -229,12 +219,9 @@ namespace Unpasm {
 			if( L.O0.Any( f => f.Any( i => !Pos.ContainsKey( i ) ) ) ) return null;
 			L.VB = VBT.SelectMany( t => t ).Distinct().OrderBy( i => i ).ToArray();
 			L.V = L.O0.SelectMany( t => t ).Select( i => Array.BinarySearch( L.VB, i ) ).ToArray();
-			L.First = new int[L.VB.Length]; L.In = new int[L.N * 3]; L.ToV = new int[L.N * 3];
-			int[][] Want = VBT.Select( t => t.Select( i => Array.BinarySearch( L.VB, i ) ).ToArray() ).ToArray();
-			L.WantList = Want.Take( L.C.ListTriCount ).ToArray();
-			L.WantStrip = Want.Skip( L.C.ListTriCount ).ToArray();
+			L.First = new int[L.VB.Length]; L.Turned = new int[L.N * 3][]; L.TurnedP = new List<int[]>( L.O0 );
 			L.Pos[0] = _Flat( L.O0.SelectMany( f => f ).Select( i => Pos[i] ).ToList() );
-			L.Pos[1] = _Flat( L.O0.SelectMany( f => f ).Select( i => Mesh.GetVertex( L.C.VB, i ).Pos ).ToList() );
+			L.Pos[1] = _Flat( L.O0.SelectMany( f => f ).Select( i => _VPos( Mesh, L.C.VB, i ) ).ToList() );
 			// (the segment's)
 			List<ApeMaterial> KM = _KongMtls( x.Ape );
 			int nAt = KM.IndexOf( r.Mtl );
@@ -254,7 +241,7 @@ namespace Unpasm {
 				if( c == L.C ) { bPast = true; continue; }
 				List<int[]> K = _KnownOrder( Mesh, c );
 				if( K == null ) { L.Mul[1] = 0; Before.Clear(); After.Clear(); break; }
-				foreach( int[] t in K ) foreach( int i in t ) (bPast ? After : Before).Add( Mesh.GetVertex( c.VB, i ).Pos );
+				foreach( int[] t in K ) foreach( int i in t ) (bPast ? After : Before).Add( _VPos( Mesh, c.VB, i ) );
 			}
 			L.Start[1] = new float[3]; _Add( L.Start[1], _Flat( Before ) );
 			L.After[1] = _Flat( After );
@@ -534,7 +521,7 @@ namespace Unpasm {
 				nCorners += K.Count * 3;
 				_CList L;
 				if( Of.TryGetValue( c, out L ) ) { Chain.Add( new KeyValuePair<_CList, float[]>( L, null ) ); sEach += " " + (L.Found.Count + 1); }
-				else { Chain.Add( new KeyValuePair<_CList, float[]>( null, _Flat( K.SelectMany( t => t ).Select( i => Mesh.GetVertex( c.VB, i ).Pos ).ToList() ) ) ); sEach += " -"; }
+				else { Chain.Add( new KeyValuePair<_CList, float[]>( null, _Flat( K.SelectMany( t => t ).Select( i => _VPos( Mesh, c.VB, i ) ).ToList() ) ) ); sEach += " -"; }
 			}
 			int nStates;
 			List<int[]> Hits = _ComboChain( Chain, 1, (float)(1f / (float)nCorners), new[] { m.AveragePos.X, m.AveragePos.Y, m.AveragePos.Z }, false, out nStates );

@@ -2336,9 +2336,15 @@ namespace Unpasm {
 								List<int[]> T = m.Triangles( c );
 								if( T.Count < 12 ) continue;
 								nLists++;
+								// (the faces' ids for the experiments kept; every third shuffle a few faces moved from the compiled order only, which finds them kept)
+								Dictionary<string, int> IdOf = new Dictionary<string, int>();
+								for( int t = 0; t < T.Count; t++ ) IdOf[T[t].Min() + "," + T[t].Sum() + "," + T[t].Max()] = t;
+								Sim.ClearMemo();
 								for( int nPass = 0; nPass <= nShuffles; nPass++ ) {
 									List<int[]> P = T.Select( f => (int[])f.Clone() ).ToList();
-									if( nPass > 0 ) {
+									if( nPass % 3 != 0 ) {
+										for( int n = Rng.Next( 4 ); n >= 0; n-- ) { int i = Rng.Next( P.Count ); int[] t = P[i]; P.RemoveAt( i ); int r = Rng.Next( 3 ); P.Insert( Rng.Next( P.Count + 1 ), new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] } ); }
+									} else if( nPass > 0 ) {
 										for( int i = P.Count - 1; i > 0; i-- ) { int j = Rng.Next( i + 1 ); int[] t = P[i]; P[i] = P[j]; P[j] = t; }
 										for( int i = 0; i < P.Count; i++ ) { int r = Rng.Next( 3 ); P[i] = new[] { P[i][r], P[i][(r + 1) % 3], P[i][(r + 2) % 3] }; }
 									}
@@ -2347,7 +2353,8 @@ namespace Unpasm {
 									List<int[]> L;
 									NvStrip.GenerateDrawn( anIn, 24, 12, out S, out L );
 									string sWant = string.Join( "|", S.Select( s => string.Join( " ", s.Select( f => f[0] + "," + f[1] + "," + f[2] ) ) ) ) + "#" + string.Join( " ", L.Select( f => f[0] + "," + f[1] + "," + f[2] ) );
-									if( !Sim.Run( anIn, P.Count, anIn.Max() ) ) continue;
+									int[] anId = P.Select( f => IdOf[f.Min() + "," + f.Sum() + "," + f.Max()] ).ToArray();
+									if( !Sim.Run( anIn, P.Count, anIn.Max(), nPass < 1 || anId.Distinct().Count() != P.Count ? null : anId ) ) continue;
 									nRuns++;
 									List<string> GS = new List<string>();
 									foreach( int[] I in Sim.OutStrips ) {
@@ -2365,7 +2372,7 @@ namespace Unpasm {
 							}
 						}
 					}
-					Console.WriteLine( "{0} lists, {1} runs, {2} differ", nLists, nRuns, nBad );
+					Console.WriteLine( "{0} lists, {1} runs, {2} differ; experiments {3} run, {4} kept ones taken", nLists, nRuns, nBad, Sim.Misses, Sim.Hits );
 					return 0;
 				}
 				case "listcmp": {
@@ -2918,13 +2925,13 @@ namespace Unpasm {
 					// worths and the strips committed, as input places.  striprounds a,b,c a,b,c ...  (vertices as given, no renumbering)...
 					List<int[]> P = asArgs.Skip( 1 ).Select( x => x.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
 					int[] anFV = P.SelectMany( f => f ).ToArray();
-					StripSim Sim = new StripSim();
+					StripSim Sim = new StripSim { KeepAll = true };
 					if( !Sim.Init( anFV, P.Count, anFV.Max() ) ) { Console.WriteLine( "degenerate face" ); return 1; }
 					for( int q = 0; ; q++ ) {
 						bool bMore = Sim.Round();
 						if( Sim.RoundBest < 0 ) break;
 						Console.WriteLine( "round {0}: reset {1}; worths {2}; best exp {3}: {4}", q, string.Join( ",", Sim.RoundFaces ), string.Join( " ", Sim.RoundValues.Select( v => v.ToString( "0.##" ) ) ), Sim.RoundBest,
-							string.Join( " ", Sim.RoundExps[Sim.RoundBest].Select( st => "[" + string.Join( " ", Enumerable.Range( 0, st.Count ).Select( i => st.F[i * 4] >= 0 ? st.F[i * 4].ToString() : "*" ) ) + "]" ) ) );
+							string.Join( " ", Sim.Strips( Sim.RoundWon ).Select( st => "[" + string.Join( " ", Enumerable.Range( 0, st.Count ).Select( i => st.F[i * 4] >= 0 ? st.F[i * 4].ToString() : "*" ) ) + "]" ) ) );
 						if( !bMore ) break;
 					}
 					return 0;
@@ -5148,7 +5155,7 @@ namespace Unpasm {
 				Decompile.SegSumSolved, Decompile.SegSumLeft,
 				Decompile.SumNudged, Decompile.SumNudgeLeft, Decompile.SegBoxFixed, Decompile.CollOnlyPlaced, Decompile.CollOnlySorted, Decompile.BoxSnapped, StripInvert.SampleFound, StripOrder.DupSolved, StripInvert.NearFound, Decompile.MultiSumSolved, Decompile.MultiSumLeft, StripInvert.BandFound, StripInvert.BandTried, StripInvert.BandNoSum, StripInvert.BandNoRun, StripInvert.TurnFound, StripInvert.TurnTried, StripInvert.SweepFound, StripInvert.SweepSolved,
 				SphereFit.Fitted, SphereFit.Left, SphereFit.MeshFitted, SphereFit.MeshLeft, SphereFit.BoxFitted, SphereFit.BoxLeft,
-				MeshOrders.Used, MeshOrders.NotUsed };
+				MeshOrders.Used, MeshOrders.NotUsed, Decompile.ListAsked, Decompile.ListKept, Decompile.ListKeptRight };
 		}
 		static void _AddMeshCounts( int[] a ) {
 			Decompile.ExactMisses += a[0]; Decompile.ExactWide += a[1]; Decompile.ColorNudges += a[2]; Decompile.OrphansUncovered += a[3];
@@ -5167,6 +5174,7 @@ namespace Unpasm {
 			if( a.Length > 46 ) { SphereFit.Fitted += a[43]; SphereFit.Left += a[44]; SphereFit.MeshFitted += a[45]; SphereFit.MeshLeft += a[46]; }
 			if( a.Length > 48 ) { SphereFit.BoxFitted += a[47]; SphereFit.BoxLeft += a[48]; }
 			if( a.Length > 50 ) { MeshOrders.Used += a[49]; MeshOrders.NotUsed += a[50]; }
+			if( a.Length > 53 ) { Decompile.ListAsked += a[51]; Decompile.ListKept += a[52]; Decompile.ListKeptRight += a[53]; }
 		}
 
 		// A mesh taken by this --child, when no other process has it yet...
@@ -5229,6 +5237,10 @@ namespace Unpasm {
 					nFailed++;
 				}
 			}
+			// (what each mesh took, the longest first: --slowfirst)
+			Directory.CreateDirectory( asArgs[2] );
+			File.WriteAllLines( Path.Combine( asArgs[2], "times.tsv" ), Directory.GetFiles( sClaim, "times_*.txt" ).SelectMany( f => File.ReadAllLines( f ) )
+				.OrderByDescending( l => double.Parse( l.Split( '\t' )[1], System.Globalization.CultureInfo.InvariantCulture ) ) );
 			Directory.Delete( sClaim, true );
 			return nFailed;
 		}
@@ -5245,7 +5257,7 @@ namespace Unpasm {
 			// (--child <folder> <k>: one of those processes: it takes each mesh no other has claimed in <folder>, biggest first,
 			// writes its report there and its counts, and leaves the earlier output, the world lists and the summary to the parent)
 			int nJobs = Environment.ProcessorCount;
-			string sClaimDir = null, sChildNo = null;
+			string sClaimDir = null, sChildNo = null, sSlowFirst = null;
 			HashSet<string> Wanted = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			for( int i = 3; i < asArgs.Length; i++ ) {
 				if( asArgs[i] == "--orders" && i + 1 < asArgs.Length ) { MeshOrders.Folder = asArgs[++i]; continue; }		// (a folder "meshorders" wrote: each mesh with a file there put back, not searched: MeshOrders.cs)
@@ -5309,6 +5321,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nobandsum" ) { StripInvert.BandSum = false; continue; }
 				if( asArgs[i] == "--noturnsum" ) { StripInvert.TurnSum = false; continue; }
 				if( asArgs[i] == "--turnsum" ) { StripInvert.TurnSum = true; continue; }
+				if( asArgs[i] == "--bandoff" && i + 1 < asArgs.Length ) { StripInvert.BandOff = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (_BandSum not tried where the sum without rounding is further off than this many times the rounding's spread; 0, as built: always tried)...
 				if( asArgs[i] == "--nobandearly" ) { StripInvert.BandEarly = false; continue; }
 				if( asArgs[i] == "--nobandpoly" ) { StripInvert.BandPoly = false; continue; }
 				if( asArgs[i] == "--nobandsweep" ) { StripInvert.BandSweep = false; continue; }
@@ -5323,6 +5336,13 @@ namespace Unpasm {
 				if( asArgs[i] == "--comboclimb" && i + 1 < asArgs.Length ) { Decompile.ComboClimb = int.Parse( asArgs[++i] ); continue; }		// (changes tried a climb)...
 				if( asArgs[i] == "--combosweeps" && i + 1 < asArgs.Length ) { Decompile.ComboSweeps = int.Parse( asArgs[++i] ); Decompile.ComboClimbs = 8 * Decompile.ComboSweeps; continue; }		// (times through the lists, each on another seed)...
 				if( asArgs[i] == "--nocomboclimb" ) { Decompile.ComboClimb = 0; continue; }		// (a segment's or a material's far sum not climbed to, change after change)...
+				if( asArgs[i] == "--listcache" && i + 1 < asArgs.Length ) { Decompile.ListCacheDir = asArgs[++i]; continue; }		// (what the lists' searches found, kept there from run to run: ListCache.cs)...
+				if( asArgs[i] == "--listcacheright" ) { Decompile.ListCacheRight = true; continue; }		// (...and the orders right in everything kept by other versions of the searches taken: only the lists left searched)...
+				if( asArgs[i] == "--nolistmemo" ) { Decompile.ListMemo = false; continue; }		// (no search's answer kept, in memory neither)...
+				if( asArgs[i] == "--slowfirst" && i + 1 < asArgs.Length ) { sSlowFirst = asArgs[++i]; continue; }		// (a times.tsv of an earlier run: the meshes in the order of the time they took, the longest first)...
+				if( asArgs[i] == "--nofastmoves" ) { StripInvert.FastMoves = false; continue; }		// (StripInvert: each move looked at whole: the same answers, slower)...
+				if( asArgs[i] == "--nofastrun" ) { StripOrder.FastRun = false; continue; }		// (every order judged through NvStrip, not by StripSim with its experiments kept: the same answers, slower)...
+				if( asArgs[i] == "--nostripmemo" ) { StripSim.Memo = false; continue; }		// (StripSim: no experiment kept from order to order)...
 				if( asArgs[i] == "--nocomboorder" ) { Decompile.ComboOrder = false; continue; }		// (what is still off after SphereFit not tried by many legal changes at once: ComboOrder.cs)...
 				if( asArgs[i] == "--nomtljointlegs" ) { Decompile.MtlJointLegs = 0; continue; }		// (the joint search's lists not walked again, longer, where their orders give no sum)...
 				if( asArgs[i] == "--mtljointlegs" && i + 1 < asArgs.Length ) { Decompile.MtlJointLegs = int.Parse( asArgs[++i] ); continue; }
@@ -5349,6 +5369,11 @@ namespace Unpasm {
 				if( asArgs[i] == "--jobs" && i + 1 < asArgs.Length ) { nJobs = Math.Max( 1, int.Parse( asArgs[++i] ) ); continue; }
 				if( asArgs[i] == "--child" && i + 2 < asArgs.Length ) { sClaimDir = asArgs[++i]; sChildNo = asArgs[++i]; continue; }
 				if( !asArgs[i].StartsWith( "--" ) ) Wanted.Add( asArgs[i] );
+			}
+			{
+				string sHash = Path.Combine( Path.GetDirectoryName( System.Reflection.Assembly.GetExecutingAssembly().Location ), "searchhash.txt" );
+				if( !File.Exists( sHash ) && Decompile.ListCacheDir != null ) { Console.WriteLine( "unpasm: no searchhash.txt beside lmtools.exe (build.ps1 writes it): the lists' answers not kept from run to run" ); Decompile.ListCacheDir = null; }
+				Decompile.ListCacheOpen( File.Exists( sHash ) ? File.ReadAllText( sHash ).Trim() : "" );
 			}
 			if( sClaimDir != null ) {
 				Console.SetOut( new StreamWriter( Path.Combine( sClaimDir, "out_" + sChildNo + ".txt" ) ) { AutoFlush = true } );
@@ -5460,12 +5485,17 @@ namespace Unpasm {
 					nFailed += _MeshChildren( asArgs, Jobs, Math.Min( nJobs, Jobs.Count ), ref nWritten, ref nAids, ref nStandIns, ref nInWorld, ref nShared );
 				}
 				if( sClaimDir != null ) {
-					Jobs = Jobs.OrderByDescending( j => j.Value.Bytes ).ThenBy( j => j.Key, StringComparer.Ordinal ).ToList();
+					// (--slowfirst: by the time each took before; one not in the file first, one put back from its orders last, and a stand-in, whose parts are kept by then)
+					Dictionary<string, double> Took = new Dictionary<string, double>( StringComparer.OrdinalIgnoreCase );
+					if( sSlowFirst != null && File.Exists( sSlowFirst ) ) foreach( string[] t in File.ReadAllLines( sSlowFirst ).Select( l => l.Split( '\t' ) ).Where( t => t.Length > 1 ) ) Took[t[0]] = double.Parse( t[1], System.Globalization.CultureInfo.InvariantCulture );
+					Func<string, double> Time = n => { double f; return MeshOrders.Has( n ) || (Decompile.ListCacheDir != null && Copies.Any( c => c.Key == n )) ? 0 : Took.TryGetValue( n, out f ) ? f : sSlowFirst != null ? 1e9 : 0; };
+					Jobs = Jobs.OrderByDescending( j => Time( j.Key ) ).ThenByDescending( j => j.Value.Bytes ).ThenBy( j => j.Key, StringComparer.Ordinal ).ToList();
 				}
 				foreach( KeyValuePair<string, MstEntry> Job in bParent ? new List<KeyValuePair<string, MstEntry>>() : Jobs ) {
 					if( sClaimDir != null && !_ClaimMesh( sClaimDir, Job.Key ) ) {
 						continue;
 					}
+					System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
 					MstEntry Entry = Job.Value;
 					bool bStandIn = !Job.Key.Equals( Entry.Base, StringComparison.OrdinalIgnoreCase );
 					try {
@@ -5533,6 +5563,7 @@ namespace Unpasm {
 					}
 					if( sClaimDir != null ) {
 						File.WriteAllText( Path.Combine( sClaimDir, Job.Key + ".claim" ), "done" );
+						File.AppendAllText( Path.Combine( sClaimDir, "times_" + sChildNo + ".txt" ), Job.Key + "\t" + Watch.Elapsed.TotalSeconds.ToString( "F1", System.Globalization.CultureInfo.InvariantCulture ) + "\r\n" );
 					}
 				}
 				// (a child: its counts for the parent, which writes the rest)

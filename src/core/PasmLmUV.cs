@@ -199,7 +199,7 @@ namespace Unpasm {
 		static string _Key( Vec3 p, float u, float v ) {
 			return _Bits( p.X ) + "," + _Bits( p.Y ) + "," + _Bits( p.Z ) + "," + _Bits( u ) + "," + _Bits( v );
 		}
-		static int _Bits( float f ) { return BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 ); }
+		static int _Bits( float f ) { return FBits.Of( f ); }
 		static string _UV( float u, float v ) { return _Bits( u ) + "," + _Bits( v ); }
 		static float _Step( float f, int n ) {
 			if( n == 0 ) return f;
@@ -207,7 +207,7 @@ namespace Unpasm {
 			long o = i >= 0 ? i : (long)int.MinValue - i;
 			o += n;
 			int r = (int)(o >= 0 ? o : (long)int.MinValue - o);
-			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
+			return FBits.To( r );
 		}
 
 		// The model-space positions of kong segment 0's vertices that give the compiled lightmap UVs: a vertex whose corners'

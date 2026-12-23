@@ -50,6 +50,7 @@ namespace Unpasm {
 		const int COLUMNS = ApeVert.BYTES / 4;
 
 		// (by the master entry's name: 20 compiled meshes have none in them)
+		public static bool Has( string sMesh ) { return Folder != null && File.Exists( Path.Combine( Folder, sMesh.ToLowerInvariant() + ".txt" ) ); }
 		static string _Name( XbMesh Mesh ) { return (Mesh.EntryName ?? Mesh.Name).ToLowerInvariant(); }
 		static string _File( XbMesh Mesh ) { return Path.Combine( Folder, _Name( Mesh ) + ".txt" ); }
 		static string _Hash( byte[] a ) {

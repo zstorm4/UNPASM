@@ -325,6 +325,16 @@ namespace Unpasm {
 		public static bool IndicesRight( List<int[]> P ) { return _IndicesRight( P ); }
 		static bool _IndicesRight( List<int[]> P ) {
 			if( !IndexCheck || TargetStrips == null || P == null ) return true;
+			ListRun Run = FastRun ? ListRun.Last : null;
+			if( Run != null && Run.Do( P, false ) ) {
+				List<int[]> Got = Run.Sim.OutStrips;
+				if( Got.Count != TargetStrips.Count ) return false;
+				for( int i = 0; i < Got.Count; i++ ) {
+					if( Got[i].Length != TargetStrips[i].Length ) return false;
+					for( int j = 0; j < Got[i].Length; j++ ) if( Got[i][j] != TargetStrips[i][j] ) return false;
+				}
+				return true;
+			}
 			Dictionary<int, int> First = new Dictionary<int, int>();
 			int[] anIn = new int[P.Count * 3];
 			for( int t = 0; t < P.Count; t++ ) {
@@ -377,6 +387,8 @@ namespace Unpasm {
 		// order, and each shows its triangle's first corner.  Chain( face ) gives a face's packet (any number that tells
 		// packets apart), its place in the packet's run and its first corner, or null for a face not in collision.
 		// Returns P itself when nothing was changed...
+		// (s_bRefineAsk: only whether all of it can be put so is asked (Good, in Solve): no further than the first face or packet that cannot)
+		static bool s_bRefineAsk;
 		public static List<int[]> Refine( List<int[]> P, Func<int[], int[]> Chain ) {
 			if( P == null || _LastScore == null ) return P;
 			int[][] aInfo = new int[P.Count][];
@@ -388,7 +400,7 @@ namespace Unpasm {
 			if( !bAny ) return P;
 			long nFU0 = _LastFirstUse != null ? _LastFirstUse( P ) : 0;
 			bool bSum0 = _Sum != null && _Sum( P );		// (an order that gives the material's average position keeps giving it)
-			Func<List<int[]>, bool> Holds = N => _LastScore( N ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( N ) >= nFU0) && (!bSum0 || _Sum( N ));
+			Func<List<int[]>, bool> Holds = N => (_LastFirstUse == null || _LastFirstUse( N ) >= nFU0) && _LastWhole( N ) && (!bSum0 || _Sum( N ));
 			List<int[]> Cur = P;
 			// The first corners: all at once, else one face at a time...
 			bool bRot = false;
@@ -407,10 +419,11 @@ namespace Unpasm {
 						if( Rot[t][0] == Cur[t][0] ) continue;
 						List<int[]> One = Cur.Select( f => f ).ToList();
 						One[t] = Rot[t];
-						if( Holds( One ) ) Cur = One; else RefineRotLeft++;
+						if( Holds( One ) ) Cur = One; else { RefineRotLeft++; if( s_bRefineAsk ) return Cur; }
 					}
 				} else {
 					RefineRotLeft++;
+					if( s_bRefineAsk ) return Cur;
 				}
 			}
 			// The order within each packet: its faces, in the places they have, in the packet's order...
@@ -473,10 +486,12 @@ namespace Unpasm {
 							for( int i = 0; i + 1 < L.Count; i++ ) if( aInfo[L[i]][1] > aInfo[L[i + 1]][1] ) nOff++;
 							if( nOff > 0 ) {
 								RefineOrderLeft++;
+								if( s_bRefineAsk ) return Cur;
 								if( RefineDiag ) Console.WriteLine( "    refine: packet {0:x}: {1} faces, {2} neighbours still out of order", aInfo[L[0]][0], L.Count, nOff );
 							}
 						} else {
 							RefineOrderLeft++;
+							if( s_bRefineAsk ) return Cur;
 							if( RefineDiag ) Console.WriteLine( "    refine: packet {0:x}: {1} faces left out of order", aInfo[L[0]][0], L.Count );
 						}
 					}
@@ -679,7 +694,16 @@ namespace Unpasm {
 			return RMiss;
 		}
 
-		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && _LastScore( R ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect); }
+		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect) && _LastWhole( R ); }
+		public static bool Whole( List<int[]> R ) { return _LastWhole( R ); }		// (the strips and the list alone)
+		static Func<List<int[]>, bool> _LastWhole;
+#if LMTOOLS
+		static bool s_bRunCheck = Environment.GetEnvironmentVariable( "UNPASM_RUNCHECK" ) != null;		// (each order through NvStrip too, any difference written)
+		public static long RunChecked;
+#else
+		const bool s_bRunCheck = false;
+#endif
+		public static bool FastRun = true;		// (--nofastrun: every order judged through NvStrip)
 		public static int LastLo;			// (the first vertex the last list brought into its VB, as FirstUse has it)
 		public static bool OpenOnly;		// (the measures set for a list and its input order asked, nothing searched: Decompile._WithList...)
 		public static bool FirstUseOk( List<int[]> R ) { return _LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect; }
@@ -687,6 +711,7 @@ namespace Unpasm {
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, List<int[]> Input = null, Func<Func<int[], int[]>> MakeChain = null, Func<List<int[]>, bool> Sum = null ) {
 			_Sum = null;
 			_SumMiss = null;
+			s_bRefineAsk = false;
 			InvertNote = "";
 			bool bLeft = false;		// (the last Final could not put every face the collision data's way)
 			Func<List<int[]>, List<int[]>> Final = x => {
@@ -701,7 +726,7 @@ namespace Unpasm {
 			};
 			Func<List<int[]>, bool> Good = null;
 			// (an order that gives the sum but not the collision data's order or first corners gives it by chance: wewk_bigtor)
-			if( Sum != null ) Good = x => { List<int[]> y = Final( x ); return !bLeft && Sum( y ); };
+			if( Sum != null ) Good = x => { s_bRefineAsk = true; List<int[]> y = Final( x ); s_bRefineAsk = false; return !bLeft && Sum( y ); };
 			int nUnsolved0 = Unsolved, nFULeft0 = FULeft;
 			s_MakeChain = MakeChain;
 			List<int[]> R = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, MakeChain != null ? MakeChain() : null, Good );
@@ -717,6 +742,40 @@ namespace Unpasm {
 			}
 			return Final( R );
 		}
+		// (the searches before StripInvert's; where they never came to ask for the sum, what they found stands for any sum: as StripInvert.Solve)
+		class _Old { public List<int[]> R; public int[] Counts; public string Prefix; }
+		static Dictionary<ulong, _Old> _Olds = new Dictionary<ulong, _Old>();
+		public static void OldClear() { _Olds.Clear(); }
+		static int[] _OldCounts() { return new[] { Solved, Unsolved, Already, FromVB, WindingFixed, WindingLeft, FUSolved, FULeft, FromVBSearch, FromVBSearchColl, VBSearchLeft, VBSkeletonNone }; }
+		static void _OldCountsPut( int[] an, int[] anAdd ) {
+			int[] a = (int[])an.Clone();
+			if( anAdd != null ) for( int i = 0; i < a.Length; i++ ) a[i] += anAdd[i];
+			Solved = a[0]; Unsolved = a[1]; Already = a[2]; FromVB = a[3]; WindingFixed = a[4]; WindingLeft = a[5]; FUSolved = a[6]; FULeft = a[7]; FromVBSearch = a[8]; FromVBSearchColl = a[9]; VBSearchLeft = a[10]; VBSkeletonNone = a[11];
+		}
+		static List<int[]> _SolveOld( List<int[]> ListFaces, List<int[]> StripFaces, int nBudget, int nSeed, Func<int[], int[]> Chain, Func<List<int[]>, bool> Good ) {
+			if( !Decompile.ListMemo || OpenOnly || DrawnList != null || DrawnStrip != null ) return _Solve( ListFaces, StripFaces, nBudget, nSeed, null, Chain, Good );
+			ulong h = StripInvert.HashList( StripInvert.HashList( StripInvert.HashList( 23, ListFaces ) * 31, StripFaces ) * 31, TargetStrips );
+			h = StripInvert.HashList( h, new[] { new[] { nBudget, nSeed, LoOverride, FirstUseWanted ? 1 : 0, s_MakeChain == null ? 0 : 1 } } );
+			if( s_MakeChain != null ) { Func<int[], int[]> Ch = s_MakeChain(); h = StripInvert.HashList( h, ListFaces.Concat( StripFaces ).Select( f => Ch( f ) ).ToArray() ); }
+			int[] an = _OldCounts();
+			_Old x;
+			if( _Olds.TryGetValue( h, out x ) ) {
+				// (the list's measures set)
+				OpenOnly = true;
+				_Solve( ListFaces, StripFaces, nBudget, nSeed, ListFaces.Concat( StripFaces ).ToList(), Chain, null );
+				OpenOnly = false;
+				_SumMiss = null;
+				InvertNote = "";
+				_OldCountsPut( an, x.Counts );
+				LastPrefix = x.Prefix;
+				return x.R == null ? null : x.R.Select( f => (int[])f.Clone() ).ToList();
+			}
+			bool bAsked = false;
+			Func<List<int[]>, bool> GoodC = Good == null ? Good : (O => { bAsked = true; return Good( O ); });
+			List<int[]> R = _Solve( ListFaces, StripFaces, nBudget, nSeed, null, Chain, GoodC );
+			if( Good == null ? R == null : !bAsked && _SumMiss == null ) _Olds[h] = new _Old { R = R == null ? null : R.Select( f => (int[])f.Clone() ).ToList(), Prefix = LastPrefix, Counts = _OldCounts().Select( ( n, i ) => n - an[i] ).ToArray() };
+			return R;
+		}
 		static bool s_bInvertOnly, s_bInvertReached, s_bInvertGood, s_bInvertColl;
 		public static bool CollRule = true, NoCollRule = true;
 		static Func<Func<int[], int[]>> s_MakeChain;
@@ -727,7 +786,9 @@ namespace Unpasm {
 				// measured here stays.  Else StripInvert (this function again, to its stage only), and its order where the others
 				// found none, or (InvertRule) where it gives the sum and theirs does not...
 				UseInvert = false;
-				List<int[]> ROld = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, Chain, Good );
+				Prof.In( "old" );
+				List<int[]> ROld = _SolveOld( ListFaces, StripFaces, nBudget, nSeed, Chain, Good );
+				Prof.Out();
 				UseInvert = true;
 				bool bPerfect = ROld != null && _LastScore( ROld ) == _nLastPerfect && (_LastFirstUse == null || _LastFirstUse( ROld ) == _nLastFUPerfect);
 				// (...and the strips' indices as compiled: the faces can be drawn alike with the swaps elsewhere, _IndicesRight)
@@ -757,7 +818,9 @@ namespace Unpasm {
 				s_bInvertOnly = true;
 				s_bInvertReached = false;
 				// (the chain made anew: it hands each collision triangle out once)
+				Prof.In( "invert" );
 				List<int[]> RI = _Solve( ListFaces, StripFaces, nBudget, nSeed, Input, s_MakeChain != null ? s_MakeChain() : null, Good );
+				Prof.Out();
 				s_bInvertOnly = false;
 				Solved = anKeep[0]; Unsolved = anKeep[1]; Already = anKeep[2]; FromVB = anKeep[3]; WindingFixed = anKeep[4]; WindingLeft = anKeep[5];
 				FUSolved = anKeep[6]; FULeft = anKeep[7]; FromVBSearch = anKeep[8]; FromVBSearchColl = anKeep[9]; VBSearchLeft = anKeep[10]; VBSkeletonNone = anKeep[11];
@@ -788,7 +851,13 @@ namespace Unpasm {
 			List<string> WantStripSet = (DrawnStrip ?? StripFaces).Select( f => _Set( f[0], f[1], f[2] ) ).ToList();
 			int nTotal = WantList.Count + WantStrip.Count;
 			// Score: where the output first differs (strips, then list), then how many places match...
+			// (the same by StripSim, on numbers, its experiments kept from one order to the next; and whether an order gives it all,
+			// left at the first round that commits a list face in a strip or the other way round)
+			ListRun Run = NvStrip.X87 >= 0 && FastRun ? ListRun.Open( ListFaces, StripFaces, TargetStrips ) : null;
+			int[][] aWantList = (DrawnList ?? ListFaces).ToArray(), aWantStrip = (DrawnStrip ?? StripFaces).Select( f => ListRun.Turned( f[0], f[1], f[2] ) ).ToArray();
 			Func<List<int[]>, long> Score = P => {
+				long nRun = Run != null && Run.Do( P, false ) ? Run.Score( P, aWantList, aWantStrip ) : -1;
+				if( nRun >= 0 && !s_bRunCheck ) return nRun;
 				List<string> GS, GL;
 				_Run( P, out GS, out GL );
 				int nPrefix = 0, nMatch = 0;
@@ -806,10 +875,24 @@ namespace Unpasm {
 					if( !b ) bBroken = true;
 					if( !bBroken ) nPrefix++;
 				}
+#if LMTOOLS
+				if( nRun >= 0 && nRun != (long)nPrefix * 100000 + nMatch ) Console.WriteLine( "  runcheck: MISMATCH {0} faces: {1} for {2}", P.Count, nRun, (long)nPrefix * 100000 + nMatch );
+				if( nRun >= 0 ) RunChecked++;
+#endif
 				return (long)nPrefix * 100000 + nMatch;
 			};
 			long nPerfect = (long)nTotal * 100000 + nTotal;
 			_LastScore = Score;
+			_LastWhole = P => {
+				if( Run != null && Run.Do( P, true ) ) {
+					bool bWhole = !Run.Cut && Run.Score( P, aWantList, aWantStrip ) == nPerfect;
+#if LMTOOLS
+					if( s_bRunCheck && bWhole != (Score( P ) == nPerfect) ) Console.WriteLine( "  runcheck: MISMATCH {0} faces: whole {1}, cut {2}", P.Count, bWhole, Run.Cut );
+#endif
+					return bWhole;
+				}
+				return Score( P ) == nPerfect;
+			};
 			_nLastPerfect = nPerfect;
 			_LastFirstUse = null;
 			// The order must also first use the VB's vertices in index order, as pasm numbered them (the
@@ -837,7 +920,32 @@ namespace Unpasm {
 				Console.WriteLine( "  fudiag: {0} vertices {1}..{2}, own run from {3}; compiled first uses: {4}", AllV.Count, AllV.Min(), AllV.Max(), nLo, string.Join( " ", S0 ) );
 			}		// (UNPASM_NOFIRSTUSE=1: the strips alone, as before 12/09)
 #endif
+			int[] anOwn = AllV.Where( v => v >= nLo ).OrderBy( v => v ).ToArray(), anUsed = new int[AllV.Count > 0 ? AllV.Max() + 1 : 0];
+			bool[] abOwn = new bool[anUsed.Length];
+			foreach( int v in anOwn ) abOwn[v] = true;
+			int nUsed = 0;
 			Func<List<int[]>, long> FirstUse = P => {
+				{
+					// (the own vertices as they come in against them in index order; an order without them all, or with others, by the way below)
+					int nAt = 0, nPre = 0, nHit = 0;
+					bool bBreak = false, bAll = true;
+					nUsed++;
+					for( int t = 0; t < P.Count && bAll; t++ ) {
+						int[] f = P[t];
+						for( int k = 0; k < 3; k++ ) {
+							int v = f[k];
+							if( v < nLo ) continue;
+							if( v >= anUsed.Length ) { bAll = false; break; }
+							if( anUsed[v] == nUsed ) continue;
+							anUsed[v] = nUsed;
+							if( nAt == anOwn.Length || !abOwn[v] ) { bAll = false; break; }
+							if( anOwn[nAt] == v ) nHit++; else bBreak = true;
+							if( !bBreak ) nPre++;
+							nAt++;
+						}
+					}
+					if( bAll && nAt == anOwn.Length ) return (long)nHit * 1000000 + nPre;
+				}
 				List<int> S = new List<int>();
 				HashSet<int> Seen = new HashSet<int>();
 				foreach( int[] f in P ) foreach( int v in f ) if( Seen.Add( v ) && v >= nLo ) S.Add( v );
@@ -948,7 +1056,9 @@ namespace Unpasm {
 					InvertNote += (InvertNote.Length > 0 ? "; " : "") + (nPassD >= 2 ? "repeats apart, " : "") + (nPass == 0 ? "with collision: " : "without: ") + sNote;
 					if( RI == null && nPassD == 0 && LateStart ) {
 						string sLate;
+						Prof.In( "latestart" );
 						RI = _LateStart( ListFaces, StripFaces, TargetStrips, nLo, aInfoAll, nSeed, Good, out bGoodI, out sLate );
+						Prof.Out();
 						if( sLate != "" ) InvertNote += " [" + sLate + "]";
 					}
 					if( RI == null && nPassD == 0 && TwinColl ) {
@@ -1164,6 +1274,7 @@ namespace Unpasm {
 					if( FaceOnly == null || bG ) { FaceOnly = P; bFaceOnlyGood = bG; nFaceOnlyPass = nPass; }
 				};
 				if( nV == nPerfect ) NoteFaceOnly( V );
+				Prof.In( "vbsearch" );
 				for( int nTry = 0; nTry < nEvalBudget * 40 && nEvals < nEvalBudget && !bGoodV; nTry++ ) {
 					int a = RngV.Next( V.Count );
 					if( nOff == 0 && RngV.Next( 2 ) == 0 ) {
@@ -1221,6 +1332,7 @@ namespace Unpasm {
 						}
 					}
 				}
+				Prof.Out();
 				if( FirstPerfect != null && !bGoodV ) {
 					if( _SumMiss == null ) _SumMiss = FirstPerfect;
 #if LMTOOLS
@@ -1368,6 +1480,200 @@ namespace Unpasm {
 			Unsolved++;
 			LastPrefix = string.Format( "{0} of {1}", nCur / 100000, nTotal );
 			return null;
+		}
+	}
+
+	// The stripper run on orders of one display list's faces (StripSim), the faces known by their place in the compiled list so that the
+	// experiments are kept from one order to the next, whichever search asks...
+	class ListRun {
+		public StripSim Sim = new StripSim();
+		public bool Cut;							// (the last run was left at a round that cannot come out as compiled)
+		int[][] _F;									// (the compiled faces: list, then strips)
+		List<int[]> _T;
+		int _nList, _nMaxV;
+		Dictionary<ulong, int> _First = new Dictionary<ulong, int>();		// (by corners: the first face on them)
+		int[] _Twin;								// (the next face on the same corners, or -1)
+		byte[] _Kind;								// (1 a list face, 2 a strip face, 3 on corners both have)
+		int[] _Was, _Id, _UsedAt;
+		int _nUsed;
+		bool _bWhole;								// (_Was run to its end, and nothing run since Sim's start _nInits: OutStrips, OutList stand)
+		int _nInits;
+		public static ListRun Last;
+		static List<ListRun> _Open = new List<ListRun>();		// (the newest first)
+		static bool _Same( IList<int[]> a, IList<int[]> b ) {
+			if( a == null || b == null ) return a == b;
+			if( a.Count != b.Count ) return false;
+			for( int i = 0; i < a.Count; i++ ) {
+				int[] p = a[i], q = b[i];
+				if( p == q ) continue;
+				if( p.Length != q.Length ) return false;
+				for( int k = 0; k < p.Length; k++ ) if( p[k] != q[k] ) return false;
+			}
+			return true;
+		}
+		public static ListRun Open( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> T ) { return Open( ListFaces.Concat( StripFaces ).ToArray(), ListFaces.Count, T ); }
+		public static ListRun Open( int[][] F, int nList, List<int[]> T ) {
+			for( int i = 0; i < _Open.Count; i++ ) {
+				ListRun r = _Open[i];
+				if( r._nList != nList || !_Same( r._F, F ) || !_Same( r._T, T ) ) continue;
+				_Open.RemoveAt( i );
+				_Open.Insert( 0, r );
+				return Last = r;
+			}
+			// (two lists at most are kept: the segment and material passes go from one to another)
+			ListRun n = new ListRun();
+			if( _Open.Count == 2 ) _Open.RemoveAt( 1 );
+			_Open.Insert( 0, n );
+			n._Set( F, nList, T );
+			return Last = n;
+		}
+		static ulong _Key( int[] f ) {
+			int a = f[0], b = f[1], c = f[2], t;
+			if( a > b ) { t = a; a = b; b = t; }
+			if( b > c ) { t = b; b = c; c = t; }
+			if( a > b ) { t = a; a = b; b = t; }
+			return ((ulong)(uint)a << 42) | ((ulong)(uint)b << 21) | (ulong)(uint)c;
+		}
+		void _Set( int[][] F, int nList, List<int[]> T ) {
+			_F = F.Select( f => (int[])f.Clone() ).ToArray();
+			_T = T == null ? null : T.Select( f => (int[])f.Clone() ).ToList();
+			_nList = nList;
+			int N = F.Length;
+			_Twin = new int[N]; _Kind = new byte[N]; _UsedAt = new int[N]; _Id = new int[N];
+			_nUsed = 0;
+			_nMaxV = 0;
+			for( int id = N - 1; id >= 0; id-- ) {
+				ulong nKey = _Key( F[id] );
+				int n;
+				_Twin[id] = _First.TryGetValue( nKey, out n ) ? n : -1;
+				_First[nKey] = id;
+				foreach( int v in F[id] ) if( v > _nMaxV ) _nMaxV = v;
+			}
+			foreach( int id0 in _First.Values ) {
+				int nKind = 0;
+				for( int id = id0; id >= 0; id = _Twin[id] ) nKind |= id < nList ? 1 : 2;
+				for( int id = id0; id >= 0; id = _Twin[id] ) _Kind[id] = (byte)nKind;
+			}
+		}
+		public static int[] Turned( int a, int b, int c ) {
+			if( b < a && b < c ) return new[] { b, c, a };
+			if( c < a && c < b ) return new[] { c, a, b };
+			return new[] { a, b, c };
+		}
+		// P run; false where it is not this list's faces, or one of them has a corner twice (NvStrip then).  bCut: left (Cut) at a round
+		// that commits a list face in a strip of 12 and more or a strip face in a small one...
+		public bool Do( List<int[]> P, bool bCut ) {
+			int N = _F.Length;
+			Cut = false;
+			if( P.Count != N || N == 0 ) return false;
+			bool bSame = _bWhole && Sim.Inits == _nInits;
+			for( int t = 0; t < N && bSame; t++ ) { int[] f = P[t]; if( _Was[t * 3] != f[0] || _Was[t * 3 + 1] != f[1] || _Was[t * 3 + 2] != f[2] ) bSame = false; }
+			if( bSame ) return true;
+			_bWhole = false;
+			Prof.In( "r.map" );
+			_nUsed++;
+			if( _Was == null || _Was.Length != N * 3 ) _Was = new int[N * 3];
+			for( int t = 0; t < N; t++ ) {
+				int[] f = P[t];
+				int id;
+				if( !_First.TryGetValue( _Key( f ), out id ) ) { Prof.Out(); return false; }
+				while( id >= 0 && _UsedAt[id] == _nUsed ) id = _Twin[id];
+				if( id < 0 ) { Prof.Out(); return false; }
+				_UsedAt[id] = _nUsed;
+				_Id[t] = id;
+				_Was[t * 3] = f[0]; _Was[t * 3 + 1] = f[1]; _Was[t * 3 + 2] = f[2];
+			}
+			// (the work counted is StripInvert's own runs' only: its clock)
+			long nWork = Sim.Work;
+			Prof.Out(); Prof.In( "r.init" );
+			bool bOK = Sim.Init( _Was, N, _nMaxV, _Id );
+			Prof.Out();
+			if( bOK ) {
+				bool bMore = true;
+				Prof.In( "r.rounds" );
+				while( bMore ) {
+					bMore = Sim.Round();
+					if( bCut && Sim.RoundWon != null ) {
+						foreach( SPiece p in Sim.Pieces( Sim.RoundWon ) ) {
+							if( p.KindMask < 0 ) { p.KindMask = 0; for( int g = 0; g < p.G.Length; g++ ) { if( p.G[g] < 0 ) g += 2; else p.KindMask |= _Kind[p.G[g]] == 1 ? 1 : _Kind[p.G[g]] == 2 ? 2 : 0; } }
+							if( (p.KindMask & (p.Count < StripSim.MinStrip ? 2 : 1)) != 0 || (p.Count >= StripSim.MinStrip && !_InStrips( p )) ) { Cut = true; break; }
+						}
+						if( Cut ) break;
+					}
+				}
+				Prof.Out(); Prof.In( Cut ? "r.cut" : "r.finish" );
+				if( !Cut ) { Sim.Finish(); _bWhole = true; _nInits = Sim.Inits; }
+				Prof.Out();
+			}
+			Sim.Work = nWork;
+			return bOK;
+		}
+		// (are a strip's triangles as drawn a run of the compiled strips' triangles, wherever: kept with it by its first face's turn)
+		Dictionary<ulong, int> _DrawnAt;		// (by the triangle turned to its least corner: its place, -1 where there are two)
+		List<ulong> _Drawn;
+		IntBuf _Pf = new IntBuf();
+		int[] _Pi = new int[256];
+		bool _InStrips( SPiece p ) {
+			if( _T == null ) return true;
+			if( _Drawn == null ) {
+				_Drawn = new List<ulong>(); _DrawnAt = new Dictionary<ulong, int>();
+				foreach( int[] st in _T ) _AddDrawn( st, st.Length, _Drawn );
+				for( int i = 0; i < _Drawn.Count; i++ ) _DrawnAt[_Drawn[i]] = _DrawnAt.ContainsKey( _Drawn[i] ) ? -1 : i;
+			}
+			int nTurn = p.Sens ? 0 : Sim.FirstTurn( p );
+			if( !p.Sens && p.Runs != null && p.Runs[nTurn] != 0 ) return p.Runs[nTurn] == 1;
+			_Pf.Count = 0;
+			Sim.Faces( p, _Pf );
+			if( _Pi.Length < p.Count + 3 ) _Pi = new int[p.Count * 2 + 3];
+			bool bSens;
+			int n = StripSim.IndicesTo( _Pf, _Pi, out bSens ), nAt;
+			_Got.Clear();
+			_AddDrawn( _Pi, n, _Got );
+			bool bOK = true;
+			if( _Got.Count > 0 ) {
+				if( !_DrawnAt.TryGetValue( _Got[0], out nAt ) ) bOK = false;
+				else if( nAt >= 0 ) {
+					if( nAt + _Got.Count > _Drawn.Count ) bOK = false;
+					for( int i = 1; i < _Got.Count && bOK; i++ ) if( _Drawn[nAt + i] != _Got[i] ) bOK = false;
+				}
+			}
+			if( bSens ) p.Sens = true;
+			else { if( p.Runs == null ) p.Runs = new sbyte[8]; p.Runs[nTurn] = (sbyte)(bOK ? 1 : -1); }
+			return bOK;
+		}
+		List<ulong> _Got = new List<ulong>();
+		static void _AddDrawn( int[] I, int n, List<ulong> To ) {
+			for( int t = 0; t + 2 < n; t++ ) {
+				int a = I[t], b = I[t + 1], c = I[t + 2];
+				if( a == b || b == c || a == c ) continue;
+				int[] f = (t & 1) == 0 ? Turned( a, b, c ) : Turned( b, a, c );
+				To.Add( ((ulong)(uint)f[0] << 42) | ((ulong)(uint)f[1] << 21) | (ulong)(uint)f[2] );
+			}
+		}
+		// (StripOrder's score of the last run: strips, then list, against the faces wanted, the strips' turned to their least corner)
+		public long Score( List<int[]> P, int[][] WantList, int[][] WantStrip ) {
+			int nPrefix = 0, nMatch = 0, i = 0;
+			bool bBroken = false;
+			foreach( int[] I in Sim.OutStrips ) {
+				for( int t = 0; t + 2 < I.Length; t++ ) {
+					int a = I[t], b = I[t + 1], c = I[t + 2], x;
+					if( a == b || b == c || a == c ) continue;
+					if( (t & 1) != 0 ) { x = a; a = b; b = x; }
+					if( b < a && b < c ) { x = a; a = b; b = c; c = x; }
+					else if( c < a && c < b ) { x = c; c = b; b = a; a = x; }
+					if( i < WantStrip.Length && WantStrip[i][0] == a && WantStrip[i][1] == b && WantStrip[i][2] == c ) { nMatch++; if( !bBroken ) nPrefix++; } else if( i < WantStrip.Length ) bBroken = true;
+					i++;
+				}
+			}
+			if( i != WantStrip.Length ) bBroken = true;
+			List<int> L = Sim.OutList;
+			for( i = 0; i < WantList.Length; i++ ) {
+				bool bIs = false;
+				if( i < L.Count ) { int[] f = P[L[i]], w = WantList[i]; bIs = f[0] == w[0] && f[1] == w[1] && f[2] == w[2]; }
+				if( bIs ) nMatch++; else bBroken = true;
+				if( !bBroken ) nPrefix++;
+			}
+			return (long)nPrefix * 100000 + nMatch;
 		}
 	}
 

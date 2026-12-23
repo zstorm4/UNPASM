@@ -68,15 +68,15 @@ namespace Unpasm {
 
 		static float _Step( float f, int n ) {
 			if( n == 0 ) return f;
-			int i = BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 );
+			int i = FBits.Of( f );
 			if( f == 0 ) i = 0;
 			long o = i >= 0 ? i : (long)int.MinValue - i;
 			o += n;
 			int r = (int)(o >= 0 ? o : (long)int.MinValue - o);
-			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
+			return FBits.To( r );
 		}
 		static long _Steps( float a, float b ) {
-			long ia = BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ), ib = BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 );
+			long ia = FBits.Of( a ), ib = FBits.Of( b );
 			if( ia < 0 ) ia = int.MinValue - ia;
 			if( ib < 0 ) ib = int.MinValue - ib;
 			return ia - ib;

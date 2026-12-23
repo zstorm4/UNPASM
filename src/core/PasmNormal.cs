@@ -255,19 +255,19 @@ namespace Unpasm {
 		static bool s_bLoose;
 		static bool _Same( Vec3 a, Vec3 b ) {
 			if( s_bLoose ) return a.X == b.X && a.Y == b.Y && a.Z == b.Z;
-			return BitConverter.ToInt32( BitConverter.GetBytes( a.X ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.X ), 0 )
-				&& BitConverter.ToInt32( BitConverter.GetBytes( a.Y ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.Y ), 0 )
-				&& BitConverter.ToInt32( BitConverter.GetBytes( a.Z ), 0 ) == BitConverter.ToInt32( BitConverter.GetBytes( b.Z ), 0 );
+			return FBits.Of( a.X ) == FBits.Of( b.X )
+				&& FBits.Of( a.Y ) == FBits.Of( b.Y )
+				&& FBits.Of( a.Z ) == FBits.Of( b.Z );
 		}
 
 		static float _Step( float f, int n ) {
 			if( n == 0 ) return f;
-			int i = BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 );
+			int i = FBits.Of( f );
 			if( f == 0 ) i = 0;
 			long o = i >= 0 ? i : (long)int.MinValue - i;
 			o += n;
 			int r = (int)(o >= 0 ? o : (long)int.MinValue - o);
-			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
+			return FBits.To( r );
 		}
 
 		// The model-space normal pasm compiles to nBone; bFound says whether one was found (else the nearest tried)...

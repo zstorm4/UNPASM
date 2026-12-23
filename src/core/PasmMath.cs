@@ -32,6 +32,12 @@ using System.Runtime.InteropServices;
 
 namespace Unpasm {
 
+	// A float's bits and back, without an array each time...
+	static class FBits {
+		public static unsafe int Of( float f ) { return *(int *)&f; }
+		public static unsafe float To( int n ) { return *(float *)&n; }
+	}
+
 	static class PasmMath {
 		[DllImport( "kernel32.dll", SetLastError = true )]
 		static extern IntPtr VirtualAlloc( IntPtr pAddress, UIntPtr nSize, uint nType, uint nProtect );

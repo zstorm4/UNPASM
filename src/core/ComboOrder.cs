@@ -61,6 +61,9 @@ namespace Unpasm {
 		// A searched list with the sums that run over it: its segment's (0) and its material's (1), each the running sum before it, the
 		// corners after it, the factor and the wanted average...
 		class _CList {
+			public int[] RunN, KeyOf, KeyN;		// (_PacketSeatPass: the packets' places met, each face's collision triangles and how many are met)
+			public int[][][] KeyT;
+			public int[][] Runs;
 			public _SegCtx X; public _Redo R; public XbCluster C; public XbMaterial M;
 			public List<int[]> O0;
 			public int N;
@@ -183,13 +186,13 @@ namespace Unpasm {
 			return R;
 		}
 		// The list's context opened (its stripper run, first uses and strips as compiled: what StripOrder.Perfect asks), Do called with it...
-		static bool _WithList( XbMesh Mesh, _CList L, Action Do ) {
+		static bool _WithList( XbMesh Mesh, _CList L, Action Do, bool bCollOff = false ) {
 			bool bDone = false;
 			List<int[]> WasOrder;
 			_FinalOrder.TryGetValue( L.C, out WasOrder );
 			_ExtraSum = Order => {
 				if( bDone ) return true;
-				if( !StripOrder.Perfect( L.O0 ) || !_SegCollOrderOk( Mesh, L.C, L.O0 ) ) { bDone = true; _ComboNote( "list at {0}: its order is not legal as it stands", L.C.ListStart ); return true; }
+				if( !StripOrder.Perfect( L.O0 ) || (!bCollOff && !_SegCollOrderOk( Mesh, L.C, L.O0 )) ) { bDone = true; _ComboNote( "list at {0}: its order is not legal as it stands", L.C.ListStart ); return true; }
 				bDone = true;
 				Do();
 				StripOrder.Perfect( L.O0 );
@@ -935,6 +938,103 @@ namespace Unpasm {
 		}
 
 		// The mesh put right where it is still off (SegOff: the segments whose spheres are).  True: something written...
+		// A list solved without the collision data only: strips, indices and first uses as compiled, and some faces off their collision
+		// packets' order (grmggrunt00 list 7240: 10 of 153 leaves).  From that order, one legal change after another (a swap, a move, a
+		// turn: strips and first uses held, as _Climb), taken when the faces come no further off the packets, uphill by temperature:
+		// the measure is the pairs of one packet the wrong way round and the faces from another corner...
+		public static bool PacketSeat = true;			// (--nopacketseat)
+		public static int PacketSeatTries = 1000000, PacketSeatSeeds = 8;
+		public static int PacketSeats, PacketSeatsLeft;
+		static int _PacketsOff( _CList L, int[] an ) {
+			int nOff = 0;
+			for( int r = 0; r < L.Runs.Length; r++ ) L.RunN[r] = 0;
+			for( int i = 0; i < L.KeyN.Length; i++ ) L.KeyN[i] = 0;
+			for( int i = 0; i < an.Length; i++ ) {
+				// (faces of one key take its collision triangles in turn)
+				int f = an[i] / 3, q = L.KeyOf[f];
+				if( q < 0 || L.KeyN[q] >= L.KeyT[q].Length ) continue;
+				int[] a = L.KeyT[q][L.KeyN[q]++];
+				if( L.O0[f][an[i] % 3] != a[2] ) nOff++;
+				int n = L.RunN[a[0]]++;
+				int[] R = L.Runs[a[0]];
+				for( int j = 0; j < n; j++ ) if( R[j] > a[1] ) nOff++;
+				R[n] = a[1];
+			}
+			return nOff;
+		}
+		static void _PacketSeatPass( XbMesh Mesh, List<_SegCtx> Ctxs ) {
+			s_CutsOff.Clear();
+			foreach( _SegCtx x in Ctxs ) foreach( _Redo r in x.Redos ) {
+				if( r.Mtl.Layers.Count > 0 && r.Mtl.Layers[0].TwoSided != 0 ) continue;
+				List<int[]> O = _KnownOrder( Mesh, r.Cluster );
+				if( O == null || _SegCollOrderOk( Mesh, r.Cluster, O ) ) continue;
+				_CList L = _MakeCList( Mesh, x, r );
+				if( L == null ) { _ComboNote( "packetseat: {0} seg {1} list at {2}: off its packets, no list of it", Mesh.Name, x.Seg, r.Cluster.ListStart ); continue; }
+				_CollFaces CF = _CollOf( Mesh, r.Cluster );
+				Dictionary<_CollFace, int> KeyNo = new Dictionary<_CollFace, int>();
+				L.KeyOf = L.O0.Select( t => { _CollFace F; int n; if( !CF.ByFace.TryGetValue( _RotKeyN( t[0], t[1], t[2] ), out F ) ) return -1; if( !KeyNo.TryGetValue( F, out n ) ) KeyNo[F] = n = KeyNo.Count; return n; } ).ToArray();
+				L.KeyT = KeyNo.OrderBy( q => q.Value ).Select( q => q.Key.T ).ToArray();
+				L.KeyN = new int[L.KeyT.Length];
+				L.Runs = CF.Last.Select( q => new int[L.N] ).ToArray();
+				L.RunN = new int[L.Runs.Length];
+				int N = L.N;
+				int[] an0 = Enumerable.Range( 0, N ).Select( t => t * 3 ).ToArray(), anBest = null;
+				if( !s_CutsOff.ContainsKey( x.Seg ) ) s_CutsOff[x.Seg] = _CutsOff( Mesh, x );
+				int nOff0 = _PacketsOff( L, an0 ), nBest = nOff0, nAsked = 0, nLegal = 0;
+				bool bOpen = _WithList( Mesh, L, () => {
+					int[] anFrom = (int[])an0.Clone();
+					int nFrom = nOff0;
+					// (each seed goes on from the best met so far)
+					for( int nSeed = 0; nSeed < PacketSeatSeeds && nBest > 0; nSeed++ ) {
+						Random Rnd = new Random( 7919 * N + nSeed );
+						int[] an = (int[])anFrom.Clone(), anT = new int[N];
+						int nNow = nFrom;
+						for( int t = 0; t < PacketSeatTries && nBest > 0; t++ ) {
+							double fT = 1.2 * (1 - (double)t / PacketSeatTries) + 0.1;
+							int nPick = Rnd.Next( 10 ), a = Rnd.Next( N );
+							Array.Copy( an, anT, N );
+							if( nPick == 0 ) _Apply( anT, new _Chg { Kind = 2, A = a, B = 1 + Rnd.Next( 2 ) } );
+							else {
+								int nR = nPick < 6 ? 5 : nPick < 9 ? 25 : N, nLen = Rnd.Next( 3 ) == 0 ? 1 + Rnd.Next( 8 ) : 1;
+								if( a + nLen > N ) continue;
+								int b = Math.Max( 0, Math.Min( N - nLen, a + Rnd.Next( 2 * nR + 1 ) - nR ) );
+								if( a == b ) continue;
+								if( nLen == 1 && Rnd.Next( 4 ) == 0 ) _Apply( anT, new _Chg { Kind = 0, A = a, B = b } );
+								else {
+									// (a run of faces to another place)
+									if( b > a ) Array.Copy( an, a + nLen, anT, a, b - a ); else Array.Copy( an, b, anT, b + nLen, a - b );
+									Array.Copy( an, a, anT, b, nLen );
+								}
+							}
+							int nOff = _PacketsOff( L, anT );
+							if( nOff > nNow && Rnd.NextDouble() >= Math.Exp( (nNow - nOff) / fT ) ) continue;
+							nAsked++;
+							if( L.Twice ? !StripOrder.Perfect( _Decode( L, anT ) ) : !_QuickLegal( L, anT ) ) continue;
+							nLegal++;
+							int[] z = an; an = anT; anT = z;
+							nNow = nOff;
+							if( nOff < nBest ) { nBest = nOff; anBest = (int[])an.Clone(); }
+						}
+						if( anBest != null ) { anFrom = (int[])anBest.Clone(); nFrom = nBest; }
+						_ComboNote( "packetseat:   seed {0}: ends at {1}, best {2}", nSeed, nNow, nBest );
+					}
+					// (LMTOOLS: the faces still off)
+#if LMTOOLS
+					if( _ComboDiag && nBest > 0 ) {
+						int[] an = anBest ?? an0;
+						for( int i = 0; i < N; i++ ) {
+							int[] F = L.O0[an[i] / 3]; int q = L.KeyOf[an[i] / 3], r0 = an[i] % 3;
+							Console.WriteLine( "    seat {0}: {1},{2},{3} {4}", i, F[r0], F[(r0 + 1) % 3], F[(r0 + 2) % 3], q < 0 ? "-" : string.Join( " ", L.KeyT[q].Select( z => "p" + z[0] + "#" + z[1] + (z[2] != F[r0] ? "*" + z[2] : "") ) ) );
+						}
+					}
+#endif
+				}, true );
+				bool bTaken = false;
+				if( nBest == 0 && anBest != null ) bTaken = _WriteCombo( Mesh, L, anBest );
+				if( bTaken ) PacketSeats++; else PacketSeatsLeft++;
+				_ComboNote( "packetseat: {0} seg {1} list at {2}: {3} faces, off its packets {4} -> {5} ({6} legal of {7} asked){8}{9}", Mesh.Name, x.Seg, r.Cluster.ListStart, N, nOff0, nBest, nLegal, nAsked, bOpen ? "" : ", not opened", bTaken ? ", written" : "" );
+			}
+		}
 		static bool _ComboPass( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, HashSet<int> SegOff, int[] anPhases ) {
 			bool bAny = false;
 			s_nClimbs = 0;
@@ -1164,6 +1264,8 @@ namespace Unpasm {
 				string sSet = _TriSet( _ApeTris( f.Segments[s], m ) );
 				ApeMaterial From = _ResumeApe.Segments[s].Materials.FirstOrDefault( q => q.NumIndices == m.NumIndices && _TriSet( _ApeTris( _ResumeApe.Segments[s], q ) ) == sSet );
 				if( From == null ) { nDiff++; continue; }
+				// (a list CopySeat put in order in this run keeps it)
+				if( _CopySeated.Contains( s + ":" + string.Join( ",", _ApeTris( f.Segments[s], m ).First().OrderBy( i => i ) ) ) ) continue;
 				for( int k = 0; k < m.NumIndices; k++ ) f.Segments[s].Indices[(int)m.FirstIndex + k] = _ResumeApe.Segments[s].Indices[(int)From.FirstIndex + k];
 			}
 			if( nDiff > 0 ) Console.WriteLine( "  resume: {0}: {1} materials not in the earlier file", Mesh.Name, nDiff );

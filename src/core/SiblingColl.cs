@@ -33,14 +33,52 @@ namespace Unpasm {
 			}
 			return _Sibs;
 		}
+		// The same for a list with collision data of its own (ListsElsewhere, --nolistselsewhere): any mesh of the master with the same list,
+		// face for face by the vertices' order, whose packets part the faces otherwise.  gowrratad00, grmrratad00, grdrratad01 and
+		// grmrratad01 have one list 0 (676 faces) in two poses, so in two sets of packets, and one order has both...
+		public static bool ListsElsewhere = true;
+		static Dictionary<string, List<string>> _ListsBy;		// (the meshes a list of so many faces and such strips is in)
+		static string _ListSig( XbCluster c ) { return c.ListTriCount + ":" + string.Join( ",", c.Strips.Select( s => s.TriCount ) ); }
+		static int[][] _ListInfoElsewhere( XbMesh Mesh, XbCluster Cluster, List<int[]> ListFaces, List<int[]> StripFaces, int[][] aOwn ) {
+			if( !ListsElsewhere || SiblingMaster == null || ListFaces.Count + StripFaces.Count < 100 ) return null;
+			if( _ListsBy == null ) {
+				_ListsBy = new Dictionary<string, List<string>>();
+				foreach( MstEntry e in SiblingMaster.Entries.Where( q => q.Ext == "ape" ).OrderBy( q => q.Base, StringComparer.Ordinal ) ) {
+					XbMesh m;
+					try { m = XbMesh.Read( SiblingMaster, e ); } catch( Exception ) { continue; }
+					if( m.CollTris.Count == 0 ) continue;
+					foreach( string s in m.Materials.SelectMany( q => q.Clusters ).Select( c => _ListSig( c ) ).Distinct() ) {
+						List<string> L;
+						if( !_ListsBy.TryGetValue( s, out L ) ) _ListsBy[s] = L = new List<string>();
+						L.Add( e.Base );
+					}
+				}
+			}
+			List<string> In;
+			if( !_ListsBy.TryGetValue( _ListSig( Cluster ), out In ) ) return null;
+			string sBase = System.IO.Path.GetFileNameWithoutExtension( Mesh.Name );
+			Func<int[][], string> Parts = a => { Dictionary<int, int> At = new Dictionary<int, int>(); return string.Join( " ", a.Select( q => { int n; if( q == null ) return "-"; if( !At.TryGetValue( q[0], out n ) ) At[q[0]] = n = At.Count; return n + "." + q[1]; } ) ); };
+			string sOwn = Parts( aOwn );
+			foreach( string s in In ) {
+				if( s.Equals( sBase, StringComparison.OrdinalIgnoreCase ) ) continue;
+				int[][] a = _InfoIn( new List<XbMesh> { XbMesh.Read( SiblingMaster, SiblingMaster.Find( s + ".ape" ) ) }, Cluster, ListFaces, StripFaces );
+				if( a == null || Parts( a ) == sOwn ) continue;
+#if LMTOOLS
+				Console.WriteLine( "  elsewhere: {0} list at {1}: {2} has it too, in other packets", Mesh.Name, Cluster.ListStart, s );
+#endif
+				return a;
+			}
+			return null;
+		}
 		// Each face's collision triangle (as MakeChain gives it, in this list's vertices) from the first sibling with the same list and
 		// collision data for it; null where none has...
-		static int[][] _SiblingInfo( XbMesh Mesh, XbCluster Cluster, List<int[]> ListFaces, List<int[]> StripFaces ) {
+		static int[][] _SiblingInfo( XbMesh Mesh, XbCluster Cluster, List<int[]> ListFaces, List<int[]> StripFaces ) { return _InfoIn( _SiblingsOf( Mesh ), Cluster, ListFaces, StripFaces ); }
+		static int[][] _InfoIn( List<XbMesh> In, XbCluster Cluster, List<int[]> ListFaces, List<int[]> StripFaces ) {
 			List<int[]> FA = ListFaces.Concat( StripFaces ).ToList();
 			List<int> V = _TwinVerts( ListFaces, StripFaces );
 			Dictionary<int, int> Loc = new Dictionary<int, int>();
 			for( int i = 0; i < V.Count; i++ ) Loc[V[i]] = i;
-			foreach( XbMesh m in _SiblingsOf( Mesh ) ) {
+			foreach( XbMesh m in In ) {
 				if( m.CollTris.Count == 0 ) continue;
 				foreach( XbCluster c in m.Materials.SelectMany( q => q.Clusters ) ) {
 					if( c.ListTriCount != Cluster.ListTriCount || !c.Strips.Select( s => s.TriCount ).SequenceEqual( Cluster.Strips.Select( s => s.TriCount ) ) ) continue;

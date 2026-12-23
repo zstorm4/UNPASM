@@ -516,7 +516,19 @@ namespace Unpasm {
 			double fGLeast = double.MaxValue;
 			m_bAim = false;
 			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0); nStart++ ) {
-				if( nStart == AnnealStarts ) { m_bAim = true; _AimInit(); }
+				if( nStart == AnnealStarts ) {
+					m_bAim = true; _AimInit();
+					// (another mesh's packets for the same list held too, and the best order so far built again to have them)
+					int[][] aToo = InfoElsewhere != null && Info.Any( q => q != null ) ? InfoElsewhere( Info ) : null;
+					if( aToo != null && _TakeToo( aToo ) ) {
+						int[] RotG = new int[N], RotV = new int[N];
+						int[] OrdG = GOrd != null ? _Rebuild( GOrd, GRot, RotG, new int[0] ) : null, OrdV = bUses ? _Rebuild( OrdU, RotU, RotV, new int[0] ) : null;
+						if( OrdG != null && _Valid( OrdG, RotG ) ) { GOrd = OrdG; GRot = RotG; } else GOrd = null;
+						if( OrdV != null && _Valid( OrdV, RotV ) ) { OrdU = OrdV; RotU = RotV; } else bUses = false;
+						if( GOrd == null && bUses ) { GOrd = OrdU; GRot = RotU; }
+						if( GOrd == null ) { _PrevP2 = null; m_InfoToo = null; } else sNote += " (another mesh's packets too)";
+					}
+				}
 				int nRuns = m_bAim ? AnnealAimRuns : AnnealRuns;
 				// (every other of the aimed starts afresh, the first from the best order so far: what that one is short of can be the order's
 				// own, grdrratad01 list 0 stood three times one face short at rounds 24-26, which gowrratad00's passed from another)
@@ -615,7 +627,11 @@ namespace Unpasm {
 						if( Rs.Solved && m_bAim ) AnnealAimSolved++;
 						if( Rs.Solved ) return sNote + string.Format( " [annealed{2}, {0} runs, start {1}: ok]", nRunsAll, nStart, m_bAim ? " with aim" : "" );
 						// (every round right, the strips in another order: the commits that order needs asked for from here on)
-						if( Rs.Bad > Rs.Rounds && StripPred == null && _StripOrder( Ord, Rot ) ) { sNote += " (strips' order asked)"; Cur = _Forced( Ord, Rot, true, 1e9 ); fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
+						if( Rs.Bad > Rs.Rounds && StripPred == null && _StripOrder( Ord, Rot ) ) { sNote += " (strips' order asked)"; Cur = _Forced( Ord, Rot, true, 1e9 ); fLeast = Cur.E; BOrd = Ord; BRot = Rot;
+							// (the aimed starts: from here with the heat and the runs of a new start.  grdrratad01 list 0 came to this with every round
+							// and list face right, 6 of the strips' places wrong, too cold to put a strip before another)
+							if( m_bAim ) { nRun = 0; nTry = 0; }
+						}
 					}
 #if LMTOOLS
 					if( Diag && nMoves % 2000 == 0 ) Console.WriteLine( "    inv:   anneal: start {0}, run {1}: {2:0.##} ({3} of {4} rounds wrong), least {5:0.##}; heat {6:0.###}", nStart, nRun, Cur.E, Cur.Bad, Cur.Rounds, fLeast, fT );

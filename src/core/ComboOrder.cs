@@ -1129,7 +1129,8 @@ namespace Unpasm {
 			uint[][] BestIdx = null;
 			Dictionary<XbCluster, List<int[]>> BestFinal = null;
 			foreach( int[] anPhases in new[] { new[] { 2 }, new[] { 3 }, new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
-				if( nBest == 0 || (anPhases[0] == 3 && (!NoDrawPlaces || SegOff.Count == 0)) || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
+				if( nBest == 0 ) break;
+				if( (anPhases[0] == 3 && (!NoDrawPlaces || SegOff.Count == 0)) || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) continue;
 				if( _ComboPass( Mesh, f, Ctxs, SegOff, anPhases ) ) {
 					_FitSpheresAndLightmapUVs( Mesh, f );
 					int nMtlLeft = MtlOff.Count( m => _MtlOff( Mesh, Mesh.Materials[m] ) );

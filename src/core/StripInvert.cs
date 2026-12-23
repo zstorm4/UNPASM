@@ -1716,6 +1716,21 @@ namespace Unpasm {
 				}
 				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
 			}
+			// (still not: the climb on forced runs, a pass of its own after both of those, so a list they solve keeps the order they give it:
+			// inside the first of them it came before gf_emp02's list 0 and grmctank_00's at 1669 were solved, and gave them others)
+			if( R == null && ForceClimb && WideSearch && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				for( int nW = 0; nW < (WideSweep && SweepStart && PosOf != null ? 2 : 1) && R == null; nW++ ) {
+					StripInvert s6 = new StripInvert();
+					s6.m_bWide = s6.m_bClimb = true;
+					s6.m_bSweepStart = nW == 1;
+					bool bGood6;
+					List<int[]> R6 = s6._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood6 );
+					if( R6 != null ) { R = R6; bGood = bGood6; }
+					sNote += " [climb" + (nW == 1 ? ", from a sweep order" : "") + ": " + s6.Note + "]";
+				}
+				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
+			}
 			// (still not: every round's wrongness added up and annealed: StripAnneal.cs)
 			if( R == null && AnnealSearch && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
 				int[] FOrd = FailOrd, FRot = FailRot;
@@ -2587,6 +2602,7 @@ namespace Unpasm {
 			for( int a = 0; a < N; a++ ) { Add( a, N - 1 ); Add( a, 0 ); }
 			return C;
 		}
+		bool m_bClimb;		// (the pass of the climb alone)
 		public static bool ForceHidOwn = true;		// (--noforcehidown)
 		bool _ForceClimb( ref int[] Ord, ref int[] Rot, ref Res Cur ) {
 			int nMax = Math.Min( ForceRuns, ForceRunFaces / Math.Max( N, 1 ) );
@@ -3053,7 +3069,7 @@ namespace Unpasm {
 #endif
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTONLY" ) != null ) { Note = "start file only"; return null; }
-			if( s_bForceFirst && !m_bWide && !m_bAnneal ) { Note = "lab: the wide pass only"; return null; }
+			if( s_bForceFirst && !m_bClimb && !m_bAnneal ) { Note = "lab: the wide pass only"; return null; }
 			// (lab, UNPASM_INVSTARTUSE: the start file's order searched on from)
 			if( m_ArtOrd != null && Environment.GetEnvironmentVariable( "UNPASM_INVSTARTUSE" ) != null ) { Ord = (int[])m_ArtOrd.Clone(); Rot = (int[])m_ArtRot.Clone(); Cur = _Eval( Ord, Rot, true ); First += " [start file: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]"; m_ArtOrd = null; }
 #endif
@@ -3087,7 +3103,7 @@ namespace Unpasm {
 			int[][] PredFc0 = ListPred;
 			List<int[]>[] HidFc0 = m_aHid == null ? null : m_aHid.Select( L => L == null ? null : new List<int[]>( L ) ).ToArray();
 			if( m_bAnneal && !Cur.Solved ) First += _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
-			if( m_bWide && !Cur.Solved && !s_bForceFirst ) {
+			if( m_bWide && !Cur.Solved && !s_bForceFirst && !m_bClimb ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}
 			if( m_bDrift && !Cur.Solved ) {
@@ -3102,7 +3118,7 @@ namespace Unpasm {
 			}
 			// (agent 8, lab: where the beam does not solve it, the short moves from the same first order; taken only where they solve it,
 			// so the searches after this one go on as they did)
-			if( m_bWide && !Cur.Solved && ShortClimb > 0 && !s_bForceFirst ) {
+			if( m_bWide && !Cur.Solved && ShortClimb > 0 && !s_bForceFirst && !m_bClimb ) {
 				Res CurS = CurW0;
 				ShortClimbs++;
 				m_nShortMax = Math.Min( ShortClimbRuns, ShortClimbFaces / Math.Max( N, 1 ) );
@@ -3113,7 +3129,7 @@ namespace Unpasm {
 			}
 			// (agent 8m: where neither solves it, the climb on forced runs, from the pass's first order and then from the furthest one;
 			// taken only where it solves the list, so the searches after this one go on as they did)
-			if( m_bWide && !Cur.Solved && ForceClimb ) {
+			if( (m_bClimb || (m_bWide && m_bOld)) && !Cur.Solved && ForceClimb ) {
 				ForceClimbs++;
 				for( int nFrom = 0; nFrom < 2 && !Cur.Solved; nFrom++ ) {
 					int[] OrdFc = nFrom == 0 ? OrdFc0 : Ord, RotFc = nFrom == 0 ? RotFc0 : Rot;
@@ -3138,6 +3154,7 @@ namespace Unpasm {
 			// way), then the loose way (any move the tables like that loses no round).  Each solves lists the other does not...
 			int[] Ord0 = Ord, Rot0 = Rot;
 			Res Cur0 = Cur;
+			if( m_bClimb ) nBudget = 0;		// (the climb alone)
 			int nBudgetIn = nBudget;
 			int nBudgetAll = m_bWide ? nBudget / 4 : nBudget;		// (after the wide search: a quarter of the runs)
 			// ...and, still not solved, a third time (IntroSearch) from the further of the two, with the order also built again

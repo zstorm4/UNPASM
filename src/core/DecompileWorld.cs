@@ -62,6 +62,23 @@ namespace Unpasm {
 			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved;
 		}
 
+		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
+		// CullNone (--nocullnone): an object's FMATH_MAX_FLOAT (1e30, "no cull distance") written as none, a real one as the float pasm squares back to it.
+		public static bool CullNone = true;
+
+		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
+		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
+		static float _CullDistance( float fDist2 ) {
+			float f0 = (float)Math.Sqrt( fDist2 );
+			foreach( int d in new[] { 0, 1, -1, 2, -2 } ) {
+				float f = FBits.To( FBits.Of( f0 ) + d );
+				if( f >= 1.0f && (float)((double)f * f) == fDist2 ) {
+					return f;
+				}
+			}
+			return f0;
+		}
+
 		static double _Dot( Vec3 a, Vec3 b ) { return (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z; }
 		static Vec3 _Sub( Vec3 a, Vec3 b ) { return new Vec3( a.X - b.X, a.Y - b.Y, a.Z - b.Z ); }
 		static Vec3 _Cross( Vec3 a, Vec3 b ) { return new Vec3( a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X ); }
@@ -151,7 +168,7 @@ namespace Unpasm {
 					o.Flags = _ObjectFlags( s.MeshInstFlags );
 					if( NoLMUse != null && NoLMUse.Contains( i ) ) o.Flags |= 0x8000;		// left out of the bake (LightBlock)
 					if( NoBlock != null && NoBlock.Contains( i ) ) o.Flags |= 0x10000;		// lit, but its triangles never block (pasm bRayTest)
-					o.CullDistance = s.CullDist2 >= 3.0e38f || s.CullDist2 <= 0 ? 0 : (float)Math.Sqrt( s.CullDist2 );
+					o.CullDistance = s.CullDist2 >= (CullNone ? 1.0e30f : 3.0e38f) || s.CullDist2 <= 0 ? 0 : CullNone ? _CullDistance( s.CullDist2 ) : (float)Math.Sqrt( s.CullDist2 );
 					o.Tint = (o.Flags & 0x4000) != 0 ? s.Tint : new Vec3( 0, 0, 0 );
 					o.UserData = aUser;
 					int nIndex = f.Objects.Count;

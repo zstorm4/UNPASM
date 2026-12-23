@@ -422,6 +422,70 @@ namespace Unpasm {
 			} );
 			return sNote;
 		}
+		// The nodes of a segment's collision trees that its triangles' order as the .ape has it does not divide as the master's leaves are:
+		// pasm cuts a node at its triangles' average centroid, a float sum in their order times rcpss of their count (MLMesh_Coll.cpp
+		// GenerateNode; a6's audit of pasm.exe 0x45A560), so another order can take a triangle that lies on the cut to the other side
+		// (grdhshady01 segment 36: one across the middle of the head, o24).  A node holds when on some axis every triangle of its first child is
+		// below the cut and none of the second's is...
+		public static bool ComboCuts = true;			// (--nocombocuts)
+		static Dictionary<int, HashSet<long>> s_CutsOff = new Dictionary<int, HashSet<long>>();	// (by segment, as the pass found it: those are not asked)
+		static HashSet<long> _CutsOff( XbMesh Mesh, _SegCtx x ) {
+			HashSet<long> Off = new HashSet<long>();
+			XbSeg Seg = Mesh.Segs[x.Seg];
+			if( Seg.BoneMtxCount > 1 ) return Off;
+			bool bBone = Mesh.Bones.Count > 0 && Seg.BoneMtxCount == 1 && Seg.BoneMtxIndex[0] < Mesh.Bones.Count;
+			Func<Vec3, Vec3> Bone = p => bBone ? _PasmToBone( Mesh.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p ) : p;
+			Func<Vec3, string> S1 = p => (p.X + 0f).ToString( "R" ) + "," + (p.Y + 0f).ToString( "R" ) + "," + (p.Z + 0f).ToString( "R" );
+			Func<Vec3, Vec3, Vec3, string> Key = ( a, b, c ) => { string[] s = { S1( a ), S1( b ), S1( c ) }; Array.Sort( s, StringComparer.Ordinal ); return s[0] + ";" + s[1] + ";" + s[2]; };
+			Dictionary<string, Queue<XbCollTri>> By = new Dictionary<string, Queue<XbCollTri>>();
+			foreach( XbCollTri t in Mesh.CollTris ) {
+				if( t.Seg != x.Seg ) continue;
+				string k = Key( Mesh.GetVertex( t.VB, t.Idx[0] ).Pos, Mesh.GetVertex( t.VB, t.Idx[1] ).Pos, Mesh.GetVertex( t.VB, t.Idx[2] ).Pos );
+				Queue<XbCollTri> Q;
+				if( !By.TryGetValue( k, out Q ) ) By[k] = Q = new Queue<XbCollTri>();
+				Q.Enqueue( t );
+			}
+			// (the triangles in the order pasm pools them, each with its leaf)
+			Dictionary<int, List<KeyValuePair<int, float[]>>> Pool = new Dictionary<int, List<KeyValuePair<int, float[]>>>();
+			foreach( ApeMaterial m in _KongMtls( x.Ape ) ) for( int k = (int)m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+				Vec3 a = Bone( x.Ape.Verts[(int)x.Ape.Indices[k]].Pos ), b = Bone( x.Ape.Verts[(int)x.Ape.Indices[k + 1]].Pos ), c = Bone( x.Ape.Verts[(int)x.Ape.Indices[k + 2]].Pos );
+				Queue<XbCollTri> Q;
+				if( !By.TryGetValue( Key( a, b, c ), out Q ) || Q.Count == 0 ) continue;
+				XbCollTri t = Q.Dequeue();
+				List<KeyValuePair<int, float[]>> L;
+				if( !Pool.TryGetValue( t.Tree, out L ) ) Pool[t.Tree] = L = new List<KeyValuePair<int, float[]>>();
+				L.Add( new KeyValuePair<int, float[]>( t.Node, new[] { (float)((float)((float)(a.X + c.X) + b.X) * 0.33333334f), (float)((float)((float)(a.Y + c.Y) + b.Y) * 0.33333334f), (float)((float)((float)(a.Z + c.Z) + b.Z) * 0.33333334f) } ) );
+			}
+			foreach( var kv in Pool ) {
+				HashSet<int> Leaves = new HashSet<int>( kv.Value.Select( q => q.Key ) );
+				int nNodes = Mesh.CollTrees[kv.Key].NodeCount, nNext = 1;
+				// (the nodes as pasm numbers them: a node's two children together, the first's own before the second's.  Each node's leaves come back)
+				Func<int, int, HashSet<int>> Walk = null;
+				Walk = ( n, nDepth ) => {
+					HashSet<int> In = new HashSet<int> { n };
+					if( Leaves.Contains( n ) || nNext + 1 >= nNodes || nDepth > 64 ) return In;
+					int c0 = nNext;
+					nNext += 2;
+					HashSet<int> A = Walk( c0, nDepth + 1 ), B = Walk( c0 + 1, nDepth + 1 );
+					float[] af = new float[3];
+					List<KeyValuePair<int, float[]>> T = kv.Value.Where( q => A.Contains( q.Key ) || B.Contains( q.Key ) ).ToList();
+					foreach( var q in T ) for( int j = 0; j < 3; j++ ) af[j] = (float)(af[j] + q.Value[j]);
+					float fR = IntelSse.Rcp( (float)T.Count );
+					bool bOK = false;
+					for( int j = 0; j < 3 && !bOK; j++ ) { float fCut = (float)(af[j] * fR); bOK = T.All( q => (q.Value[j] < fCut) == A.Contains( q.Key ) ); }
+					if( !bOK ) Off.Add( ((long)kv.Key << 32) | (uint)n );
+					In.UnionWith( A ); In.UnionWith( B );
+					return In;
+				};
+				Walk( 0, 0 );
+			}
+			return Off;
+		}
+		static bool _CutsHold( XbMesh Mesh, _SegCtx x ) {
+			HashSet<long> Was;
+			if( !ComboCuts || !s_CutsOff.TryGetValue( x.Seg, out Was ) ) return true;
+			return _CutsOff( Mesh, x ).IsSubsetOf( Was );
+		}
 		// The orders chosen written to the .ape, the way the other passes write them; false where the stripper's path does not take one...
 		static bool _WriteCombo( XbMesh Mesh, _CList L, int[] an ) {
 			List<uint[]> T2 = L.R.Orig.Select( t => (uint[])t.Clone() ).ToList();
@@ -431,7 +495,13 @@ namespace Unpasm {
 			_ForceOrder = null;
 			ApartTris.Clear();
 			if( !bOK || T2.Count * 3 != (int)L.R.Mtl.NumIndices ) return false;
+			uint[] anWas = L.X.Ape.Indices.ToArray();
 			_WriteRedo( L.X.Ape.Indices, L.R, T2 );
+			if( !_CutsHold( Mesh, L.X ) ) {
+				_ComboNote( "{0} seg {1} list at {2}: the order takes a triangle to another collision leaf: not written", Mesh.Name, L.X.Seg, L.C.ListStart );
+				for( int k = 0; k < anWas.Length; k++ ) L.X.Ape.Indices[k] = anWas[k];
+				return false;
+			}
 			_FinalOrder[L.C] = O;
 			return true;
 		}
@@ -499,6 +569,8 @@ namespace Unpasm {
 
 		// A material of several lists: orders of each that keep its segment's sum (nTol: or leave it so many steps off, for SphereFit), the lists
 		// gone through together.  True: written, the material right and every segment and material that was right still so...
+		static List<KeyValuePair<_CList, int[]>> s_NearChain;
+		static XbMaterial s_NearOf;
 		static bool _ComboMaterial( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, XbMaterial m, int nTol ) {
 			Dictionary<XbCluster, _CList> Of = new Dictionary<XbCluster, _CList>();
 			string sEach = "";
@@ -524,9 +596,21 @@ namespace Unpasm {
 				else { Chain.Add( new KeyValuePair<_CList, float[]>( null, _Flat( K.SelectMany( t => t ).Select( i => _VPos( Mesh, c.VB, i ) ).ToList() ) ) ); sEach += " -"; }
 			}
 			int nStates;
-			List<int[]> Hits = _ComboChain( Chain, 1, (float)(1f / (float)nCorners), new[] { m.AveragePos.X, m.AveragePos.Y, m.AveragePos.Z }, false, out nStates );
+			List<int[]> Hits = _ComboChain( Chain, 1, (float)(1f / (float)nCorners), new[] { m.AveragePos.X, m.AveragePos.Y, m.AveragePos.Z }, nTol == 0, out nStates );
 			_ComboNote( "{0} material {1}: {2} lists (segments within {6} steps), orders each{3}, {4} sums: {5}", Mesh.Name, Mesh.Materials.IndexOf( m ), m.Clusters.Count, sEach, nStates, Hits == null ? "none right" : Hits.Count + " found (" + string.Join( " ", Hits[0] ) + ")", nTol );
 			if( Hits == null ) return false;
+			// (none right: the nearest kept, for _ClimbMaterial to start from.  grd1amb1_00 material 0: 1 step off in z in every sum,
+			// where the lists' own orders are hundreds off)
+			{
+				float[] afS = new float[3];
+				for( int k = 0; k < Chain.Count; k++ ) { if( Chain[k].Key == null ) _Add( afS, Chain[k].Value ); else _AddOrder( afS, Chain[k].Key.Pos[1], Hits[0][k] == 0 ? Enumerable.Range( 0, Chain[k].Key.N ).Select( t => t * 3 ).ToArray() : Chain[k].Key.Found[Hits[0][k] - 1] ); }
+				float fM = (float)(1f / (float)nCorners);
+				if( (float)(afS[0] * fM) != m.AveragePos.X || (float)(afS[1] * fM) != m.AveragePos.Y || (float)(afS[2] * fM) != m.AveragePos.Z ) {
+					s_NearChain = Enumerable.Range( 0, Chain.Count ).Where( k => Hits[0][k] > 0 ).Select( k => new KeyValuePair<_CList, int[]>( Chain[k].Key, Chain[k].Key.Found[Hits[0][k] - 1] ) ).ToList();
+					s_NearOf = m;
+					return false;
+				}
+			}
 			Dictionary<_SegCtx, uint[]> Was = Ctxs.ToDictionary( x => x, x => x.Ape.Indices.ToArray() );
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
 			Dictionary<_SegCtx, bool> SumWas = Ctxs.ToDictionary( x => x, x => _SegSumRight( Mesh, x.Seg, x.Ape ) ), OffWas = Ctxs.ToDictionary( x => x, x => _SphereOff( Mesh, x ) );
@@ -565,6 +649,8 @@ namespace Unpasm {
 			var Rs = Ctxs.SelectMany( x => x.Redos.Where( r => m.Clusters.Contains( r.Cluster ) && r.Mtl.NumIndices >= 36 ).Select( r => new KeyValuePair<_SegCtx, _Redo>( x, r ) ) ).OrderByDescending( q => q.Value.Mtl.NumIndices ).Take( ComboClimbLists ).ToList();
 			Dictionary<_SegCtx, uint[]> Was = Ctxs.ToDictionary( x => x, x => x.Ape.Indices.ToArray() );
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
+			if( s_NearChain != null && s_NearOf == m ) foreach( var kv in s_NearChain ) _WriteCombo( Mesh, kv.Key, kv.Value );
+			s_NearChain = null;
 			for( int nSweep = 0; nSweep < ComboSweeps; nSweep++ ) {
 				foreach( var kv in Rs ) {
 					_CList L = _MakeCList( Mesh, kv.Key, kv.Value );
@@ -720,6 +806,8 @@ namespace Unpasm {
 			if( SegOff.Count == 0 && MtlOff.Count == 0 ) return;
 			_ComboNote( "{0}: segments off {1}; materials off {2}", Mesh.Name, string.Join( " ", SegOff ), string.Join( " ", MtlOff ) );
 			_ChgKnown.Clear(); _ClimbedFrom.Clear();
+			s_CutsOff = Ctxs.ToDictionary( x => x.Seg, x => _CutsOff( Mesh, x ) );
+			if( s_CutsOff.Any( q => q.Value.Count > 0 ) ) _ComboNote( "{0}: collision nodes not divided as the master's before the pass: {1}", Mesh.Name, string.Join( " ", s_CutsOff.Where( q => q.Value.Count > 0 ).Select( q => "s" + q.Key + ":" + q.Value.Count ) ) );
 			Vec3[][] Fitted = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
 			uint[][] aIdx = f.Segments.Select( g => g.Indices.ToArray() ).ToArray();
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );

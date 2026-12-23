@@ -103,11 +103,11 @@ namespace Unpasm {
 		// makes one material of each kind over the whole world (ApeToKongFormat.cpp 505-560), and every volume takes them in that
 		// order.  Returns what puts the switches back...
 		static Action _DataFileRules() {
-			bool bPlace = Decompile.CollOnlyPlace, bPacket = Decompile.CollOnlyPacketOrder, bInvert = Decompile.Invert, bFold = Decompile.FoldRepeats, bIndex = StripOrder.IndexCheck, bCopy = Decompile.CopyPlace;
+			bool bPlace = Decompile.CollOnlyPlace, bPacket = Decompile.CollOnlyPacketOrder, bInvert = Decompile.Invert, bFold = Decompile.FoldRepeats, bIndex = StripOrder.IndexCheck, bCopy = Decompile.CopyPlace, bLo = Decompile.LoPlace;
 			int nX87 = NvStrip.X87;
-			Decompile.CollOnlyPlace = Decompile.CollOnlyPacketOrder = Decompile.Invert = Decompile.FoldRepeats = Decompile.CopyPlace = StripOrder.IndexCheck = false;
+			Decompile.CollOnlyPlace = Decompile.CollOnlyPacketOrder = Decompile.Invert = Decompile.FoldRepeats = Decompile.CopyPlace = Decompile.LoPlace = StripOrder.IndexCheck = false;
 			NvStrip.X87 = 0;
-			return () => { Decompile.CollOnlyPlace = bPlace; Decompile.CollOnlyPacketOrder = bPacket; Decompile.Invert = bInvert; Decompile.FoldRepeats = bFold; StripOrder.IndexCheck = bIndex; Decompile.CopyPlace = bCopy; NvStrip.X87 = nX87; };
+			return () => { Decompile.CollOnlyPlace = bPlace; Decompile.CollOnlyPacketOrder = bPacket; Decompile.Invert = bInvert; Decompile.FoldRepeats = bFold; StripOrder.IndexCheck = bIndex; Decompile.CopyPlace = bCopy; Decompile.LoPlace = bLo; NvStrip.X87 = nX87; };
 		}
 
 		public static Result World( XbWorld w, string sName ) {

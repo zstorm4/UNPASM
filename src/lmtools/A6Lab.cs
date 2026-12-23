@@ -11,6 +11,8 @@ using System.Linq;
 namespace Unpasm {
 
 	static class A6Lab {
+		static int Mt2( XbMesh M, XbCluster c ) { for( int i = 0; i < M.Materials.Count; i++ ) if( M.Materials[i].Clusters.Contains( c ) ) return i; return -1; }
+		static bool s_bSay = Environment.GetEnvironmentVariable( "UNPASM_SAY" ) != null;
 		// The order the first uses give (each face that brings a vertex in, in index order; a face that brings none as early as its
 		// packet and its vertices let it), then climbed: one face to another place, taken by how many neighbours of the compiled list come out
 		// of the stripper as neighbours.  a6 climb <raw .ape> <list start> <tries> [<seed> [<order file in> [<order file out>]]]
@@ -32,6 +34,43 @@ namespace Unpasm {
 						Console.WriteLine( "{0}\t{1}\t{2}\t{3}\tstart {4}\tbest {5}\tof {6}\tasked {7}\t{8} ms\t{9}\t{10}", Path.GetFileNameWithoutExtension( sFile ), c1.ListStart, M.Triangles( c1 ).Count, c1.Strips.Count, FirstUseClimb.Start, FirstUseClimb.Best, FirstUseClimb.Full, FirstUseClimb.Asked, W1.ElapsedMilliseconds, bDone ? "SOLVED" : "left", FirstUseClimb.Note );
 					}
 				}
+				return 0;
+			}
+			// (are a VB's vertices numbered by its lists in the order they stand in the index buffer?  a6 ibvb <raw .ape>...: of the pairs of lists
+			// one of which ends lower and holds every vertex up to its end, how many have the lower one first in the index buffer)
+			if( asArgs.Length > 2 && asArgs[1] == "ibvb" ) {
+				int nFirst = 0, nAfter = 0, nLists = 0, nVBs = 0, nKeyAfter = 0; int[] anBad = new int[5], anVB = new int[5];
+				foreach( string sFile in asArgs.Skip( 2 ).SelectMany( a => Directory.Exists( a ) ? Directory.GetFiles( a, "*.ape" ) : new[] { a } ) ) {
+					XbMesh M = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue );
+					List<XbCluster> C = M.Materials.SelectMany( q => q.Clusters ).Where( q => M.Triangles( q ).Count > 0 ).ToList();
+					foreach( var g in C.GroupBy( q => q.VB ) ) {
+						// (the lists in one order or another: the vertices each brings in must all go on from those before it)
+						Dictionary<XbCluster, int> Mt = new Dictionary<XbCluster, int>();
+						for( int m1 = 0; m1 < M.Materials.Count; m1++ ) foreach( XbCluster k in M.Materials[m1].Clusters ) Mt[k] = m1;
+						for( int nKey = 0; nKey < 5; nKey++ ) {
+							int nTop = -1, nBad = 0; HashSet<int> Have = new HashSet<int>();
+							IEnumerable<XbCluster> By = nKey == 0 ? g.OrderBy( q => q.IB ).ThenBy( q => q.ListStart ) : nKey == 1 ? g.OrderBy( q => Mt[q] ).ThenBy( q => q.Seg ) : nKey == 2 ? g.OrderBy( q => q.Seg ).ThenBy( q => Mt[q] ) : nKey == 3 ? g.OrderBy( q => q.Seg ).ThenBy( q => q.IB ).ThenBy( q => q.ListStart ) : g.OrderBy( q => q.Seg ).ThenBy( q => q.LOD ).ThenBy( q => Mt[q] );
+							foreach( XbCluster k in By ) {
+								List<int> New = M.Triangles( k ).SelectMany( f => f ).Distinct().Where( v => !Have.Contains( v ) ).ToList();
+								if( New.Count > 0 && (New.Min() != nTop + 1 || New.Max() - New.Min() + 1 != New.Count) ) nBad++;
+								foreach( int v in New ) { Have.Add( v ); nTop = Math.Max( nTop, v ); }
+							}
+							anBad[nKey] += nBad; if( nBad > 0 ) anVB[nKey]++;
+						}
+						nVBs++; nLists += g.Count();
+						foreach( XbCluster k in g ) foreach( XbCluster c2 in g ) {
+							if( k == c2 || k.IB != c2.IB ) continue;
+							List<int[]> TK = M.Triangles( k ), T2 = M.Triangles( c2 );
+							int n2 = T2.Max( f => f.Max() );
+							if( n2 >= TK.Max( f => f.Max() ) || n2 < TK.Min( f => f.Min() ) || !Decompile._NumberedBelow( M, k, n2 ) ) continue;
+							if( c2.ListStart < k.ListStart ) nFirst++; else nAfter++;
+							// (the other's place by segment, LOD and material against this one's)
+							int nCmp = c2.Seg != k.Seg ? c2.Seg - k.Seg : c2.LOD != k.LOD ? c2.LOD - k.LOD : Mt2( M, c2 ) - Mt2( M, k );
+							if( nCmp > 0 ) { nKeyAfter++; if( s_bSay ) Console.WriteLine( "{0}: list {1} (seg {2}) shares vertices with list {3} (seg {4}), which ends lower and comes after it", Path.GetFileNameWithoutExtension( sFile ), k.ListStart, k.Seg, c2.ListStart, c2.Seg ); }
+						}
+					}
+				}
+				Console.WriteLine( "{0} lists in {1} VBs; lists that do not go on (VBs with one) by index buffer {2}, material segment {3}, segment material {4}, segment index buffer {5}, segment LOD material {6}; pairs {7} / {8}, by segment LOD material the lower one after {9}", nLists, nVBs, anBad[0] + " (" + anVB[0] + ")", anBad[1] + " (" + anVB[1] + ")", anBad[2] + " (" + anVB[2] + ")", anBad[3] + " (" + anVB[3] + ")", anBad[4] + " (" + anVB[4] + ")", nFirst, nAfter, nKeyAfter );
 				return 0;
 			}
 			// (lists that have faces twice, and whether their repeats as one block are the whole order: a6 repeats <raw .ape>...)

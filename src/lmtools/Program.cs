@@ -5307,6 +5307,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosibstart" ) { StripInvert.SibStart = false; continue; }		// (a list left by the search not searched from the order of a solved list that has some of its faces)
 				if( asArgs[i] == "--noshapecarry" ) { Decompile.ShapeCarry = false; continue; }		// (a list left by the search not given the order a list of the same shape was solved with)
 				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
+				if( asArgs[i] == "--nousesrule" ) { StripOrder.UsesRule = false; continue; }		// (StripInvert's order not taken over one with the strips or first uses wrong that gives the sum)
+				if( asArgs[i] == "--noloplace" ) { Decompile.LoPlace = false; continue; }		// (a list that ends lower taken as numbered first wherever its material stands)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)
 				if( asArgs[i] == "--exhaust" && i + 1 < asArgs.Length ) { StripInvert.ExhMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: every valid order of a list of up to that many faces)
 				if( asArgs[i] == "--nonocollrule" ) { StripOrder.NoCollRule = false; continue; }		// (a list with no collision data: the other searches' order kept where it is right)
@@ -5682,6 +5684,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: lists still left, annealed: {0} solved of {1}; {2} solved with a sibling mesh's collision data", StripInvert.AnnealSolved, StripInvert.AnnealLists, Decompile.SiblingSolved );
 			Console.WriteLine( "unpasm: lists left by the searches, searched again furthest order first: {0} solved of {1} ({2} by the strips' first faces turned)", StripInvert.WideSolved, StripInvert.WideLists, StripInvert.WideTurns );
 			Console.WriteLine( "unpasm: climb on forced runs: {0} lists solved of {1} tried ({2} steps)", StripInvert.ForceSolved, StripInvert.ForceClimbs, StripInvert.ForceSteps );
+			Console.WriteLine( "unpasm: StripInvert's order taken over one that gives the sum with the strips or first uses wrong: {0} lists", StripOrder.UsesRuled );
 			Console.WriteLine( "unpasm: short moves judged by the stripper: {0} lists solved of {1} tried ({2} steps, {3} pairs)", StripInvert.ShortSolved, StripInvert.ShortClimbs, StripInvert.ShortClimbSteps, StripInvert.ShortPairs );
 			Console.WriteLine( "unpasm: lists with two same faces left by the search, searched again with their collision triangles exchanged where a round is wrong: {0} solved of {1} ({2} exchanges kept)", StripInvert.TwinSolved, StripInvert.TwinLists, StripInvert.TwinRelabels );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );

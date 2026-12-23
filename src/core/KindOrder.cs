@@ -617,7 +617,7 @@ namespace Unpasm {
 					foreach( XbMaterial m2 in Mesh.Materials ) foreach( XbCluster c2 in m2.Clusters ) {
 						if( c2 == C || c2.VB != C.VB ) continue;
 						int nTop2 = Mesh.Triangles( c2 ).Max( t => t.Max() );
-						if( nTop2 < nTop && nTop2 + 1 > nLo && (!Decompile.InvertLoCover || Decompile._NumberedBelow( Mesh, C, nTop2 )) ) nLo = nTop2 + 1;
+						if( nTop2 < nTop && nTop2 + 1 > nLo && !Decompile._ComesAfter( Mesh, C, c2, nTop2 ) && (!Decompile.InvertLoCover || Decompile._NumberedBelow( Mesh, C, nTop2 )) ) nLo = nTop2 + 1;
 					}
 					StripOrder.LoOverride = Decompile.InvertLo ? nLo : -1;
 					StripOrder.UseInvert = Decompile.Invert;

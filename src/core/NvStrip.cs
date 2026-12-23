@@ -505,6 +505,8 @@ namespace Unpasm {
 		// stored average position, the float sum of its corners in order (MLMaterial::CalculateBoundingSphere): of the orders
 		// that give the strips and the first uses, one that also gives the sum once put in the collision data's order is
 		// taken where one is found.  The order comes back already through Refine...)
+		public static bool UsesRule = true;
+		public static int UsesRuled;
 		static Func<List<int[]>, bool> _Sum;
 		static List<int[]> _SumMiss;
 		static long _nLastFUPerfect;
@@ -838,6 +840,10 @@ namespace Unpasm {
 				// on, with any corner first; StripInvert's first is the compiled order's runs.  gwdmgrenade's material 5: theirs
 				// right by every measure here and pasm strips it otherwise; in o10, with StripInvert first everywhere, none of
 				// the meshes lost had such a list)
+				// (...or theirs has the strips or the first uses wrong, sum or no sum: pasm numbers the vertices by the first uses, so an order
+				// without them moves the vertices and indices of the whole list, where a sum missed is a sphere, which ComboOrder can still
+				// put right.  grdggltchmp's list at 480: theirs gave the sum, vertices 330-480 in another order in pasm; --nousesrule)
+				if( !bTake && UsesRule && s_bInvertReached && RI != null && InvertRule >= 1 && !bPerfect && ROld != null ) { bTake = true; UsesRuled++; }
 				if( !bTake && s_bInvertReached && RI != null && bNoInfo && (s_bInvertGood || Good == null || !Good( ROld )) ) bTake = true;
 #if LMTOOLS
 				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) InvertNote += string.Format( " [the other searches: {0}{1}; StripInvert's order {2}]", ROld == null ? "none" : !bOldColl ? "not in the collision order" : bPerfect ? "right" : !bOldIdx ? "strip indices not right" : "strips or first uses not all right", SumMissOld != null ? ", one without the sum" : "", bTake ? "taken" : "not taken" );

@@ -4105,6 +4105,15 @@ namespace Unpasm {
 		public static bool Invert = true, InvertLo = true, SegColl = true, BonedSegSum = true;
 		public static bool InvertLoCover = true;		// (a lower-ending list taken as numbered first only when the lists ending that low use every vertex up to it: --noinvertlocover)
 
+		// A list that ends lower and draws vertices this one draws too, all of them up to its end, can stand on either side of it.  By the
+		// place of its segment, LOD and material it comes after, and this list brought them in: grdggltchmp's list at 4389 (vertices 2718 to
+		// 2737) and the one at 4449 (2718 to 2725) of the next material.  Seven meshes have such lists; --noloplace...
+		public static bool LoPlace = true;
+		public static bool _ComesAfter( XbMesh Mesh, XbCluster Cluster, XbCluster c2, int nTop2 ) {
+			if( !LoPlace || c2.Seg != Cluster.Seg || Mesh.Triangles( Cluster ).Min( f => f.Min() ) > nTop2 ) return false;
+			if( c2.LOD != Cluster.LOD ) return c2.LOD > Cluster.LOD;
+			return Mesh.Materials.FindIndex( m => m.Clusters.Contains( c2 ) ) > Mesh.Materials.FindIndex( m => m.Clusters.Contains( Cluster ) );
+		}
 		// Whether pasm can have numbered the VB's vertices up to nTop before this cluster's: the other lists of its VB that end
 		// at or below nTop must use every vertex up to it, since pasm numbers by first use.  A list that only reuses vertices a
 		// bigger list brought in (gocc_rckt01: material 1's 26 of material 0's 0..63, up to 51) ends lower without coming first...
@@ -4587,7 +4596,7 @@ namespace Unpasm {
 					foreach( XbCluster c2 in m2.Clusters ) {
 						if( c2 == Cluster || c2.VB != Cluster.VB ) continue;
 						int nTop2 = Mesh.Triangles( c2 ).Max( f => f.Max() );
-						if( nTop2 < nTop && nTop2 + 1 > nLoOther && (!InvertLoCover || _NumberedBelow( Mesh, Cluster, nTop2 )) ) nLoOther = nTop2 + 1;
+						if( nTop2 < nTop && nTop2 + 1 > nLoOther && !_ComesAfter( Mesh, Cluster, c2, nTop2 ) && (!InvertLoCover || _NumberedBelow( Mesh, Cluster, nTop2 )) ) nLoOther = nTop2 + 1;
 					}
 				}
 				StripOrder.LoOverride = InvertLo ? nLoOther : -1;

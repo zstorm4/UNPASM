@@ -1975,6 +1975,15 @@ namespace Unpasm {
 		public static bool OrphanPlace = true;		// (a NO_DRAW run among the segment's materials by its vertices: --noorphanplace)
 		public static bool SegMtlOrderLOD = true;		// (segment 0 too, and a material's later LOD parts free: --nosegmtlorderlod)
 		public static int SegMtlOrdered, SegMtlOrderFailed;
+		// (the exporter writes a segment's materials LOD after LOD: ProcessNode.cpp goes through the node's LOD meshes and makes each
+		// one's materials in turn, so no material of a LOD stands before one of a lower LOD.  Where the vertices and the collision
+		// data leave the place of a later LOD's part open (its material in another VB than the next material's first part:
+		// grmrrata_00's wheels, shader 15 at LODs 0 and 1 then shader 11 at LODs 0 and 1, the art's 15 L0, 11 L0, 15 L1, 11 L1) the
+		// segment's sum, which runs in that order, was off.  Only among materials of one order number, translucent or not: pasm
+		// sorts the others apart (_KongMtls).  Only a segment whose order would break it is ordered again, and where no order
+		// holds with it the materials are ordered as before:
+		// --nosegmtllodmajor)...
+		public static bool SegMtlLodMajor = true;
 		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
 			List<ApeMaterial> U = Ape.Materials;
 			int nCount = U.Count;
@@ -2031,7 +2040,14 @@ namespace Unpasm {
 			// (one at a time: of each VB the material with its lowest vertex not yet in; a material that brings none in after the one
 			// it stood after; none before a new material of a lower number, a material the collision data has before it, or an
 			// earlier part of its own compiled material; of several the one that stood first)
-			List<int> Left = Enumerable.Range( 0, nCount ).ToList(), Order = new List<int>();
+			// (SegMtlLodMajor: where the order that gives stands a material before one of a lower LOD, once more with that held)
+			Func<int, int, bool> LodBefore = ( o, u ) => U[o].LODIndex < U[u].LODIndex && U[o].Commands.OrderNum == U[u].Commands.OrderNum
+				&& s_TranslucentShaders.Contains( U[o].Commands.ShaderNum ) == s_TranslucentShaders.Contains( U[u].Commands.ShaderNum );
+			List<int> Left = null, Order = null, First = null;
+			bool bLod = false;
+			for( int nPass = 0; nPass < 2; nPass++ ) {
+			bool bFailed = false;
+			Left = Enumerable.Range( 0, nCount ).ToList(); Order = new List<int>();
 			HashSet<long> In = new HashSet<long>();
 			while( Left.Count > 0 ) {
 				Dictionary<int, long> Low = new Dictionary<int, long>();
@@ -2042,9 +2058,14 @@ namespace Unpasm {
 					if( !Low.TryGetValue( nVB, out nLow ) || v < nLow ) Low[nVB] = v;
 				}
 				int nPick = -1;
+				// (LOD after LOD among the materials pasm keeps in the art's order: AddMatToSeg puts a higher order number first
+				// and the translucent ones last, whatever their LODs: grdrrata_00's segment 0, an *order 1 material at LODs 0 and 1 first)
+				Func<int, bool> LodHeld = u => bLod && Left.Any( o => LodBefore( o, u ) );
+				int nHead = Left.First( o => !LodHeld( o ) );
 				foreach( int u in Left ) {
+					if( LodHeld( u ) ) continue;
 					List<long> Own = Verts[u].Where( v => !In.Contains( v ) ).ToList();
-					if( Own.Count == 0 ) { if( u != Left[0] ) continue; }
+					if( Own.Count == 0 ) { if( u != nHead ) continue; }
 					else if( Own.Min() != Low[(int)(Own[0] >> 32)] ) continue;
 					bool bHeld = false;
 					foreach( int o in Left ) {
@@ -2058,6 +2079,7 @@ namespace Unpasm {
 					break;
 				}
 				if( nPick < 0 ) {
+					if( bLod ) { bFailed = true; break; }
 					SegMtlOrderFailed++;
 #if LMTOOLS
 					if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) {
@@ -2071,6 +2093,11 @@ namespace Unpasm {
 				foreach( long v in Verts[nPick] ) In.Add( v );
 				Left.Remove( nPick );
 				Order.Add( nPick );
+			}
+			if( nPass == 1 ) { if( bFailed ) Order = First; break; }
+			First = Order;
+			if( !SegMtlLodMajor || !SegMtlOrderLOD || !Enumerable.Range( 0, nCount ).Any( i => Enumerable.Range( 0, i ).Any( j => LodBefore( Order[i], Order[j] ) ) ) ) break;
+			bLod = true;
 			}
 			if( Order.SequenceEqual( Enumerable.Range( 0, nCount ) ) ) return;
 #if LMTOOLS

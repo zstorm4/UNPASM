@@ -5311,6 +5311,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosegmtlorder" ) { Decompile.SegMtlOrder = false; continue; }		// (a later segment's materials in the compiled order, as before)
 				if( asArgs[i] == "--nocopyplace" ) { Decompile.CopyPlace = false; continue; }		// (the copies the stripper dropped after the rest, as before)
 				if( asArgs[i] == "--noorphanplace" ) { Decompile.OrphanPlace = false; continue; }		// (NO_DRAW runs at the segment's end, as before)
+				if( asArgs[i] == "--nosegmtllodmajor" ) { Decompile.SegMtlLodMajor = false; continue; }		// (a later LOD's part of a material stands where the vertices put it, as before)
 				if( asArgs[i] == "--nosegmtlorderlod" ) { Decompile.SegMtlOrderLOD = false; continue; }		// (segment 0 and later LOD parts in the compiled order, as before)
 				if( asArgs[i] == "--nocollonlyplace" ) { Decompile.CollOnlyPlace = false; continue; }		// (undrawn collision materials after the drawn ones, as before)
 				if( asArgs[i] == "--nocollonlypackets" ) { Decompile.CollOnlyPacketOrder = false; continue; }		// (undrawn collision materials by collision setting only, not by their packets' order)

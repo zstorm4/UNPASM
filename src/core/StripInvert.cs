@@ -1729,6 +1729,33 @@ namespace Unpasm {
 				sNote = "from the order kept: " + s.Note;
 				return R;
 			}
+#if LMTOOLS
+			// (UNPASM_ORDDIR=<folder>: an order found elsewhere, "v,v,v v,v,v ..." in the VB's numbers, in a file of its own (*.ord): the one
+			// that has just this list's faces is started from, and judged as any other)
+			if( Environment.GetEnvironmentVariable( "UNPASM_ORDDIR" ) != null ) foreach( string sF in System.IO.Directory.GetFiles( Environment.GetEnvironmentVariable( "UNPASM_ORDDIR" ), "*.ord" ).OrderBy( f => f, StringComparer.Ordinal ) ) {
+				List<int[]> FA = ListFaces.Concat( StripFaces ).ToList(), OF = System.IO.File.ReadAllText( sF ).Split( new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries ).Select( q => q.Split( ',' ).Select( int.Parse ).ToArray() ).ToList();
+				if( OF.Count != FA.Count ) continue;
+				int[] OrdF = new int[FA.Count], RotF = new int[FA.Count];
+				bool[] ab = new bool[FA.Count];
+				bool bAll = true;
+				for( int i = 0; i < OF.Count && bAll; i++ ) {
+					int[] q = OF[i];
+					int nId = -1;
+					for( int id = 0; id < FA.Count && nId < 0; id++ ) for( int r = 0; r < 3; r++ ) if( !ab[id] && FA[id][r] == q[0] && FA[id][(r + 1) % 3] == q[1] && FA[id][(r + 2) % 3] == q[2] ) { nId = id; RotF[id] = r; break; }
+					if( nId < 0 ) { bAll = false; break; }
+					ab[nId] = true; OrdF[i] = nId;
+				}
+				if( !bAll ) continue;
+				StripInvert s = new StripInvert();
+				StartOrd = OrdF; StartRot = RotF;
+				try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+				Console.WriteLine( "  orddir: {0} ({1} faces, {2}): {3}: {4}", System.IO.Path.GetFileName( sF ), FA.Count, aInfo == null ? "without collision" : "with collision", R == null ? "NOT right" : "right", s.Note );
+				if( R == null ) continue;
+				sNote = "from " + System.IO.Path.GetFileName( sF ) + ": " + s.Note;
+				_SibKeep[h] = new _SibKept { Note = sNote, Ord = (int[])LastOrd.Clone(), Rot = (int[])LastRot.Clone() };
+				return R;
+			}
+#endif
 			R = _SolveSibAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote );
 			_SibKeep[h] = new _SibKept { Note = sNote, Ord = R == null ? null : (int[])LastOrd.Clone(), Rot = R == null ? null : (int[])LastRot.Clone() };
 			return R;

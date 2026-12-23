@@ -114,7 +114,10 @@ namespace Unpasm {
 					double F = -(ux * Sh.NX + uy * Sh.NY + uz * Sh.NZ) * (ux * s.NX + uy * s.NY + uz * s.NZ) / (Math.PI * r2) * fMul;
 					if( F <= 0 ) return;
 					if( F > 1 ) F = 1;
-					double tr = S.Through( s, vx, vy, vz, 0.001, 0.999 );
+					// (pasm's EmitHighestEnergy traces from the shooter to the receiver with the shooter's triangle as the
+					// origin (m_pOrigTri = m_BrightestElem->pTri): its edge links, its plane for the coplanar and 0.1 rules,
+					// u from 0.001 to 0.99 (_bIndirect))...
+					double tr = S.Bvh.Transmit( Sh.X, Sh.Y, Sh.Z, -vx, -vy, -vz, 0.001, 0.99, Sh.Plane, S.TriOf( Sh ) );
 					if( tr <= 0 ) return;
 					F *= tr;
 					double[] I = Illum[j], R = Rad[j];
@@ -294,6 +297,7 @@ namespace Unpasm {
 			bool bTexelsOnly = asArgs.Contains( "-texelsonly" );
 			LmBvh.NoMasks = asArgs.Contains( "-nomasks" );
 			LmBvh.NoEdgeRule = asArgs.Contains( "-noedgerule" );
+			LmBvh.SimpleEdges = asArgs.Contains( "-simpleedges" );
 			LmScene.KeepAddCasters = asArgs.Contains( "-keepadd" );
 			LmScene.CastNoDraw = asArgs.Contains( "-castnodraw" );
 			LmBvh.MaskBottomLeft = asArgs.Contains( "-maskbottomleft" );
@@ -426,6 +430,32 @@ namespace Unpasm {
 				int nDone = nShots > 0 ? Bounce( S, Illum, nShots, fMul ) : 0;
 				double fBounce = (DateTime.Now - t0).TotalSeconds;
 				int N = S.Samples.Count;
+				// (-ldump <file>: every sample's map, texel, retail colour and each light's own direct contribution (shadowed,
+				// unfiltered, x255, where over 0.5), then the indirect light as one more "light" named bounce, for refits
+				// against pasm's .lmv)...
+				if( Opt( "-ldump" ) != null ) {
+					string[] Lines = new string[N];
+					Parallel.For( 0, N, k => {
+						LmSample s = S.Samples[k];
+						var sb = new System.Text.StringBuilder();
+						sb.Append( string.Format( IC, "{0} {1} {2} {3} {4} {5}", S.TexNames[s.Tex], s.U, s.V, s.R, s.G, s.B ) );
+						for( int j = 0; j < Lights.Count; j++ ) {
+							double[] rgb = new double[3];
+							S.Direct( s, Lights[j], rgb, true );
+							if( rgb.Max() * 255 > 0.5 ) sb.Append( string.Format( IC, " {0}:{1:0.#}/{2:0.#}/{3:0.#}", j, rgb[0] * 255, rgb[1] * 255, rgb[2] * 255 ) );
+						}
+						if( SkyH != null ) {
+							double[] rgb = new double[3];
+							S.Sky( s, SkyH, SkyZ, 1.0, rgb, true );
+							if( rgb.Max() * 255 > 0.5 ) sb.Append( string.Format( IC, " sky:{0:0.#}/{1:0.#}/{2:0.#}", rgb[0] * 255, rgb[1] * 255, rgb[2] * 255 ) );
+						}
+						double[] ind = { (Illum[k][0] - Direct0[k][0]) * 255, (Illum[k][1] - Direct0[k][1]) * 255, (Illum[k][2] - Direct0[k][2]) * 255 };
+						if( ind.Max() > 0.5 ) sb.Append( string.Format( IC, " {0}:{1:0.#}/{2:0.#}/{3:0.#}", Lights.Count, ind[0], ind[1], ind[2] ) );
+						Lines[k] = sb.ToString();
+					} );
+					File.WriteAllLines( Opt( "-ldump" ), new[] { "# lights: " + string.Join( " ", Lights.Select( l => l.Name ?? "-" ) ) + " bounce" }.Concat( Lines ) );
+				}
+				if( asArgs.Contains( "-ldumponly" ) ) return 0;
 				t0 = DateTime.Now;
 				var Variants = new List<Tuple<string, int[][]>> {
 					Tuple.Create( "direct, unfiltered", Texels( S, Direct0, Direct0, Lights, SkyH, SkyZ, 1.0, Floor, false ) ),

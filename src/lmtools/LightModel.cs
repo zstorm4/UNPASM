@@ -172,7 +172,7 @@ namespace Unpasm {
 					if( Off != null && Off.Contains( Grp[t] ) ) continue;
 					double u;
 					if( !_HitAt( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op, out u ) ) continue;
-					if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+					if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 					if( MaskOf[t] < 0 || NoMasks ) { fR = fG = fB = 0; return 0; }
 					int nM = MaskOf[t];
 					fThrough *= MaskThrough[nM];
@@ -181,6 +181,59 @@ namespace Unpasm {
 				}
 			}
 			return fThrough;
+		}
+
+		// pasm's edge links (LightingSolution.cpp BuildConnectivityData, the !LMCONNECTIVITY_FAST loop, and EdgeMatch in
+		// LightingSolution.h): one link an edge (pEdgeTri[0..2]), the triangles taken in list order, each later triangle
+		// that shares two corners (within LS_VE_EPS 0.01 on each axis) overwriting the edge's link on both, and a triangle
+		// collecting no more once it has three matches. RayTrace skips a triangle only when one of ITS links is the origin
+		// triangle, so where three or more triangles meet on an edge (a glass panel on a floor rib's top edge, we02's
+		// tunnel) most of them still block: the any-shared-edge rule (_SharesEdge) let we02's tecf_glas01 pass whole to
+		// the ribs' end faces (twice pasm's light there). The list order here is the master's (volumes, materials,
+		// clusters), pasm's is its Kong meshes' (the source's), so on such an edge the link that survives can differ...
+		public int[] Slot;										// 3 a triangle: its edges' linked triangle, -1 none
+		public Dictionary<double[], int> OrigIdx;				// a sample's triangle (LmScene.TriData) -> its index here
+		public static bool SimpleEdges;							// (test: any triangle sharing an edge, as before 12/23)
+		public void PasmEdges() {
+			Slot = Enumerable.Repeat( -1, Count * 3 ).ToArray();
+			int[] nM = new int[Count];
+			const double EPS = 0.01;
+			var Cells = new Dictionary<long, List<int>>();
+			Func<double, long> Q = f => (long)Math.Floor( f / EPS );
+			Func<long, long, long, long> Key = ( x, y, z ) => ((x & 0x1fffff) << 42) | ((y & 0x1fffff) << 21) | (z & 0x1fffff);
+			for( int t = 0; t < Count; t++ ) for( int v = 0; v < 3; v++ ) {
+				long k = Key( Q( T[t * 9 + v * 3] ), Q( T[t * 9 + v * 3 + 1] ), Q( T[t * 9 + v * 3 + 2] ) );
+				List<int> L; if( !Cells.TryGetValue( k, out L ) ) Cells[k] = L = new List<int>();
+				if( L.Count == 0 || L[L.Count - 1] != t ) L.Add( t );
+			}
+			Func<int, int, int, int, bool> Eq = ( a, va, b, vb ) => Math.Abs( T[a * 9 + va * 3] - T[b * 9 + vb * 3] ) < EPS &&
+				Math.Abs( T[a * 9 + va * 3 + 1] - T[b * 9 + vb * 3 + 1] ) < EPS && Math.Abs( T[a * 9 + va * 3 + 2] - T[b * 9 + vb * 3 + 2] ) < EPS;
+			Func<int, int, int> Edge = ( a, b ) => (a == 0 && b == 1) || (a == 1 && b == 0) ? 0 : (a == 1 && b == 2) || (a == 2 && b == 1) ? 1 : 2;
+			var Cand = new SortedSet<int>();
+			for( int i = 0; i < Count; i++ ) {
+				Cand.Clear();
+				for( int v = 0; v < 3; v++ ) {
+					long x = Q( T[i * 9 + v * 3] ), y = Q( T[i * 9 + v * 3 + 1] ), z = Q( T[i * 9 + v * 3 + 2] );
+					for( long dx = -1; dx <= 1; dx++ ) for( long dy = -1; dy <= 1; dy++ ) for( long dz = -1; dz <= 1; dz++ ) {
+						List<int> L; if( !Cells.TryGetValue( Key( x + dx, y + dy, z + dz ), out L ) ) continue;
+						foreach( int j in L ) if( j > i ) Cand.Add( j );
+					}
+				}
+				foreach( int j in Cand ) {
+					if( nM[i] >= 3 ) break;
+					// (EdgeMatch: the first two of i's corners that equal some corner of j)
+					int nNum = 0; int[] mA = new int[2], mB = new int[2];
+					for( int a = 0; a < 3 && nNum < 2; a++ ) for( int b = 0; b < 3; b++ ) { if( Eq( i, a, j, b ) ) { mA[nNum] = a; mB[nNum] = b; nNum++; break; } }
+					if( nNum != 2 ) continue;
+					Slot[i * 3 + Edge( mA[0], mA[1] )] = j; nM[i]++;
+					Slot[j * 3 + Edge( mB[0], mB[1] )] = i; nM[j]++;
+				}
+			}
+		}
+		bool _EdgeNeighbour( int t, double[] o ) {
+			int k;
+			if( SimpleEdges || Slot == null || OrigIdx == null || !OrigIdx.TryGetValue( o, out k ) ) return _SharesEdge( t, o );
+			return Slot[t * 3] == k || Slot[t * 3 + 1] == k || Slot[t * 3 + 2] == k;
 		}
 
 		bool _SharesEdge( int t, double[] o ) {
@@ -230,7 +283,7 @@ namespace Unpasm {
 					int g = Grp[t];
 					if( g == nIgnore || (Off != null && Off.Contains( g )) ) continue;
 					if( !_Hit( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op ) ) continue;
-					if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+					if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 					if( MaskOf[t] >= 0 && !NoMasks && MaskThrough[MaskOf[t]] > 0 ) continue;
 					return g;
 				}
@@ -245,7 +298,7 @@ namespace Unpasm {
 			for( int t = 0; t < Count; t++ ) {
 				if( Off != null && Off.Contains( Grp[t] ) ) continue;
 				if( !_Hit( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op ) ) continue;
-				if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+				if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 				L.Add( new[] { Grp[t], NoMasks ? -1 : MaskOf[t] } );
 			}
 			return L;
@@ -621,6 +674,19 @@ namespace Unpasm {
 				MstEntry e = Master.Find( Mtl.ZMask.Name + ".tga" );
 				XbTex M = null;
 				try { M = e == null ? null : XbTex.Decode( Master.Read( e ) ); } catch { M = null; }
+				// (a master without the texture, as pasm's own bake masters (the world and its lightmaps only): pasm reads the
+				// mask from its local TGA alone (LightMapTex.cpp LoadFile), so that file decides; without this every mask
+				// material blocked as solid: we02's tecf_glas01 over the tunnel's floor channels, corner alpha 142, lets 44% through)
+				if( M == null && LocalFolder != null && !LmBvh.MaskBottomLeft ) {
+					string sOnly = PasmMaskFile( LocalFolder, Mtl.ZMask.Name );
+					if( sOnly != null ) {
+						try {
+							int nLW, nLH;
+							uint[] anOnly = Tga.Read( sOnly, out nLW, out nLH );
+							if( anOnly.Length > 0 ) M = new XbTex { Name = Mtl.ZMask.Name, Format = XbTex.Fmt.A8R8G8B8, Width = nLW, Height = nLH, ARGB = anOnly };
+						} catch( Exception ) { }
+					}
+				}
 				if( M != null && M.Width > 0 && M.Height > 0 ) {
 					uint c = M.ARGB[LmBvh.MaskBottomLeft ? (M.Height - 1) * M.Width : 0];
 					// (the texel of the local TGA pasm will read, when there is a local folder and it finds the file there:
@@ -705,6 +771,15 @@ namespace Unpasm {
 			S.Bvh.MaskRGB = MaskRGB;
 			S.Bvh.MaskLocal = MaskLocal;
 			S.Casters = S.Bvh.Count;
+			if( !LmBvh.SimpleEdges ) {
+				S.Bvh.PasmEdges();
+				// (each lightmapped triangle's index among the casters, by its corners)
+				Func<IEnumerable<double>, string> K = c => { var a = c.ToArray(); return string.Join( "|", Enumerable.Range( 0, 3 ).Select( v => string.Format( System.Globalization.CultureInfo.InvariantCulture, "{0:F3},{1:F3},{2:F3}", a[v * 3], a[v * 3 + 1], a[v * 3 + 2] ) ).OrderBy( x => x, StringComparer.Ordinal ) ); };
+				var ByKey = new Dictionary<string, int>();
+				for( int t = 0; t < S.Bvh.Count; t++ ) { string k = K( Enumerable.Range( 0, 9 ).Select( q => (double)S.Bvh.T[t * 9 + q] ) ); if( !ByKey.ContainsKey( k ) ) ByKey[k] = t; }
+				S.Bvh.OrigIdx = new Dictionary<double[], int>( ReferenceEqualityComparer.Instance as IEqualityComparer<double[]> ?? EqualityComparer<double[]>.Default );
+				foreach( double[] d in S.TriData ) { int t; if( ByKey.TryGetValue( K( d.Take( 9 ).Select( q => (double)(float)q ) ), out t ) ) S.Bvh.OrigIdx[d] = t; }
+			}
 			if( nMaxSamples > 0 && S.Samples.Count > nMaxSamples ) {
 				Random Rnd = new Random( 1 );
 				S.Samples = S.Samples.OrderBy( x => Rnd.Next() ).Take( nMaxSamples ).ToList();

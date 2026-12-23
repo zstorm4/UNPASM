@@ -18,7 +18,7 @@ using System.Linq;
 
 namespace Unpasm {
 
-	class StripInvert {
+	partial class StripInvert {
 		public static int Tried, Found, NoOrder, SumFound, DragBad;
 		public static bool Diag, Diag2;
 #if LMTOOLS
@@ -60,6 +60,9 @@ namespace Unpasm {
 		public static bool WideSearch = true, WideSweep = true;		// (WideSweep: also from the sweep's first orders, where the first orders' wide search leaves the list: godm_sbri00 495, grmrrata_00 599 with the short moves; --nowidesweep)
 		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 1000, TurnFirstAll = 7, TurnFirstRuns = 2500;
 		bool m_bWide, m_bTurned, m_bOff;
+#if LMTOOLS
+		static bool s_bAnnealOnly = Environment.GetEnvironmentVariable( "UNPASM_ANNEALONLY" ) != null;
+#endif
 		List<int[]> _Twins;
 		int[] _TwName;			// (by a face's name now: the name it was given, StripOrder's)
 		Res _TwTried;
@@ -1643,7 +1646,21 @@ namespace Unpasm {
 			Tried++;
 			FailOrd = null; FailRot = null;
 			Prof.In( "inv" );
+#if LMTOOLS
+			// (lab: UNPASM_ANNEALONLY: the annealing alone)
+			bool bOnlyA = s_bAnnealOnly && WideNow && StartPref == null && StartOrd == null && !DupOwn;
+			if( bOnlyA ) nBudget = 1;
+#endif
 			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+#if LMTOOLS
+			if( bOnlyA && R == null ) {
+				s = new StripInvert();
+				s.m_bAnneal = true;
+				R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				sNote = s.Note;
+				return R;
+			}
+#endif
 			Prof.Out( "inv" );
 			sNote = s.Note;
 			// (not solved, and the list has two same faces: once more with their collision triangles exchanged where a round is wrong)
@@ -1685,6 +1702,20 @@ namespace Unpasm {
 					else sNote += " [wide" + (nW == 1 ? ", from a sweep order" : "") + ": " + s4.Note + "]";
 				}
 				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
+			}
+			// (still not: every round's wrongness added up and annealed: StripAnneal.cs)
+			if( R == null && AnnealSearch && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				StripInvert s5 = new StripInvert();
+				s5.m_bAnneal = true;
+				bool bGood5;
+				Prof.In( "invanneal" );
+				List<int[]> R5 = s5._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood5 );
+				Prof.Out( "invanneal" );
+				AnnealLists++;
+				sNote += " [annealed: " + s5.Note + "]";
+				if( R5 != null ) { R = R5; bGood = bGood5; AnnealSolved++; }
+				else { FailOrd = FOrd; FailRot = FRot; }
 			}
 			if( R != null ) Found++;
 			if( R != null && bGood && Good != null ) SumFound++;
@@ -2415,6 +2446,7 @@ namespace Unpasm {
 			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
 			int[] OrdW0 = m_bWide ? (int[])Ord.Clone() : null, RotW0 = m_bWide ? (int[])Rot.Clone() : null;
 			Res CurW0 = Cur;
+			if( m_bAnneal && !Cur.Solved ) First += _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
 			if( m_bWide && !Cur.Solved ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}

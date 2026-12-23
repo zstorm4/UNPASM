@@ -546,6 +546,19 @@ namespace Unpasm {
 			return !Done;
 		}
 
+		// (a round in two halves, for StripInvert's _Anneal: the reset faces, then the face whose best experiment is committed, whatever
+		// the others are worth).  False when no face is left...
+		public bool SampleRound() {
+			RoundFaces.Clear();
+			for( int i = 0; i < Samples; i++ ) {
+				int next = _ResetPoint();
+				if( next < 0 ) { Done = true; break; }
+				if( !RoundFaces.Contains( next ) ) RoundFaces.Add( next );
+			}
+			return RoundFaces.Count > 0;
+		}
+		public void CommitFace( int nFace ) { int n; SExp x = BestExperiment( nFace, out n ); _Commit( x, _Comp[_Id[nFace]] ); }
+
 		void _Commit( SExp x, SComp C ) {
 			All.Add( x );
 			foreach( ushort id in x.F ) {

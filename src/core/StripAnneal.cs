@@ -1,0 +1,211 @@
+// StripAnneal.cs - StripInvert's last search: every round of an order judged, not only the first wrong one.  The searches in
+// StripInvert.cs take a move when the first wrong round comes later, and see nothing of what the move does to the rounds behind
+// it: a list whose round 7 comes right only by a move that spoils the nine rounds after it looks better to them, and one that puts
+// nine later rounds right and leaves round 7 as it is looks the same.  Here a wrong round does not end the run: the best experiment
+// that leaves only what the compiled list has is committed in its place (a reset face's, or, where none would do, any face's), what
+// it took is counted, and the stripper goes on.  So an order has one number, the wrongness of all its rounds, and it is annealed:
+// faces moved alone, dragged or with the order built again, runs of faces moved, faces free to turn turned; half of the moves aimed
+// at one of the wrong rounds.  Counts only, no clock, its own random draw from a fixed seed...
+//
+// Modification History:
+// 12/23/26 unpasm      Created.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Unpasm {
+
+	partial class StripInvert {
+		public static bool AnnealSearch = true;
+		public static int AnnealMaxFaces = 1000, AnnealRuns = 60000, AnnealStarts = 3, AnnealLists, AnnealSolved;
+		public static double AnnealHot = 1.2, AnnealCold = 0.12;
+		bool m_bAnneal;
+
+		// (a wrong round: its reset faces, those in the way first; the faces that would do, the best first)
+		class AWrong {
+			public int Round;
+			public int[] Smp, Good, Starts;
+			public bool Any;			// (one of its reset faces would do)
+		}
+		class ARes {
+			public double E;
+			public int Rounds, Bad;
+			public List<AWrong> Wrong = new List<AWrong>();
+		}
+
+		// An order's rounds gone through to the end, the wrong ones put right by hand and counted.  bRecord: what each wrong round
+		// had and wanted, for the moves...
+		ARes _Forced( int[] Ord, int[] Rot, bool bRecord, double fStop ) {
+			ARes R = new ARes();
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS, Ord );
+			bool[] InTemp = new bool[N + TStrips.Count];
+			int nLeft = N;
+			while( nLeft > 0 ) {
+				int[] Starts = bRecord ? Sim.PeekStarts() : null;
+				if( !Sim.SampleRound() ) break;
+				float fBest = 0, fGood = 0;
+				int nWin = -1, nGood = -1, nOff = 0;
+				bool bWinOK = false;
+				List<int> Smp = Sim.RoundFaces;
+				for( int i = 0; i < Smp.Count; i++ ) {
+					int nB;
+					SExp x = Sim.BestExperiment( Smp[i], out nB );
+					if( x.Val > fBest ) { fBest = x.Val; nWin = i; }
+				}
+				{
+					int nB;
+					bWinOK = _Cons( Sim.BestExperiment( Smp[nWin], out nB ), Ord, InTemp, false );
+				}
+				int nTake = Smp[nWin];
+				if( !bWinOK ) {
+					for( int i = 0; i < Smp.Count; i++ ) {
+						int nB;
+						SExp x = Sim.BestExperiment( Smp[i], out nB );
+						if( x.Val > fGood && _Cons( x, Ord, InTemp, false ) ) { fGood = x.Val; nGood = i; }
+					}
+					if( nGood >= 0 ) {
+						for( int i = 0; i < Smp.Count; i++ ) { int nB; float f = Sim.BestExperiment( Smp[i], out nB ).Val; if( f > fGood || (f == fGood && i < nGood) ) nOff++; }
+						nTake = Smp[nGood];
+						R.E += 1 + 0.25 * (nOff - 1);
+					} else R.E += 2;
+					AWrong W = null;
+					if( bRecord ) {
+						W = new AWrong { Round = R.Rounds, Starts = Starts, Any = nGood >= 0 };
+						W.Smp = Smp.Select( ( p, i ) => new { p, i } ).OrderBy( q => { int nB; float f = Sim.BestExperiment( q.p, out nB ).Val; return q.i == nGood ? 1 : (f > fGood || (f == fGood && q.i < nGood)) ? 0 : 2; } ).ThenBy( q => q.i ).Select( q => Ord[q.p] ).ToArray();
+						R.Wrong.Add( W );
+					}
+					if( nGood < 0 || bRecord ) {
+						// (any face that would do: the best of them)
+						List<KeyValuePair<float, int>> G = bRecord ? new List<KeyValuePair<float, int>>() : null;
+						float fAny = 0;
+						int nAny = -1;
+						for( int p = 0; p < N; p++ ) {
+							if( Sim.StripId[p] >= 0 ) continue;
+							int nB;
+							SExp x = Sim.BestExperiment( p, out nB );
+							if( !bRecord && x.Val <= fAny ) continue;
+							if( !_Cons( x, Ord, InTemp, false ) ) continue;
+							if( x.Val > fAny ) { fAny = x.Val; nAny = p; }
+							if( bRecord ) G.Add( new KeyValuePair<float, int>( x.Val, Ord[p] ) );
+						}
+						if( bRecord ) W.Good = G.OrderByDescending( g => g.Key ).Select( g => g.Value ).ToArray();
+						if( nGood < 0 ) {
+							if( nAny < 0 ) { R.E += 2 + nLeft * 0.1; R.Bad++; R.Rounds++; return R; }		// (nothing left would do)
+							nTake = nAny;
+						}
+					}
+					R.Bad++;
+					if( !bRecord && R.E > fStop ) return R;
+				}
+				int nBt;
+				SExp X = Sim.BestExperiment( nTake, out nBt );
+				_Cons( X, Ord, InTemp, true );
+				foreach( ushort id in X.F ) if( id != 0xffff ) nLeft--;
+				Sim.CommitFace( nTake );
+				R.Rounds++;
+			}
+			return R;
+		}
+
+		string _Anneal( ref int[] OrdIO, ref int[] RotIO, ref Res CurIO, int nSeed ) {
+			Random R = new Random( 7919 * (nSeed + 1) );
+			int[] Ord0 = OrdIO, Rot0 = RotIO;
+			int nRunsAll = 0, nMoves = 0;
+			string sNote = "";
+			int[] FreeTurn = Enumerable.Range( 0, N ).Where( id => RotFix[id] < 0 ).ToArray();
+			for( int nStart = 0; nStart < AnnealStarts; nStart++ ) {
+				int[] Ord = (int[])Ord0.Clone(), Rot = (int[])Rot0.Clone();
+				ARes Cur = _Forced( Ord, Rot, true, 1e9 );
+				double fFirst = Cur.E, fLeast = Cur.E;
+				int[] BOrd = Ord, BRot = Rot;
+				int nTry = 0;
+				bool bIntro = true;
+				for( int nRun = 0; nRun < AnnealRuns && nTry < AnnealRuns * 4; nTry++ ) {
+					double fT = AnnealHot * Math.Pow( AnnealCold / AnnealHot, (double)nRun / AnnealRuns );
+					if( bIntro ) { _Intro( Ord ); bIntro = false; }
+					int[] New = null, NewRot = new int[N];
+					double q = R.NextDouble();
+					int a, b;
+					if( q < 0.5 && Cur.Wrong.Count > 0 ) {
+						// (aimed at a wrong round: a face that would do to where one of its reset faces is met, or a face in the way
+						// out of there)
+						AWrong W = Cur.Wrong[R.Next( Cur.Wrong.Count )];
+						if( W.Good != null && W.Good.Length > 0 && R.NextDouble() < 0.7 ) {
+							int nG = (int)(W.Good.Length * Math.Pow( R.NextDouble(), 2 ));
+							a = Array.IndexOf( Ord, W.Good[nG] );
+							int k = R.Next( W.Smp.Length );
+							int nAt = Array.IndexOf( Ord, W.Smp[k] ), nS = W.Starts[R.Next( W.Starts.Length )];
+							b = R.Next( 3 ) == 0 ? nS : nAt;
+							if( R.Next( 4 ) == 0 ) b += R.Next( -2, 3 );
+						} else {
+							a = Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 2 ))] );
+							b = R.Next( 2 ) == 0 ? R.Next( N ) : a + R.Next( -12, 13 );
+						}
+					} else {
+						a = R.Next( N );
+						b = R.Next( 3 ) == 0 ? R.Next( N ) : a + R.Next( -15, 16 );
+					}
+					b = Math.Max( 0, Math.Min( N - 1, b ) );
+					double fKind = R.NextDouble();
+					if( fKind < 0.08 && FreeTurn.Length > 0 ) {
+						New = (int[])Ord.Clone();
+						Array.Copy( Rot, NewRot, N );
+						int id = q < 0.5 ? Ord[a] : FreeTurn[R.Next( FreeTurn.Length )];
+						if( RotFix[id] >= 0 ) continue;
+						int nWas = NewRot[id] = (NewRot[id] + 1 + R.Next( 2 )) % 3;
+						if( !_Valid( New, NewRot ) || NewRot[id] != nWas ) continue;
+					} else if( a == b ) continue;
+					else if( fKind < 0.70 ) {
+						New = _Shift( Ord, a, b, Rot, NewRot );
+					} else if( fKind < 0.85 ) {
+						New = _IntroMove( Ord, a, b, Rot, NewRot );
+					} else {
+						// (a run of faces, as near its new place as the first uses let it)
+						int n = Math.Min( N - a, 2 + (int)(20 * Math.Pow( R.NextDouble(), 2 )) );
+						List<int> L = Ord.ToList();
+						List<int> Run = L.GetRange( a, n );
+						L.RemoveRange( a, n );
+						if( R.Next( 5 ) == 0 ) Run.Reverse();
+						L.InsertRange( Math.Min( b, L.Count ), Run );
+						New = _Rebuild( L.ToArray(), Rot, NewRot, new int[0] );
+						if( New != null && !_Valid( New, NewRot ) ) New = null;
+					}
+					if( New == null ) continue;
+					bool bSame = true;
+					for( int i = 0; i < N && bSame; i++ ) if( New[i] != Ord[i] || NewRot[i] != Rot[i] ) bSame = false;
+					if( bSame ) continue;
+					// (the most it may be wrong by and still be taken, drawn first: the run stops past it)
+					double fMax = Cur.E - fT * Math.Log( 1.0 - R.NextDouble() );
+					ARes Rn = _Forced( New, NewRot, false, fMax );
+					nRun++; nRunsAll++;
+					if( Rn.E > fMax ) continue;
+					nMoves++;
+					Ord = New; Rot = NewRot;
+					Cur = Rn.E == 0 ? Rn : _Forced( Ord, Rot, true, 1e9 );
+					bIntro = true;
+					if( Cur.E < fLeast ) { fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
+					if( Rn.E == 0 ) {
+						Res Rs = _Eval( Ord, Rot, true );
+						if( !Rs.Solved && Rs.Bad > Rs.Rounds ) { int[] RotT = Rot; if( _TurnFirst( Ord, ref RotT, ref Rs ) ) Rot = RotT; }
+						if( Rs.Better( CurIO ) ) { OrdIO = Ord; RotIO = Rot; CurIO = Rs; }
+						if( Rs.Solved ) return sNote + string.Format( " [annealed, {0} runs, start {1}: ok]", nRunsAll, nStart );
+						// (every round right, the strips in another order: the commits that order needs asked for from here on)
+						if( Rs.Bad > Rs.Rounds && StripPred == null && _StripOrder( Ord, Rot ) ) { sNote += " (strips' order asked)"; Cur = _Forced( Ord, Rot, true, 1e9 ); fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
+					}
+#if LMTOOLS
+					if( Diag && nMoves % 2000 == 0 ) Console.WriteLine( "    inv:   anneal: start {0}, run {1}: {2:0.##} ({3} of {4} rounds wrong), least {5:0.##}; heat {6:0.###}", nStart, nRun, Cur.E, Cur.Bad, Cur.Rounds, fLeast, fT );
+#endif
+				}
+				Res Rb = _Eval( BOrd, BRot, true );
+				if( Rb.Better( CurIO ) ) { OrdIO = BOrd; RotIO = BRot; CurIO = Rb; }
+				ARes Ab = _Forced( BOrd, BRot, true, 1e9 );
+				sNote += string.Format( " [annealed {0}: {1:0.##} to {2:0.##}, rounds {3} wrong of {4}, first {5}]", nStart, fFirst, fLeast, Ab.Bad, Ab.Rounds, Rb.Bad );
+#if LMTOOLS
+				if( Diag ) Console.WriteLine( "    inv:   anneal: {0}; wrong: {1}", sNote, string.Join( " | ", Ab.Wrong.Select( w => w.Round + (w.Any ? "" : "!") + ": smp " + string.Join( ",", w.Smp ) + " good " + string.Join( ",", (w.Good ?? new int[0]).Take( 12 ) ) ) ) );
+#endif
+			}
+			return sNote;
+		}
+	}
+}

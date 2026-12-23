@@ -135,8 +135,11 @@ namespace Unpasm {
 			}
 			foreach( string sLine in File.ReadAllLines( sFile ) ) {
 				string[] a = sLine.Split( ',' );
-				if( a.Length == 2 && !a[0].TrimStart().StartsWith( "#" ) && a[0].Trim() != "" && a[1].Trim() != "" ) {
-					Map[a[0].Trim()] = StandInRecipe.Parse( a[0].Trim(), a[1] );
+				// (a third column holds the options an unpasm before 12/23 does not know: it takes a row of two columns only, and
+				// would stop at "-cut" in the second, so "gosr_door2,gosr_door1,-cut" is a row it passes over; the released
+				// unpasm.exe reads this table from the data repository's newest commit)
+				if( a.Length >= 2 && !a[0].TrimStart().StartsWith( "#" ) && a[0].Trim() != "" && a[1].Trim() != "" ) {
+					Map[a[0].Trim()] = StandInRecipe.Parse( a[0].Trim(), string.Join( " ", a.Skip( 1 ) ) );
 				}
 			}
 			return Map;

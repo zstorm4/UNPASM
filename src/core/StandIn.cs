@@ -13,7 +13,7 @@
 // lights (dynamic lights the game would switch on: the RAT's headlamp).  Research 1's grmrratnd00 = GRMRRata_00 with
 // grmrturret1 at AttachPoint_Turret.  A placement whose mesh= game data names a mesh in the master needs no row.
 //
-//   <placed mesh>,<mesh> -cut
+//   <placed mesh>,<mesh>,-cut
 //
 // The placed mesh was another shape than the drawn one, and the world is cut along it: the shape is read from the world's
 // own geometry at the placements (StandInCut below), the drawn mesh gives its bones, materials and vertex format.

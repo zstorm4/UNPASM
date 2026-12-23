@@ -1698,7 +1698,8 @@ namespace Unpasm {
 		// (gocc_sky02 list 0: the art's order, each face from its compiled corner, has every round right and the strips out as
 		// 0 1 2 6 4 5 3).  Each such face alone, then two, then (TurnFirstAll faces or fewer) all together...
 		bool _TurnFirst( int[] Ord, ref int[] Rot, ref Res Cur ) {
-			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
+			// (with the ids: without them what this run kept, by place, was taken for the faces of the runs after it, 12/22-12/23)
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS, StripSim.MemoIds ? Ord : null );
 			while( Sim.Round() ) { }
 			Sim.Finish();
 			List<int> C = new List<int>();

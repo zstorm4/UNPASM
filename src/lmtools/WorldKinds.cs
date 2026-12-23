@@ -48,7 +48,25 @@ namespace Unpasm {
 			return 0;
 		}
 
+		// wldkinds -twice <folder of .ape>: segments holding two or more materials pasm makes one of (KongMatProperties_t::Equals)...
+		static int _Twice( string sDir ) {
+			int nFiles = 0, nSegs = 0, nHit = 0;
+			foreach( string sFile in Directory.GetFiles( sDir, "*.ape" ) ) {
+				ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) ); nFiles++;
+				foreach( ApeSegment sg in f.Segments ) {
+					nSegs++;
+					foreach( var g in sg.Materials.Select( ( m, i ) => Tuple.Create( m, i ) ).GroupBy( x => KindOrder.FullKey( x.Item1 ) ).Where( g => g.Count() > 1 ) ) {
+						nHit++;
+						Console.WriteLine( "{0} {1}: materials {2} ({3}, flags {4:x}, two-sided {5}, {6} triangles)", Path.GetFileNameWithoutExtension( sFile ), sg.Name, string.Join( " ", g.Select( x => x.Item2 ) ), g.First().Item1.Layers[0].Texnames[0], g.First().Item1.Flags | g.First().Item1.Commands.Flags, g.First().Item1.Layers[0].TwoSided, string.Join( "+", g.Select( x => x.Item1.NumIndices / 3 ) ) );
+					}
+				}
+			}
+			Console.WriteLine( "{0} files, {1} segments, {2} groups of materials pasm merges", nFiles, nSegs, nHit );
+			return 0;
+		}
+
 		public static int Run( string[] asArgs ) {
+			if( asArgs.Length == 3 && asArgs[1] == "-twice" ) return _Twice( asArgs[2] );
 			if( asArgs.Length == 4 && asArgs[1] == "-diff" ) return _Diff( asArgs[2], asArgs[3] );
 			bool bAll = KindOrder.s_bSay = asArgs.Contains( "-v" );
 			int nOut = Array.IndexOf( asArgs, "-out" );

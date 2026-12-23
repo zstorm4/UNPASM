@@ -192,6 +192,31 @@ namespace Unpasm {
 				Console.WriteLine( "{0}: {1} triangles moved to a *vertrad copy of material {2} (material {3})", sName, Tris.Count, nMtl, Seg.Materials.Count - 1 );
 				return;
 			}
+			if( asArgs[3] == "-into" ) {
+				// (-into <segment> <material> <triangle,...> <other material>: the triangles moved to the end of another material of the
+				// segment, where "#! order" then places them; a material left with none keeps its number until the world is written (ApeFile.
+				// DropFlatMaterials).  For a triangle the decompile parted from its material because it has no collision triangle
+				// though pasm made none for it on its own: a needle with two corners in one place is drawn and lightmapped but
+				// never collides.  Retail's charts have it inside the material's run, and a material of its own stands before or
+				// after that run whole: Chase vol 13, two needles of the pipe at the head of the page, every chart behind them off...)
+				ApeMaterial To = Seg.Materials[int.Parse( asArgs[7] )];
+				if( To == Mtl ) throw new Exception( "-into: the same material" );
+				List<uint> Moved = new List<uint>();
+				foreach( int t in Tris ) {
+					if( t < 0 || t * 3 + 2 >= Mtl.NumIndices ) throw new Exception( "no triangle " + t );
+					int n = (int)Mtl.FirstIndex + t * 3;
+					Moved.InsertRange( 0, Seg.Indices.GetRange( n, 3 ) );
+					Seg.Indices.RemoveRange( n, 3 );
+					Mtl.NumIndices -= 3;
+					foreach( ApeMaterial m in Seg.Materials ) if( m != Mtl && m.FirstIndex > Mtl.FirstIndex ) m.FirstIndex -= 3;
+				}
+				int nAt = (int)(To.FirstIndex + To.NumIndices);
+				Seg.Indices.InsertRange( nAt, Moved );
+				foreach( ApeMaterial m in Seg.Materials ) if( m != To && m.FirstIndex >= nAt ) m.FirstIndex += (uint)Moved.Count;
+				To.NumIndices += (uint)Moved.Count;
+				Console.WriteLine( "{0}: {1} triangles of material {2} into material {3}{4}", sName, Tris.Count, nMtl, asArgs[7], Mtl.NumIndices == 0 ? " (material " + nMtl + " left with none: taken out as the world is written)" : "" );
+				return;
+			}
 			if( asArgs[3] == "-step" ) {
 				// (-step <segment> <material> <triangle> <corner 0-2> <x|y|z> <n>: that corner's vertex moved n floats along the axis (n < 0:
 				// toward minus), for every triangle that uses it.  A corner pasm's own cut left one float short of its strip's other

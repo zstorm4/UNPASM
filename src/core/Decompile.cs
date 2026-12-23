@@ -1998,6 +1998,7 @@ namespace Unpasm {
 		// holds with it the materials are ordered as before:
 		// --nosegmtllodmajor)...
 		public static bool SegMtlLodMajor = true;
+		public static bool SegMtlCollLod = true;
 		static void _SegMaterialOrder( XbMesh Mesh, int s, ApeSegment Ape, Dictionary<long, int> VertMap, Dictionary<ApeMaterial, int> UnitMtl, HashSet<long> PrevSegVerts ) {
 			List<ApeMaterial> U = Ape.Materials;
 			int nCount = U.Count;
@@ -2007,6 +2008,7 @@ namespace Unpasm {
 			// (each material's VB vertices; its triangles by VB and corners)
 			List<long>[] Verts = new List<long>[nCount];
 			Dictionary<string, int> TriUnit = new Dictionary<string, int>();
+			Dictionary<string, List<int>> TriUnits = new Dictionary<string, List<int>>();
 			for( int u = 0; u < nCount; u++ ) {
 				Verts[u] = new List<long>();
 				HashSet<long> Seen = new HashSet<long>();
@@ -2025,6 +2027,30 @@ namespace Unpasm {
 				}
 			}
 			// (the collision data: a before b)
+			// (SegMtlCollLod: a segment's collision is made of one LOD.  Where just one LOD draws every collision triangle the segment has, a
+			// triangle other LODs draw too is that LOD's: grdggltchmp segment 2, all of LOD 2's; the two triangles of a small material in
+			// every LOD stand before LOD 2's 34 in one packet, and stood for no material; --nosegmtlcolllod)
+			if( SegMtlCollLod && SegMtlOrderLOD ) {
+				// (by the compiled lists: a vertex two LODs draw is one LOD's in VertMap)
+				for( int u = 0; u < nCount; u++ ) foreach( XbCluster c in Mesh.Materials[UnitMtl[U[u]]].Clusters.Where( q => q.Seg == s && q.LOD == U[u].LODIndex ) ) foreach( int[] f in Mesh.Triangles( c ) ) {
+					string sKey = string.Join( ",", f.Select( i => ((long)c.VB << 32) | (uint)i ).OrderBy( n2 => n2 ) );
+					List<int> Us;
+					if( !TriUnits.TryGetValue( sKey, out Us ) ) TriUnits[sKey] = Us = new List<int>();
+					if( !Us.Contains( u ) ) Us.Add( u );
+				}
+				List<List<int>> CU = Mesh.CollTris.Where( q => q.Seg == s ).Select( q => { List<int> l; return TriUnits.TryGetValue( string.Join( ",", q.Idx.Select( i => ((long)q.VB << 32) | (uint)i ).OrderBy( n2 => n2 ) ), out l ) ? l : null; } ).Where( l => l != null ).ToList();
+				var Lods = U.Select( m => m.LODIndex ).Distinct().Where( n => CU.All( l => l.Any( u => U[u].LODIndex == n ) ) ).ToList();
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_SEGMTLDIAG" ) != null ) Console.WriteLine( "  segmtlcolllod: {0} seg {1}: {2} of {3} collision triangles drawn; by LOD {4}", Mesh.Name, s, CU.Count, Mesh.CollTris.Count( q => q.Seg == s ), string.Join( " ", U.Select( m => m.LODIndex ).Distinct().Select( n => n + ":" + CU.Count( l => l.Any( u => U[u].LODIndex == n ) ) ) ) );
+#endif
+				if( CU.Count > 0 && Lods.Count == 1 ) {
+					foreach( var kv in TriUnits ) {
+						if( kv.Value.Count < 2 ) continue;
+						List<int> Of = kv.Value.Where( u => U[u].LODIndex == Lods[0] ).ToList();
+						if( Of.Count == 1 ) TriUnit[kv.Key] = Of[0];
+					}
+				}
+			}
 			HashSet<long> Before = new HashSet<long>();
 			Func<XbCollTri, int> UnitOf = t => {
 				int n;
@@ -2076,10 +2102,12 @@ namespace Unpasm {
 				// and the translucent ones last, whatever their LODs: grdrrata_00's segment 0, an *order 1 material at LODs 0 and 1 first)
 				Func<int, bool> LodHeld = u => bLod && Left.Any( o => LodBefore( o, u ) );
 				int nHead = Left.First( o => !LodHeld( o ) );
+				// (nTry 1, SegMtlCollLod: none can follow, as the one that stands first waits for one that brings no vertex in: such a one now)
+				for( int nTry = 0; nTry < (SegMtlCollLod ? 2 : 1) && nPick < 0; nTry++ )
 				foreach( int u in Left ) {
 					if( LodHeld( u ) ) continue;
 					List<long> Own = Verts[u].Where( v => !In.Contains( v ) ).ToList();
-					if( Own.Count == 0 ) { if( u != nHead ) continue; }
+					if( Own.Count == 0 ) { if( u != nHead && nTry == 0 ) continue; }
 					else if( Own.Min() != Low[(int)(Own[0] >> 32)] ) continue;
 					bool bHeld = false;
 					foreach( int o in Left ) {

@@ -4685,6 +4685,7 @@ namespace Unpasm {
 			bool bRefit = Wanted.Remove( "--refit" );
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
+			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) ) ) {

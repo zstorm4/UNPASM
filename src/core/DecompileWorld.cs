@@ -59,12 +59,14 @@ namespace Unpasm {
 			public ApeFile Ape;
 			public string InstanceLighting;
 			public List<string> Warnings = new List<string>();
-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved;
+			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved;
 		}
 
 		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
 		// CullNone (--nocullnone): an object's FMATH_MAX_FLOAT (1e30, "no cull distance") written as none, a real one as the float pasm squares back to it.
 		public static bool CullNone = true;
+		// ShapePre (--noshapepre): a box / sphere / cylinder / point's matrix and sizes from before pasm unitized them (PasmShape.cs).
+		public static bool ShapePre = true;
 
 		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
 		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
@@ -200,22 +202,40 @@ namespace Unpasm {
 				Shape.Orientation = s.Mtx;
 				Shape.ParentIndex = nParent;
 				Shape.UserData = aUser;
+				// (ShapePre: the matrix and sizes that pasm's own arithmetic turns into the compiled floats, PasmShape.cs; a
+				// compiled matrix written back is unitized a second time.  Where none is found, as before)...
+				float[] afSizes = s.Type == XbWorld.SHAPE_SPHERE ? new[] { s.Radius } : s.Type == XbWorld.SHAPE_CYLINDER ? new[] { s.Radius, s.DimY }
+					: s.Type == XbWorld.SHAPE_BOX ? new[] { s.DimX, s.DimY, s.DimZ } : new float[0];
+				float[] afSource = null;
+				if( ShapePre && s.Type != XbWorld.SHAPE_SPLINE && s.Type != XbWorld.SHAPE_LINE ) {
+					float[] afMtx = { s.Mtx.Right.X, s.Mtx.Right.Y, s.Mtx.Right.Z, s.Mtx.Up.X, s.Mtx.Up.Y, s.Mtx.Up.Z, s.Mtx.Front.X, s.Mtx.Front.Y, s.Mtx.Front.Z }, afMtxOut = new float[9];
+					afSource = new float[afSizes.Length];
+					if( PasmShape.Solve( afMtx, afSizes, new[] { PasmShape.ROW_RIGHT, PasmShape.ROW_UP, PasmShape.ROW_FRONT }, afMtxOut, afSource ) ) {
+						Shape.Orientation.Right = new Vec3( afMtxOut[0], afMtxOut[1], afMtxOut[2] );
+						Shape.Orientation.Up = new Vec3( afMtxOut[3], afMtxOut[4], afMtxOut[5] );
+						Shape.Orientation.Front = new Vec3( afMtxOut[6], afMtxOut[7], afMtxOut[8] );
+						r.ShapesSolved++;
+					} else {
+						afSource = null;
+						r.ShapesNotSolved++;
+					}
+				}
 				switch( s.Type ) {
 				case XbWorld.SHAPE_SPHERE:
 					Shape.Type = APE_SPHERE;
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
 					break;
 				case XbWorld.SHAPE_CYLINDER:
 					Shape.Type = APE_CYLINDER;
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 4, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[1] : _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 4, 4 );
 					break;
 				case XbWorld.SHAPE_BOX:
 					// ApeBoxShape_t: 4 unused bytes, then length (z), width (x), height (y)...
 					Shape.Type = APE_BOX;
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimZ, s.Mtx.Front ) ), 0, Shape.TypeData, 4, 4 );
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimX, s.Mtx.Right ) ), 0, Shape.TypeData, 8, 4 );
-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 12, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[2] : _Unscale( s.DimZ, s.Mtx.Front ) ), 0, Shape.TypeData, 4, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.DimX, s.Mtx.Right ) ), 0, Shape.TypeData, 8, 4 );
+					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[1] : _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 12, 4 );
 					break;
 				case XbWorld.SHAPE_SPLINE:
 				case XbWorld.SHAPE_LINE:
@@ -247,6 +267,9 @@ namespace Unpasm {
 				f.Shapes.Add( Shape );
 			}
 			r.InstanceLighting = Lighting.ToString();
+			if( r.ShapesNotSolved > 0 ) {
+				r.Warnings.Add( string.Format( "{0} of {1} shapes' matrices written as compiled (no source matrix found that pasm unitizes to it)", r.ShapesNotSolved, r.ShapesSolved + r.ShapesNotSolved ) );
+			}
 
 			// Vis volumes (not pasm's slop volume 0) and the portals pasm didn't make...
 			for( int v = 1; v < w.Volumes.Count; v++ ) {

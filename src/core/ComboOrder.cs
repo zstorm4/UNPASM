@@ -940,7 +940,10 @@ namespace Unpasm {
 			s_nClimbs = 0;
 			foreach( int nPhase in anPhases ) {
 				// Phase 0: the segments still off, and the materials of one list; phase 1: the materials of several...
-				if( nPhase == 0 ) {
+				// (phase 2: the lists that are Max's spheres, PrimOrder.cs)
+				if( nPhase == 2 ) {
+					if( _PrimPass( Mesh, Ctxs, SegOff ) ) bAny = true;
+				} else if( nPhase == 0 ) {
 					if( _ComboSegments( Mesh, f, Ctxs, SegOff, null ) ) bAny = true;
 				} else {
 					foreach( XbMaterial m in Mesh.Materials ) {
@@ -981,8 +984,8 @@ namespace Unpasm {
 			Vec3[][] BestPos = null;
 			uint[][] BestIdx = null;
 			Dictionary<XbCluster, List<int[]>> BestFinal = null;
-			foreach( int[] anPhases in new[] { new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
-				if( nBest == 0 || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
+			foreach( int[] anPhases in new[] { new[] { 2 }, new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
+				if( nBest == 0 || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) break;
 				if( _ComboPass( Mesh, f, Ctxs, SegOff, anPhases ) ) {
 					_FitSpheresAndLightmapUVs( Mesh, f );
 					int nMtlLeft = MtlOff.Count( m => _MtlOff( Mesh, Mesh.Materials[m] ) );
@@ -996,6 +999,15 @@ namespace Unpasm {
 						BestFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
 					}
 				} else _ComboNote( "{0}: nothing found", Mesh.Name );
+				// (what the spheres' orders put right is kept to go on from)
+				if( anPhases[0] == 2 && BestPos != null ) {
+					Fitted = BestPos; aIdx = BestIdx; WasFinal = BestFinal;
+					Back();
+					SegOff = new HashSet<int>( Ctxs.Where( x => _SphereOff( Mesh, x ) ).Select( x => x.Seg ) );
+					MtlOff = MtlOff.Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ).ToList();
+					MtlHad = Enumerable.Range( 0, Mesh.Materials.Count ).Where( m => Mesh.Materials[m].Clusters.Count > 0 && _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ).ToList();
+					continue;
+				}
 				Back();
 			}
 			if( BestPos != null ) {

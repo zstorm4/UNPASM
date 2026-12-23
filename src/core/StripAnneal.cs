@@ -403,6 +403,7 @@ namespace Unpasm {
 					if( bF && ResF.Solved ) { OrdIO = OrdF; RotIO = RotF; CurIO = ResF; return sNote; }
 				}
 				Res Rb = _Eval( BOrd, BRot, true );
+				{ string sNear = Environment.GetEnvironmentVariable( "UNPASM_ANNEALNEAR" ); if( sNear != null ) System.IO.File.WriteAllText( sNear + "_" + nStart + ".ord", string.Join( " ", BOrd.Select( id => F0[id][BRot[id]] + "," + F0[id][(BRot[id] + 1) % 3] + "," + F0[id][(BRot[id] + 2) % 3] ) ) ); }
 				if( Rb.Better( CurIO ) ) { OrdIO = BOrd; RotIO = BRot; CurIO = Rb; }
 #if LMTOOLS
 				m_bADump = Diag;

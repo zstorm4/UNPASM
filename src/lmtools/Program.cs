@@ -5289,6 +5289,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nowidesweep" ) { StripInvert.WideSweep = false; continue; }		// (StripInvert: the wide search not also from the sweep's first orders)
 				if( asArgs[i] == "--noshortmoves" ) { StripInvert.ShortClimb = 0; StripInvert.ShortPairNear = 0; continue; }		// (StripInvert: the wide search without the short moves judged by the stripper)
 				if( asArgs[i] == "--shortmoves" && i + 2 < asArgs.Length ) { StripInvert.ShortClimb = int.Parse( asArgs[++i] ); StripInvert.ShortPairNear = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the places a short move may go, and how near a reset face a pair's moves must be)
+				if( asArgs[i] == "--widemaxfaces" && i + 1 < asArgs.Length ) { StripInvert.WideMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the longest list the wide search takes; 1000, was 600)
 				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)
 				if( asArgs[i] == "--notwinrelabel" ) { StripInvert.TwinRelabel = false; continue; }		// (StripInvert: two same faces' collision triangles not exchanged where a round is wrong)
 				if( asArgs[i] == "--latering" ) { StripOrder.LateRing = true; continue; }		// (StripInvert: a ring strip's first face tried at a reset point near it, from the order a search left)

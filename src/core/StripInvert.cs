@@ -54,9 +54,11 @@ namespace Unpasm {
 		bool m_bTwin;
 		// (WideSearch: a list the searches above leave is searched once more, the furthest order first and with moves they do not
 		// try: _WideBeam, _WidePairs, _TurnFirst; lists they solve are solved as before; --nowidesearch: off...)
+		// (WideMaxFaces 1000, was 600: a wide pass on a list of 600-950 faces is 1.5-2.7 minutes at one job, and gowrwirerat list 0
+		// (952 faces, left after 18 runs at round 253 of 254) is solved by one in 40 runs; --widemaxfaces n)
 		public static bool WideNow;		// (set by StripOrder for its own two searches of a list, with the collision data and without: not for the searches LateStart and the others make on the way)
 		public static bool WideSearch = true, WideSweep = true;		// (WideSweep: also from the sweep's first orders, where the first orders' wide search leaves the list: godm_sbri00 495, grmrrata_00 599 with the short moves; --nowidesweep)
-		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 600, TurnFirstAll = 7, TurnFirstRuns = 2500;
+		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 1000, TurnFirstAll = 7, TurnFirstRuns = 2500;
 		bool m_bWide, m_bTurned, m_bOff;
 		List<int[]> _Twins;
 		int[] _TwName;			// (by a face's name now: the name it was given, StripOrder's)

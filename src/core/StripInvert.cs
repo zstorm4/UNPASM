@@ -55,7 +55,7 @@ namespace Unpasm {
 		// (WideSearch: a list the searches above leave is searched once more, the furthest order first and with moves they do not
 		// try: _WideBeam, _WidePairs, _TurnFirst; lists they solve are solved as before; --nowidesearch: off...)
 		public static bool WideNow;		// (set by StripOrder for its own two searches of a list, with the collision data and without: not for the searches LateStart and the others make on the way)
-		public static bool WideSearch = true, WideSweep = false;		// (WideSweep: also from the sweep's first orders; off: none of the three lists it was built on needs it)
+		public static bool WideSearch = true, WideSweep = true;		// (WideSweep: also from the sweep's first orders, where the first orders' wide search leaves the list: godm_sbri00 495, grmrrata_00 599 with the short moves; --nowidesweep)
 		public static int WideLists, WideSolved, WideTurns, WideMaxFaces = 600, TurnFirstAll = 7, TurnFirstRuns = 2500;
 		bool m_bWide, m_bTurned, m_bOff;
 		List<int[]> _Twins;
@@ -1827,6 +1827,7 @@ namespace Unpasm {
 			// (lab, agent 8: the wide search also from the sweep's first orders; a move's places up to WideNear from a reset start or
 			// reset face; every face also up to WideShort places from where it stands)
 			if( Environment.GetEnvironmentVariable( "UNPASM_WIDESWEEP" ) == "1" ) WideSweep = true;
+			if( Environment.GetEnvironmentVariable( "UNPASM_WIDESWEEP" ) == "0" ) WideSweep = false;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDENEAR" ), out n ) ) WideNear = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_WIDESHORT" ), out n ) ) WideShort = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMB" ), out n ) ) ShortClimb = n;
@@ -1936,7 +1937,9 @@ namespace Unpasm {
 		// 3 from a reset start: no candidate of the searches.  Every face moved up to ShortClimb places, dragged and rebuilt; the
 		// first move that gets the order further is taken and the pass begun again from the place before it; where none does,
 		// the pass ends.  Bounded by runs (ShortClimbRuns)...
-		public static int ShortClimb = 0, ShortClimbRuns = 12000, ShortClimbFaces = 2000000, ShortPairRuns = 4000, ShortClimbs, ShortClimbSteps, ShortSolved;
+		// (on since agent 8's runs: 3 places, pairs within 4 of a reset face: grmrrata_00 list 599 solved in 2,860 runs, its strips the
+		// art's index for index; --noshortmoves, --shortmoves <places> <pair places>)
+		public static int ShortClimb = 3, ShortClimbRuns = 12000, ShortClimbFaces = 2000000, ShortPairRuns = 4000, ShortClimbs, ShortClimbSteps, ShortSolved;
 		int m_nShortRuns, m_nShortSteps, m_nShortMax;
 		bool _ShortClimbPass( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
 			bool bAny = false;
@@ -1976,7 +1979,7 @@ namespace Unpasm {
 		}
 		// (two short moves at once: each of a face standing, or put, within ShortPairNear places of a reset face of the wrong round;
 		// the first is one that leaves the wrong round where it is)
-		public static int ShortPairNear = 0, ShortPairs;
+		public static int ShortPairNear = 4, ShortPairs;
 		bool _ShortPair( ref int[] Ord, ref int[] Rot, ref Res Cur, HashSet<ulong> Seen ) {
 			if( Cur.Samples.Count <= Cur.Bad ) return false;
 			int[] anPos = new int[N];

@@ -282,6 +282,9 @@ namespace Unpasm {
 						Res Rs = _Eval( Ord, Rot, true );
 						if( !Rs.Solved && Rs.Bad > Rs.Rounds ) { int[] RotT = Rot; if( _TurnFirst( Ord, ref RotT, ref Rs ) ) Rot = RotT; }
 						if( Rs.Better( CurIO ) ) { OrdIO = Ord; RotIO = Rot; CurIO = Rs; }
+#if LMTOOLS
+						if( Diag && Rs.Solved ) Console.WriteLine( "    annealed order: {0}", string.Join( " ", Ord.Select( id => id + ":" + Rot[id] ) ) );
+#endif
 						if( Rs.Solved ) return sNote + string.Format( " [annealed, {0} runs, start {1}: ok]", nRunsAll, nStart );
 						// (every round right, the strips in another order: the commits that order needs asked for from here on)
 						if( Rs.Bad > Rs.Rounds && StripPred == null && _StripOrder( Ord, Rot ) ) { sNote += " (strips' order asked)"; Cur = _Forced( Ord, Rot, true, 1e9 ); fLeast = Cur.E; BOrd = Ord; BRot = Rot; }

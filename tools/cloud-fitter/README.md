@@ -24,3 +24,6 @@ Lessons: take only the top 25-40 changes by gain (all of them scored worse each 
 ## Driving pasm under Wine (pasm-wine/)
 xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions are for that layout.
 - `runround4.sh <round> <variants...>` (env `W`, `WD`): for each built variant, `prep3.sh` clears the world's old lightmaps, VIS and master, copies the `.wld`/`.aid` in, rescans (`waitscan.sh`) and selects the world (`select3.sh`, checked by `selcheck.py`); then compiles and `finish2.sh` saves the master, pasm's uncompressed TGAs, the `.lmv` and the score.
+
+## Local lamp refit with the simulator (tune/lampfit-we02/)
+we02's west tunnel doorway: a cluster of tiny fitted lamps sat on the arch's fixture faces and gave hot spots of both signs. The fit (pasm bake + simulated change on our own layout, PASMRASTER=1, `-samples 1000000`) softened 14 lamps: 3.901 -> 3.785 by triangle, all texels 3.182 -> 3.162, vertex-lit 2.2465 -> 2.0276, placed objects unchanged (data c50b0fe). Graded on all four measures; vertex samples checked in the fit so vertex-lit surfaces don't get worse.

@@ -43,6 +43,7 @@ namespace Unpasm {
 			// (the solved orders in the recovered data, when it has them: hours of search saved, the same files)
 			MeshOrders.Folder = Directory.Exists( DataFiles.Meshes ) ? DataFiles.Meshes : null;
 			using( Mst Master = new Mst( sMst ) ) {
+				Decompile.SiblingMaster = Master.IsGameCube ? null : Master;
 				bGameCube = Master.IsGameCube;
 				// Which worlds place each mesh (their mesh shapes: the objects compiled and lightmapped with the level)...
 				Dictionary<string, SortedSet<string>> PlacedBy = new Dictionary<string, SortedSet<string>>( StringComparer.OrdinalIgnoreCase );
@@ -104,7 +105,6 @@ namespace Unpasm {
 						Recipes.Add( Recipe );
 					}
 				}
-				Decompile.SiblingMaster = Master;
 				Func<string, ApeFile> Decompiled = sName => {
 					string sNoAid;
 					return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );

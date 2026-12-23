@@ -42,18 +42,19 @@ namespace Unpasm {
 		Dictionary<ulong, List<HidVar>> m_HidKept = new Dictionary<ulong, List<HidVar>>();
 		void _HidBase() {
 			if( m_PredBase == null ) { m_PredBase = ListPred; m_HidBase = m_aHid; }
-			ListPred = m_PredBase; m_aHid = m_HidBase; m_nHidKey = 0; m_nHidDeep = 0;
+			ListPred = m_PredBase; m_aHid = m_HidBase; m_nHidKey = 0; m_nHidDeep = 0; m_Owed = null; m_Broken = null;
 		}
 		bool _ConsOwn( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
 			int[][] Pred = ListPred;
 			List<int[]>[] Hid = m_aHid;
 			ulong nKey = m_nHidKey;
 			int nDeep = m_nHidDeep;
+			int[][] Owed = m_Owed, Broken = m_Broken;
 			m_bInCons = true;
 			m_bOther = false;
 			bool bOK = _Cons( x, Ord, InTemp, bApply );
 			m_bInCons = false;
-			if( !bOK || !bApply ) { ListPred = Pred; m_aHid = Hid; m_nHidKey = nKey; m_nHidDeep = nDeep; }
+			if( !bOK || !bApply ) { ListPred = Pred; m_aHid = Hid; m_nHidKey = nKey; m_nHidDeep = nDeep; m_Owed = Owed; m_Broken = Broken; }
 			return bOK;
 		}
 		// (a piece with no hidden face of its own can still be put wrong by one in a piece after it: grdggltchmp list 5764's
@@ -81,7 +82,7 @@ namespace Unpasm {
 			IntBuf B = Sim.Faces( p );
 			List<HidVar> L;
 			if( !m_HidKept.TryGetValue( h, out L ) ) {
-				if( m_HidKept.Count > HidOwnMax ) m_HidKept.Clear();
+				if( m_HidKept.Count > (m_bAim ? HidAimMax : HidOwnMax) ) m_HidKept.Clear();
 				m_HidKept[h] = L = new List<HidVar>();
 				int nLo = int.MaxValue, nHi = -1;
 				List<int[]> Fakes = new List<int[]>();
@@ -121,16 +122,107 @@ namespace Unpasm {
 			return false;
 		}
 
+		// (AnnealOwed, --noannealowed: a strip's face can be taken before another it ties with where the other's strip, committed LATER,
+		// brings a hidden face: gowrratad00 list 0's [130 129 128 127] is met before 124, and was asked to come after it, but 124's strip
+		// [125 124 *185.376 126] has 185 twice, two hits, so 124 is taken first whichever strip was committed first.  The hidden face is
+		// taken for given when the first strip is committed, and owed: a strip that then takes either of the two faces on its edge
+		// without it costs 1 (refused, it held back every face after it: 68 rounds wrong for one).  Only in the starts AnnealAim adds)...
+		public static bool AnnealOwed = true;
+		public static int HidAimMax = 3000;		// (in those starts: more of a list's states meet, each kept reading some 100 kB for 600 faces)
+		int[][] m_OwedSnap;
+		int[][] m_Owed;			// (each: the hidden face's a, b, and the two faces on its edge)
+		int[][] m_Broken;		// (those a strip has left out)
+		void _OwedKept( SPiece p ) {
+			List<int[]> Left = null;
+			foreach( int[] o in m_Owed ) {
+				bool bHas = false, bPaid = false;
+				for( int i = 0; i < p.G.Length; i++ ) {
+					if( p.G[i] < 0 ) { if( p.G[i + 1] == o[0] && p.G[i + 2] == o[1] ) bPaid = true; i += 2; continue; }
+					if( p.G[i] == o[2] || p.G[i] == o[3] ) bHas = true;
+				}
+				if( bHas && !bPaid ) m_Broken = (m_Broken ?? new int[0][]).Concat( new[] { o } ).ToArray();
+				if( bHas ) { if( Left == null ) Left = m_Owed.ToList(); Left.Remove( o ); }
+			}
+			if( Left != null ) m_Owed = Left.Count > 0 ? Left.ToArray() : null;
+		}
+		bool _LearnLater( SPiece p, int[] Ord, bool[] InTemp ) {
+			if( !m_bAim || !AnnealOwed || m_nHidDeep >= HiddenLearnMax ) return false;
+			int nWait = -1, nWaits = 0;
+			for( int i = 0; i < p.G.Length; i++ ) {
+				int id = p.G[i];
+				if( id < 0 ) { i += 2; continue; }
+				if( id >= NList ) return false;
+				foreach( int q in ListPred[id] ) {
+					if( InTemp[q] || q == nWait || Array.IndexOf( p.G, q ) >= 0 ) continue;
+					if( ++nWaits > 1 ) return false;
+					nWait = q;
+				}
+			}
+			if( nWait < 0 ) return false;
+			// (the cache as the compiled list has it when the face waited for is taken)
+			if( m_OwedSnap == null ) {
+				m_OwedSnap = new int[NList][];
+				_ListCheck( m_HidBase, NList, NList, NList, null, null, 0, m_OwedSnap );
+			}
+			int[] Cache = m_OwedSnap[nWait];
+			IntBuf B = null;
+			int[][] Was = ListPred;
+			foreach( int z in m_AimAdj[nWait] ) {
+				if( z >= NList || InTemp[z] ) continue;
+				int[] E = F0[nWait].Where( v => Array.IndexOf( F0[z], v ) >= 0 ).ToArray();
+				if( E.Length != 2 ) continue;
+				for( int w = 0; w < 2; w++ ) {
+					int a = E[w], b = E[1 - w];
+					// (worth asking only where the hidden face is worth two hits and puts the face waited for above the strip's: the
+					// ties are read again over the whole list for each, and each reading is kept)
+					if( Array.IndexOf( Cache, a ) < 0 || Array.IndexOf( Cache, b ) >= 0 ) continue;
+					int nHits = _Hits( Cache, F0[nWait] ) + 1;
+					bool bAbove = true;
+					for( int i = 0; i < p.G.Length && bAbove; i++ ) {
+						if( p.G[i] < 0 ) { i += 2; continue; }
+						if( _Hits( Cache, F0[p.G[i]] ) + (Array.IndexOf( F0[p.G[i]], b ) >= 0 ? 1 : 0) >= nHits ) bAbove = false;
+					}
+					if( !bAbove ) continue;
+					if( B == null ) B = Sim.Faces( p );
+					ulong h = ((m_nHidKey * 31 + 11) ^ ((ulong)(uint)nWait << 42) ^ ((ulong)(uint)a << 21) ^ (uint)b) * 0x9E3779B97F4A7C15UL;
+					h ^= h >> 31;
+					List<HidVar> L;
+					if( !m_HidKept.TryGetValue( h, out L ) ) {
+						if( m_HidKept.Count > HidAimMax ) m_HidKept.Clear();
+						m_HidKept[h] = L = new List<HidVar>();
+						List<int[]>[] Hid = m_aHid == null ? new List<int[]>[NList] : (List<int[]>[])m_aHid.Clone();
+						Hid[nWait] = Hid[nWait] == null ? new List<int[]>() : new List<int[]>( Hid[nWait] );
+						Hid[nWait].Add( new[] { a, b } );
+						int nBase = _ListCheck( m_aHid, 0, NList, NList, null, null, 0, null );
+						List<int>[] Q = new List<int>[NList];
+						for( int i = 0; i < NList; i++ ) Q[i] = new List<int>();
+						if( _ListCheck( Hid, 0, NList, NList, Q, null, 0, null ) <= nBase ) L.Add( new HidVar { Pred = Q.Select( q => q.ToArray() ).ToArray(), Hid = Hid, Key = h } );
+					}
+					if( L.Count == 0 ) continue;
+					ListPred = L[0].Pred;
+					if( _PieceKeeps( B, Ord, InTemp ) ) {
+						m_aHid = L[0].Hid; m_nHidKey = L[0].Key; m_nHidDeep++;
+						m_Owed = (m_Owed ?? new int[0][]).Concat( new[] { new[] { a, b, nWait, z } } ).ToArray();
+						return true;
+					}
+				}
+			}
+			ListPred = Was;
+			return false;
+		}
+
 		// (a wrong round: its reset faces, those in the way first; the faces that would do, the best first)
 		class AWrong {
 			public int Round;
 			public int[] Smp, Good, Starts;
+			public int[] Wait, Left;	// (AnnealAim: the list faces those in the way wait for; the faces not committed yet)
 			public bool Any;			// (one of its reset faces would do)
 		}
 		class ARes {
 			public double E;
 			public int Rounds, Bad;
 			public List<AWrong> Wrong = new List<AWrong>();
+			public int[][] Broken;			// (AnnealOwed: the hidden faces taken for given and left out)
 		}
 
 		public static bool DeadGoOn = true;		// (--nodeadgoon)
@@ -162,6 +254,112 @@ namespace Unpasm {
 			return nGot;
 		}
 
+		// (AnnealAim, --noannealaim: what the starts before leave is annealed on from their best order, with two more moves and a
+		// smaller cost where a face waited for is ready.  gowrratad00 list 0 (676 faces) ended twice at the same four wrong rounds:
+		// [130 129 128 127] is worth 4 and met first, and must wait for 124.  124 comes first only from the strip
+		// [125 124 *185.376 126], and the stripper makes that one where edge 185-376 is stored as 126 has it: 126 before 124 in the
+		// input.  And a face that commits late has to stand before 127, for a reset point to meet.  Either move by itself changes no
+		// round, so no order between was any better)...
+		public static bool AnnealAim = true;
+		public static int AnnealAimRuns = 200000, AnnealAimStarts = 2, AnnealAimSolved;
+		public static double AnnealAimHot = 0.4;
+		bool m_bAim;
+		int[][] m_AimAdj;
+		int[] _AimWaits( SExp x, bool[] InTemp ) {
+			List<int> L = new List<int>();
+			foreach( SPiece p in Sim.Pieces( x ) ) {
+				if( p.Count >= StripSim.MinStrip ) continue;
+				for( int i = 0; i < p.G.Length; i++ ) {
+					int id = p.G[i];
+					if( id < 0 ) { i += 2; continue; }
+					if( id < NList ) foreach( int q in ListPred[id] ) if( !InTemp[q] && !L.Contains( q ) ) L.Add( q );
+				}
+			}
+			return L.ToArray();
+		}
+		// (how far the nearest face that would do is from being met: the faces not in a strip a reset point meets before it, or the
+		// places to the next start, 0 to 1.  A wrong round no reset face would do for cost 2 however near one was, so nothing led the
+		// annealing to bring one there)
+		double _AimNear( int[] Ord, bool[] InTemp ) {
+			int nNear = 400;
+			int[] St = Sim.RoundStarts;
+			int nS = Sim.RoundStartCount;
+			for( int k = 0; k < nS; k++ ) {
+				int nMet = 0, nB;
+				for( int i = 0; i < N && nMet < nNear; i++ ) {
+					int p = (St[k] + i) % N;
+					if( Sim.StripId[p] >= 0 ) continue;
+					if( _Cons( Sim.BestExperiment( p, out nB ), Ord, InTemp, false ) ) { nNear = nMet; break; }
+					nMet++;
+				}
+				for( int i = 1; i < nNear && St[k] - i >= 0; i++ ) {
+					int p = St[k] - i;
+					if( Sim.StripId[p] < 0 && _Cons( Sim.BestExperiment( p, out nB ), Ord, InTemp, false ) ) { nNear = i; break; }
+				}
+			}
+			return nNear / (nNear + 10.0);
+		}
+		void _AimInit() {
+			Dictionary<ulong, List<int>> E = new Dictionary<ulong, List<int>>();
+			m_AimAdj = new int[N][];
+			for( int nPass = 0; nPass < 2; nPass++ ) for( int id = 0; id < N; id++ ) {
+				List<int> A = new List<int>();
+				for( int k = 0; k < 3; k++ ) {
+					int u = F0[id][k], v = F0[id][(k + 1) % 3];
+					ulong nKey = ((ulong)(uint)Math.Min( u, v ) << 32) | (uint)Math.Max( u, v );
+					List<int> L;
+					if( !E.TryGetValue( nKey, out L ) ) E[nKey] = L = new List<int>();
+					if( nPass == 0 ) L.Add( id ); else A.AddRange( L.Where( z => z != id ) );
+				}
+				if( nPass == 1 ) m_AimAdj[id] = A.Distinct().ToArray();
+			}
+		}
+		// (a hidden face left out: the later of its edge's two faces put just before the earlier, so the edge is stored the other
+		// way; or either of them to where a reset point looks from)
+		int[] _AimEdge( int[] Ord, int[] Rot, int[] RotOut, int[] O, Random R ) {
+			int a = Array.IndexOf( Ord, O[2] ), b = Array.IndexOf( Ord, O[3] );
+			if( R.Next( 3 ) == 0 ) {
+				if( R.Next( 2 ) == 0 ) a = b;
+				b = Math.Max( 0, Math.Min( N - 1, a + R.Next( -40, 41 ) ) );
+			} else if( a < b ) { int t = a; a = b; b = t; }
+			if( a == b ) return null;
+			return R.Next( 2 ) == 0 ? _Shift( Ord, a, b, Rot, RotOut ) : _IntroMove( Ord, a, b, Rot, RotOut );
+		}
+		// (a face waited for put the other side of one beside it (the edge between is stored as the first has it), a face that
+		// commits later put just before one in the way, or both)
+		int[] _AimMove( int[] Ord, int[] Rot, int[] RotOut, AWrong W, Random R ) {
+			int[] New = Ord, RotN = Rot;
+			int nKind = R.Next( 3 );		// (0 the edge, 1 the shield, 2 both)
+			if( W.Wait == null || W.Wait.Length == 0 ) nKind = 1;
+			if( nKind != 1 ) {
+				int q = W.Wait[(int)(W.Wait.Length * Math.Pow( R.NextDouble(), 3 ))];
+				if( m_AimAdj[q].Length == 0 ) return null;
+				int z = m_AimAdj[q][R.Next( m_AimAdj[q].Length )];
+				if( R.Next( 2 ) == 0 ) { int t = q; q = z; z = t; }
+				int[] RotM = new int[N];
+				int a = Array.IndexOf( New, q ), b = Array.IndexOf( New, z );
+				New = R.Next( 2 ) == 0 ? _Shift( New, a, b, RotN, RotM ) : _IntroMove( New, a, b, RotN, RotM );
+				if( New == null ) return null;
+				RotN = RotM;
+			}
+			if( nKind != 0 && W.Left != null && W.Left.Length > 0 ) {
+				if( New != Ord ) _Intro( New );
+				int[] RotM = new int[N];
+				int a = Array.IndexOf( New, W.Left[R.Next( W.Left.Length )] ), nAt = Array.IndexOf( New, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 3 ))] ), nSt = -1;
+				foreach( int st in W.Starts ) if( st <= nAt && st > nSt ) nSt = st;
+				if( nSt < 0 ) nSt = nAt;
+				int b = nSt + R.Next( Math.Min( nAt - nSt, 40 ) + 1 );
+				if( a < b ) b--;
+				if( a == b || b < 0 ) return null;
+				New = R.Next( 4 ) != 0 ? _Shift( New, a, b, RotN, RotM ) : _IntroMove( New, a, b, RotN, RotM );
+				if( New == null ) return null;
+				RotN = RotM;
+			}
+			if( New == Ord ) return null;
+			Array.Copy( RotN, RotOut, N );
+			return New;
+		}
+
 		// An order's rounds gone through to the end, the wrong ones put right by hand and counted.  bRecord: what each wrong round
 		// had and wanted, for the moves...
 		ARes _Forced( int[] Ord, int[] Rot, bool bRecord, double fStop ) {
@@ -175,6 +373,7 @@ namespace Unpasm {
 				if( !Sim.SampleRound() ) break;
 				float fBest = 0, fGood = 0;
 				int nWin = -1, nGood = -1, nOff = 0;
+				int nAimB;
 				bool bWinOK = false;
 				List<int> Smp = Sim.RoundFaces;
 				for( int i = 0; i < Smp.Count; i++ ) {
@@ -197,12 +396,26 @@ namespace Unpasm {
 						for( int i = 0; i < Smp.Count; i++ ) { int nB; float f = Sim.BestExperiment( Smp[i], out nB ).Val; if( f > fGood || (f == fGood && i < nGood) ) nOff++; }
 						nTake = Smp[nGood];
 						R.E += 1 + 0.25 * (nOff - 1);
-					} else R.E += 2;
+					} else R.E += m_bAim ? 1.25 + 0.75 * _AimNear( Ord, InTemp ) : 2;
 					AWrong W = null;
 					if( bRecord ) {
 						W = new AWrong { Round = R.Rounds, Starts = Starts, Any = nGood >= 0 };
 						W.Smp = Smp.Select( ( p, i ) => new { p, i } ).OrderBy( q => { int nB; float f = Sim.BestExperiment( q.p, out nB ).Val; return q.i == nGood ? 1 : (f > fGood || (f == fGood && q.i < nGood)) ? 0 : 2; } ).ThenBy( q => q.i ).Select( q => Ord[q.p] ).ToArray();
 						R.Wrong.Add( W );
+						if( m_bAim ) {
+							W.Wait = _AimWaits( Sim.BestExperiment( Smp[nWin], out nAimB ), InTemp );
+							W.Left = Enumerable.Range( 0, N ).Where( p => Sim.StripId[p] < 0 ).Select( p => Ord[p] ).ToArray();
+						}
+#if LMTOOLS
+						// (lab, INVDIAG 2: what each reset face, and the first right faces, would commit, and the list faces it waits for)
+						if( m_bADump && Diag ) {
+							foreach( int id in W.Smp.Take( 3 ).Concat( W.Smp.Take( 3 ).SelectMany( z => { int n3; return Sim.Pieces( Sim.BestExperiment( Array.IndexOf( Ord, z ), out n3 ) ).SelectMany( y => y.G ).Where( g => g >= 0 && g < NList ).SelectMany( g => ListPred[g].Where( q => !InTemp[q] ) ).OrderBy( g => g ).Take( 3 ); } ) ).Distinct().ToList() ) {
+								int pAt = Array.IndexOf( Ord, id ), nB2;
+								SExp x2 = Sim.BestExperiment( pAt, out nB2 );
+								Console.WriteLine( "    anneal: round {0}: {1}@{2}: {3:0.##}: {4}", R.Rounds, id, pAt, x2.Val, string.Join( " ", Sim.Pieces( x2 ).Select( z => { IntBuf B2 = Sim.Faces( z ); List<int> I2 = Enumerable.Range( 0, z.Count ).Select( i => B2[i * 4] >= 0 ? Ord[B2[i * 4]] : -1 ).ToList(); return "[" + string.Join( " ", Enumerable.Range( 0, z.Count ).Select( i => I2[i] >= 0 ? I2[i].ToString() : "*" + B2[i * 4 + 1] + "." + B2[i * 4 + 2] ) ) + "]waits:" + string.Join( ",", I2.Where( i => i >= 0 && i < NList ).SelectMany( i => ListPred[i].Where( q => !InTemp[q] && !I2.Contains( q ) ) ).Distinct().Take( 12 ) ); } ) ) );
+							}
+						}
+#endif
 					}
 					if( nGood < 0 || bRecord ) {
 						// (any face that would do: the best of them)
@@ -270,6 +483,7 @@ namespace Unpasm {
 				Sim.CommitFace( nTake );
 				R.Rounds++;
 			}
+			if( m_Broken != null ) { R.Broken = m_Broken; R.E += m_Broken.Length; }
 			return R;
 		}
 
@@ -298,10 +512,17 @@ namespace Unpasm {
 			int[] FreeTurn = Enumerable.Range( 0, N ).Where( id => RotFix[id] < 0 ).ToArray();
 			int[] OrdU = new int[N], RotU = new int[N];
 			bool bUses = AnnealFirstUse && FirstUseStart != null && _FromFaces( FirstUseStart(), OrdU, RotU );
-			for( int nStart = 0; nStart < AnnealStarts; nStart++ ) {
-				bool bU = bUses && (nStart & 1) == 0;
+			int[] GOrd = null, GRot = null;
+			double fGLeast = double.MaxValue;
+			m_bAim = false;
+			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0); nStart++ ) {
+				if( nStart == AnnealStarts ) { m_bAim = true; _AimInit(); }
+				int nRuns = m_bAim ? AnnealAimRuns : AnnealRuns;
+				double fHot = m_bAim ? AnnealAimHot : AnnealHot;
+				bool bU = bUses && !m_bAim && (nStart & 1) == 0;
 				if( bU ) sNote += " (from the first uses)";
-				int[] Ord = (int[])(bU ? OrdU : Ord0).Clone(), Rot = (int[])(bU ? RotU : Rot0).Clone();
+				bool bG = m_bAim && GOrd != null;
+				int[] Ord = (int[])(bG ? GOrd : bU ? OrdU : Ord0).Clone(), Rot = (int[])(bG ? GRot : bU ? RotU : Rot0).Clone();
 				ARes Cur = _Forced( Ord, Rot, true, 1e9 );
 				double fFirst = Cur.E, fLeast = Cur.E;
 				int[] BOrd = Ord, BRot = Rot;
@@ -312,13 +533,16 @@ namespace Unpasm {
 				}
 				int nTry = 0;
 				bool bIntro = true;
-				for( int nRun = 0; nRun < AnnealRuns && nTry < AnnealRuns * 4; nTry++ ) {
-					double fT = AnnealHot * Math.Pow( AnnealCold / AnnealHot, (double)nRun / AnnealRuns );
+				for( int nRun = 0; nRun < nRuns && nTry < nRuns * 4; nTry++ ) {
+					double fT = fHot * Math.Pow( AnnealCold / fHot, (double)nRun / nRuns );
 					if( bIntro ) { _Intro( Ord ); bIntro = false; }
 					int[] New = null, NewRot = new int[N];
-					double q = R.NextDouble();
+					bool bAimed = m_bAim && (Cur.Wrong.Count > 0 || Cur.Broken != null) && R.NextDouble() < 0.35;
+					if( bAimed ) { New = Cur.Broken != null && (Cur.Wrong.Count == 0 || R.Next( 2 ) == 0) ? _AimEdge( Ord, Rot, NewRot, Cur.Broken[R.Next( Cur.Broken.Length )], R ) : _AimMove( Ord, Rot, NewRot, Cur.Wrong[R.Next( Cur.Wrong.Count )], R ); bIntro = true; }
+					double q = bAimed ? 1 : R.NextDouble();
 					int a, b;
-					if( q < 0.5 && Cur.Wrong.Count > 0 ) {
+					if( bAimed ) a = b = 0;
+					else if( q < 0.5 && Cur.Wrong.Count > 0 ) {
 						// (aimed at a wrong round: a face that would do to where one of its reset faces is met, or a face in the way
 						// out of there)
 						AWrong W = Cur.Wrong[R.Next( Cur.Wrong.Count )];
@@ -338,8 +562,9 @@ namespace Unpasm {
 						b = R.Next( 3 ) == 0 ? R.Next( N ) : a + R.Next( -15, 16 );
 					}
 					b = Math.Max( 0, Math.Min( N - 1, b ) );
-					double fKind = R.NextDouble();
-					if( fKind < 0.08 && FreeTurn.Length > 0 ) {
+					double fKind = bAimed ? 1 : R.NextDouble();
+					if( bAimed ) {
+					} else if( fKind < 0.08 && FreeTurn.Length > 0 ) {
 						New = (int[])Ord.Clone();
 						Array.Copy( Rot, NewRot, N );
 						int id = q < 0.5 ? Ord[a] : FreeTurn[R.Next( FreeTurn.Length )];
@@ -376,14 +601,16 @@ namespace Unpasm {
 					Cur = Rn.E == 0 ? Rn : _Forced( Ord, Rot, true, 1e9 );
 					bIntro = true;
 					if( Cur.E < fLeast ) { fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
-					if( Rn.E == 0 ) {
+					// (every round right, a hidden face taken for given still left out: that reading may be the wrong one, so the stripper is asked)
+					if( Rn.E == 0 || (m_bAim && Rn.Bad == 0) ) {
 						Res Rs = _Eval( Ord, Rot, true );
 						if( !Rs.Solved && Rs.Bad > Rs.Rounds ) { int[] RotT = Rot; if( _TurnFirst( Ord, ref RotT, ref Rs ) ) Rot = RotT; }
 						if( Rs.Better( CurIO ) ) { OrdIO = Ord; RotIO = Rot; CurIO = Rs; }
 #if LMTOOLS
 						if( Diag && Rs.Solved ) Console.WriteLine( "    annealed order: {0}", string.Join( " ", Ord.Select( id => id + ":" + Rot[id] ) ) );
 #endif
-						if( Rs.Solved ) return sNote + string.Format( " [annealed, {0} runs, start {1}: ok]", nRunsAll, nStart );
+						if( Rs.Solved && m_bAim ) AnnealAimSolved++;
+						if( Rs.Solved ) return sNote + string.Format( " [annealed{2}, {0} runs, start {1}: ok]", nRunsAll, nStart, m_bAim ? " with aim" : "" );
 						// (every round right, the strips in another order: the commits that order needs asked for from here on)
 						if( Rs.Bad > Rs.Rounds && StripPred == null && _StripOrder( Ord, Rot ) ) { sNote += " (strips' order asked)"; Cur = _Forced( Ord, Rot, true, 1e9 ); fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
 					}
@@ -427,6 +654,7 @@ namespace Unpasm {
 				m_bADump = Diag;
 #endif
 				ARes Ab = _Forced( BOrd, BRot, true, 1e9 );
+				if( Ab.E < fGLeast ) { fGLeast = Ab.E; GOrd = BOrd; GRot = BRot; }
 #if LMTOOLS
 				m_bADump = false;
 #endif

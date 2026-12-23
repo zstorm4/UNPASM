@@ -619,7 +619,9 @@ namespace Unpasm {
 						for( int nSeg = 0; nSeg < m.Segs.Count; nSeg++ ) {
 							ApeSegment Seg = f.Segments[nSeg];
 							List<Vec3> Corners = new List<Vec3>();
-							foreach( ApeMaterial Mtl in Seg.Materials ) Decompile.MtlCorners( Seg, Mtl, Corners );
+							// (UNPASM_SPHKONG: the materials as pasm holds them, by order number, translucent ones last, two alike one after the other: for a
+							// Max export, whose file has them in the exporter's order)
+							foreach( ApeMaterial Mtl in Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) != null ? PasmLmUV.KongFlat( Seg ) : Seg.Materials ) Decompile.MtlCorners( Seg, Mtl, Corners );
 							if( Corners.Count == 0 ) continue;
 							Vec3 c; float fR; bool bBox;
 							PasmSphere.Segment( Corners, out c, out fR, out bBox );
@@ -5334,6 +5336,9 @@ namespace Unpasm {
 				if( asArgs[i] == "--noannealfirstuse" ) { StripInvert.AnnealFirstUse = false; continue; }		// (StripAnneal: every start from the search's own first order)
 				if( asArgs[i] == "--nohiddenother" ) { StripInvert.HiddenOther = false; continue; }		// (StripAnneal: a piece's own hidden faces only)
 				if( asArgs[i] == "--nodeadgoon" ) { StripInvert.DeadGoOn = false; continue; }		// (StripAnneal: a forced run ends where nothing left would do)
+				if( asArgs[i] == "--noannealowed" ) { StripInvert.AnnealOwed = false; continue; }		// (those starts: no hidden face of a strip committed later taken for given)
+				if( asArgs[i] == "--noannealaim" ) { StripInvert.AnnealAim = false; continue; }		// (StripAnneal: what the starts leave not annealed on with the moves for a face waited for)
+				if( asArgs[i] == "--annealaim" && i + 2 < asArgs.Length ) { StripInvert.AnnealAimRuns = int.Parse( asArgs[++i] ); StripInvert.AnnealAimStarts = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--annealpolish" && i + 1 < asArgs.Length ) { StripInvert.AnnealPolish = int.Parse( asArgs[++i] ); continue; }		// (StripAnneal: ForceClimb's runs on a start's best order; 0: none)
 				if( asArgs[i] == "--forceruns" && i + 1 < asArgs.Length ) { StripInvert.ForceRuns = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the most forced runs a list)
 				if( asArgs[i] == "--widemaxfaces" && i + 1 < asArgs.Length ) { StripInvert.WideMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the longest list the wide search takes; 1000, was 600)

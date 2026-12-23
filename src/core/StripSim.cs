@@ -566,8 +566,10 @@ namespace Unpasm {
 		// the others are worth).  False when no face is left...
 		public bool SampleRound() {
 			RoundFaces.Clear();
+			RoundStartCount = 0;
 			for( int i = 0; i < Samples; i++ ) {
 				int next = _ResetPoint();
+				RoundStarts[RoundStartCount++] = _nLastStart;
 				if( next < 0 ) { Done = true; break; }
 				if( !RoundFaces.Contains( next ) ) RoundFaces.Add( next );
 			}

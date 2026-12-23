@@ -384,13 +384,14 @@ namespace Unpasm {
 						if( id >= NList ) { bOK = false; break; }
 						// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
 						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
-						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) || _LearnOther( x, p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
+						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) || _LearnOther( x, p, Ord, InTemp ) || _LearnLater( p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
 							// (the ties read again with a hidden face: the experiment from the start)
 							foreach( int a in _Added ) InTemp[a] = false;
 							return _Cons( x, Ord, InTemp, bApply );
 						}
 						if( bOK ) { InTemp[id] = true; _Added.Add( id ); }
 					}
+					if( bOK && m_Owed != null ) _OwedKept( p );
 				} else {
 					int j = _TargetOf( p );
 					if( j < 0 ) bOK = false;

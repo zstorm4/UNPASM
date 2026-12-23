@@ -70,11 +70,13 @@ namespace Unpasm {
 
 		// The kong materials of one .ape segment in pasm's order (equal materials merged, KongDef.cpp AddMatToSeg's order),
 		// each as the .ape materials whose triangles it holds...
+		static bool s_bKongLOD = Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "4";		// (lab, sphemu: pasm's own: alike only at one LOD)
+		public static List<ApeMaterial> KongFlat( ApeSegment s ) { if( Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "3" ) return s.Materials.Select( ( m, i ) => new { m, i, At = s.Materials.FindIndex( z => z.LODIndex == m.LODIndex && LmData._KindKey( z ) == LmData._KindKey( m ) ) } ).OrderBy( q => q.At ).ThenBy( q => q.i ).Select( q => q.m ).ToList(); List<List<ApeMaterial>> K = _KongMtls( s ); return Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "2" ? s.Materials.Select( m => (int)m.LODIndex ).Distinct().OrderBy( n => n ).SelectMany( n => K.SelectMany( L => L.Where( m => (int)m.LODIndex == n ) ) ).ToList() : K.SelectMany( L => L ).ToList(); }
 		static List<List<ApeMaterial>> _KongMtls( ApeSegment s ) {
 			List<List<ApeMaterial>> L = new List<List<ApeMaterial>>();
 			List<string> Keys = new List<string>();
 			foreach( ApeMaterial m in s.Materials ) {
-				string sKey = LmData._KindKey( m );
+				string sKey = LmData._KindKey( m ) + (s_bKongLOD ? "/" + m.LODIndex : "");
 				int nHave = Keys.IndexOf( sKey );
 				if( nHave >= 0 ) { L[nHave].Add( m ); continue; }
 				bool bT = s_Translucent.Contains( m.Commands.ShaderNum );

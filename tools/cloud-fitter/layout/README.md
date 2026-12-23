@@ -15,3 +15,7 @@ Result: volume 2 materials 23-27 and volume 3 materials 43-45 reordered, 3791 ->
 - `we05/`: the we06 tools adapted to we05 (per-volume texel sizes and pages), plus `local.py` (fast evaluator for a group of materials, cross-volume pairs included), `pairs`/`bperm2`/`mv2`/`mvF`/`mvfb`/`autofix` searches, `w05.py` writer and `rseqf.py` (faster retail chart-order replay). See `we05/NOTES.md`.
 - Finding: retail's joined back charts can't form when the backs follow the front order (the shared back hits the 3-link limit), so they need their own `#! backs` order, then whole back charts moved until the chart sequence matches retail's.
 - Result: all 6691 of 6691 triangles at retail's texels (was 3860), we05 2.337 -> 1.835 (data commit 6b46249).
+
+## we08 (Dec 23)
+- `we08/`: the tools adapted to we08 (no two-sided materials; order lines only), plus `rseqc.py` (retail order replay that picks each chart's starting triangle), `relocate.py`, `marg.py` (keeps volume 1 from fitting one lumel size smaller than retail, which would move every map-0 triangle) and `w08.py` writer. See `we08/NOTES.md`.
+- Result: all 7856 of 7856 triangles at retail's texels (was 5416), we08 2.585 -> 2.376 (data commit 354bea7).

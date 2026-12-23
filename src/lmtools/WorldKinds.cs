@@ -96,8 +96,8 @@ namespace Unpasm {
 					if( bCast ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Forecast( f, w ) ); continue; }
 					if( sOut != null ) {
 						if( bDirect ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Direct( f, w ) );
-						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No ) );
 						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w ) );
+						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No, LightPack.Scorer( f, Path.ChangeExtension( sFile, ".aid" ), M, w ) ) );
 						File.WriteAllBytes( Path.Combine( sOut, e.Base.ToLowerInvariant() + ".wld" ), f.Write() );
 						continue;
 					}

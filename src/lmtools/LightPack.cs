@@ -411,6 +411,21 @@ namespace Unpasm {
 			return k[o[0]] + "|" + k[o[1]] + "|" + k[o[2]] + LightRefine.Side( o );
 		}
 
+		// How many of a volume's triangles the packer puts at retail's texels, for a source in memory (KindOrder.Search)...
+		public static Func<int, int> Scorer( ApeFile f, string sAid, Mst M, XbWorld w ) {
+			var Lit = _Lit( M, w ); double fMB; if( !_Budget( sAid, out fMB ) ) return null;
+			double fLumel = SampleSize( Triangles( f ), fMB );
+			return nVol => {
+				List<Tri> T = Triangles( f ); Volume V = Layout( T, Neighbours( T ), nVol, fLumel ); int nSame = 0;
+				foreach( Chart C in V.Charts ) foreach( int i in C.Tris ) {
+					double[] uv = Texels( T[i], C, V.Lumel ); int[] o; List<Tuple<XbTex, double[]>> Ms;
+					if( !Lit.TryGetValue( _Key( T[i], out o ), out Ms ) ) continue;
+					if( Ms.Any( x => Enumerable.Range( 0, 3 ).All( k => Math.Abs( x.Item2[2 * k] * x.Item1.Width - uv[2 * o[k]] ) < 0.6 && Math.Abs( x.Item2[2 * k + 1] * x.Item1.Height - uv[2 * o[k] + 1] ) < 0.6 ) ) ) nSame++;
+				}
+				return nSame;
+			};
+		}
+
 		public static int Run( string[] asArgs ) {
 			if( asArgs.Length < 2 ) {
 				Console.Error.WriteLine( "usage: lmtools lmpack <built .wld> [-ss <lumel size>] [-vol n,...] [-check <mst> <world>] [-out <csv>]" );

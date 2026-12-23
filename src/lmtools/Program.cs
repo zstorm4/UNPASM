@@ -5307,6 +5307,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--nosibstart" ) { StripInvert.SibStart = false; continue; }		// (a list left by the search not searched from the order of a solved list that has some of its faces)
 				if( asArgs[i] == "--noshapecarry" ) { Decompile.ShapeCarry = false; continue; }		// (a list left by the search not given the order a list of the same shape was solved with)
 				if( asArgs[i] == "--notwincarry" ) { Decompile.TwinCarry = false; continue; }		// (a list left by the search not given the order its twin list of the mesh was solved with)
+				if( asArgs[i] == "--nocombointurn" ) { Decompile.ComboInTurn = false; continue; }		// (ComboOrder: a material's lists climbed by their pull only)
 				if( asArgs[i] == "--nousesrule" ) { StripOrder.UsesRule = false; continue; }		// (StripInvert's order not taken over one with the strips or first uses wrong that gives the sum)
 				if( asArgs[i] == "--noloplace" ) { Decompile.LoPlace = false; continue; }		// (a list that ends lower taken as numbered first wherever its material stands)
 				if( asArgs[i] == "--nocollrule" ) { StripOrder.CollRule = false; continue; }		// (StripInvert's order not taken over one that only breaks the collision data's order)

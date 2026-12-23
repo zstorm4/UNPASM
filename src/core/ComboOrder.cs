@@ -737,6 +737,8 @@ namespace Unpasm {
 		}
 		// (a material of several lists that no combination gives: climbed, a list at a time, each from where the ones before it have
 		// brought the sum, its segment's sum kept)
+		public static bool ComboInTurn = true;
+		public static int ComboTurnFixed;
 		public static int ComboClimbLists = 6, ComboFreeLists = 4;
 		static HashSet<ulong> _ClimbedFrom = new HashSet<ulong>();
 		static bool _ClimbMaterial( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, XbMaterial m ) {
@@ -819,8 +821,32 @@ namespace Unpasm {
 					if( bBack ) return true;
 				}
 			}
-			foreach( var kv in Was ) for( int k = 0; k < kv.Value.Length; k++ ) kv.Key.Ape.Indices[k] = kv.Value[k];
-			_FinalOrder = WasFinal;
+			Action Undo = () => {
+				foreach( var kv in Was ) for( int k = 0; k < kv.Value.Length; k++ ) kv.Key.Ape.Indices[k] = kv.Value[k];
+				_FinalOrder = new Dictionary<XbCluster, List<int[]>>( WasFinal );
+			};
+			Undo();
+			// (none by the pull: from the lists' own orders, each list in turn, the biggest first, whatever its pull.  A list none of whose drawn
+			// orders brings the sum nearer can still end it once the others have moved it: grzzboss_00 material 3, whose lists pull 3 0 0 0
+			// and which the fourth puts right; --nocombointurn)
+			if( ComboInTurn ) {
+				var Rb = Rs.OrderByDescending( q => q.Value.Mtl.NumIndices ).Take( ComboClimbLists ).ToList();
+				for( int nSweep = 0; nSweep < ComboSweeps; nSweep++ ) {
+					foreach( var kv in Rb ) {
+						_CList L = _MakeCList( Mesh, kv.Key, kv.Value );
+						if( L == null ) continue;
+						bool bSegNow = _SegSumRight( Mesh, L.X.Seg, L.X.Ape );
+						L.Near = new List<KeyValuePair<long, int[]>>();
+						string sNote = _Climb( Mesh, L, new[] { bSegNow, true }, nSweep, 1 );
+						_ComboNote( "{0} material {1} seg {2} list at {3}, in turn: climbed {4}; nearest {5}", Mesh.Name, Mesh.Materials.IndexOf( m ), L.X.Seg, L.C.ListStart, sNote, L.Near.Count > 0 ? L.Near[0].Key.ToString() : "-" );
+						int[] anO = L.Found.Count > 0 ? L.Found[0] : L.Near.Count > 0 ? L.Near[0].Value : null;
+						if( anO == null ) continue;
+						if( !_WriteCombo( Mesh, L, anO ) || (bSegNow && !_SegSumRight( Mesh, L.X.Seg, L.X.Ape )) ) { nSweep = ComboSweeps; break; }
+						if( _MtlSumRight( Mesh, m, null, null ) == 1 ) { ComboTurnFixed++; return true; }
+					}
+				}
+				Undo();
+			}
 			return false;
 		}
 		// The segments off, and the materials of one list (Keep: a list whose order stays, _ComboMaterial's)...

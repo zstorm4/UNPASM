@@ -120,6 +120,7 @@ namespace Unpasm {
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "list":		return _List( asArgs );
 				case "a2":			return A2Lab.Run( asArgs );
+				case "a6":			return A6Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
 				case "mtxcheck":	return Rev30Check.Run( asArgs );
 				case "mtxthr":		return Rev30Thr.Run( asArgs );
@@ -5314,6 +5315,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nocopyplace" ) { Decompile.CopyPlace = false; continue; }		// (the copies the stripper dropped after the rest, as before)
 				if( asArgs[i] == "--nocopyseat" ) { Decompile.CopySeat = false; continue; }		// (a list with a dropped copy left as the order search and CopyPlace wrote it)
 				if( asArgs[i] == "--nopacketseat" ) { Decompile.PacketSeat = false; continue; }		// (a list solved without its collision data left off its packets' order, as before)
+				if( asArgs[i] == "--norepeatblock" ) { FirstUseClimb.RepeatBlock = false; continue; }		// (a list's repeated faces are not tried as one block)
+				if( asArgs[i] == "--nofirstuseclimb" ) { Decompile.FirstUseClimbOn = false; continue; }		// (a list the searches leave is left, as before)
 				if( asArgs[i] == "--noorphanplace" ) { Decompile.OrphanPlace = false; continue; }		// (NO_DRAW runs at the segment's end, as before)
 				if( asArgs[i] == "--nosegmtllodmajor" ) { Decompile.SegMtlLodMajor = false; continue; }		// (a later LOD's part of a material stands where the vertices put it, as before)
 				if( asArgs[i] == "--nosegmtlorderlod" ) { Decompile.SegMtlOrderLOD = false; continue; }		// (segment 0 and later LOD parts in the compiled order, as before)

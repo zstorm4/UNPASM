@@ -372,6 +372,7 @@ namespace Unpasm {
 		}
 		// (InTemp: the list faces committed so far; bApply: add this experiment's to them)
 		bool _Cons( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
+			if( m_bAnneal && !m_bInCons ) return _ConsOwn( x, Ord, InTemp, bApply );
 			_Added.Clear();
 			bool bOK = true;
 			foreach( SPiece p in Sim.Pieces( x ) ) {
@@ -383,7 +384,7 @@ namespace Unpasm {
 						if( id >= NList ) { bOK = false; break; }
 						// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
 						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
-						if( !bOK && HiddenLearn && _LearnHidden( Sim.Faces( p ), Ord, InTemp ) ) {
+						if( !bOK && HiddenLearn && (m_bAnneal ? _LearnOwn( p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
 							// (the ties read again with a hidden face: the experiment from the start)
 							foreach( int a in _Added ) InTemp[a] = false;
 							return _Cons( x, Ord, InTemp, bApply );
@@ -678,6 +679,7 @@ namespace Unpasm {
 		}
 		Res _Eval( int[] Ord, int[] Rot, bool bRecord ) {
 			Res R = new Res();
+			if( m_bAnneal ) _HidBase();
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			if( bRecord ) R.StrRound = Enumerable.Repeat( int.MaxValue, N ).ToArray();
@@ -749,6 +751,7 @@ namespace Unpasm {
 		}
 		List<Tab> _Tables( int[] Ord, int[] Rot, int nUpTo ) {
 			List<Tab> T = new List<Tab>();
+			if( m_bAnneal ) _HidBase();
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];

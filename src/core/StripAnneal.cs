@@ -21,6 +21,87 @@ namespace Unpasm {
 		public static int AnnealMaxFaces = 1000, AnnealRuns = 60000, AnnealStarts = 3, AnnealLists, AnnealSolved;
 		public static double AnnealHot = 1.2, AnnealCold = 0.12;
 		bool m_bAnneal;
+#if LMTOOLS
+		bool m_bADump;
+#endif
+
+		// The hidden faces (HiddenSwap, HiddenLearn: _LearnHidden) a run at a time.  _LearnHidden keeps what one experiment's swap taught
+		// for every order after it, and asks of a place in the list and an edge once, whatever strip asks: grdzzobby00 list 0's fan
+		// round vertex 38 can only be the strip [7 6 *38.92 8 *38.91 9 *38.90 10 *38.88 11], which gives the list its 6 7 8 9 10 11
+		// (38.92 is worth two hits while 6 and 7 are worth one), but the strip the other way round had asked of (38,92) before 6
+		// first, and every order was left four rounds short.  Here each strip has its own answers (kept by its faces and swaps and by
+		// the hidden faces so far), a run starts from the list's own ties, and only a committed experiment's stay to the run's end...
+		public static int HidOwnMax = 200000;
+		bool m_bInCons;
+		int[][] m_PredBase;
+		List<int[]>[] m_HidBase;
+		ulong m_nHidKey;
+		int m_nHidDeep;
+		class HidVar { public int[][] Pred; public List<int[]>[] Hid; public ulong Key; }
+		Dictionary<ulong, List<HidVar>> m_HidKept = new Dictionary<ulong, List<HidVar>>();
+		void _HidBase() {
+			if( m_PredBase == null ) { m_PredBase = ListPred; m_HidBase = m_aHid; }
+			ListPred = m_PredBase; m_aHid = m_HidBase; m_nHidKey = 0; m_nHidDeep = 0;
+		}
+		bool _ConsOwn( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
+			int[][] Pred = ListPred;
+			List<int[]>[] Hid = m_aHid;
+			ulong nKey = m_nHidKey;
+			int nDeep = m_nHidDeep;
+			m_bInCons = true;
+			bool bOK = _Cons( x, Ord, InTemp, bApply );
+			m_bInCons = false;
+			if( !bOK || !bApply ) { ListPred = Pred; m_aHid = Hid; m_nHidKey = nKey; m_nHidDeep = nDeep; }
+			return bOK;
+		}
+		bool _LearnOwn( SPiece p, int[] Ord, bool[] InTemp ) {
+			if( m_nHidDeep >= HiddenLearnMax ) return false;
+			bool bFake = false;
+			ulong h = m_nHidKey * 31 + 7;
+			foreach( int g in p.G ) { if( g < 0 ) bFake = true; h = (h ^ (uint)g) * 0x9E3779B97F4A7C15UL; h ^= h >> 31; }
+			if( !bFake ) return false;
+			IntBuf B = Sim.Faces( p );
+			List<HidVar> L;
+			if( !m_HidKept.TryGetValue( h, out L ) ) {
+				if( m_HidKept.Count > HidOwnMax ) m_HidKept.Clear();
+				m_HidKept[h] = L = new List<HidVar>();
+				int nLo = int.MaxValue, nHi = -1;
+				List<int[]> Fakes = new List<int[]>();
+				for( int i = 0; i < B.Count; i += 4 ) {
+					if( B[i] < 0 ) { Fakes.Add( new[] { B[i + 1], B[i + 2] } ); continue; }
+					int id = Ord[B[i]];
+					if( id >= NList ) return false;
+					nLo = Math.Min( nLo, id ); nHi = Math.Max( nHi, id );
+				}
+				if( nHi < 0 ) return false;
+				int[][] Snap = new int[NList][];
+				_ListCheck( m_aHid, NList, NList, NList, null, null, 0, Snap );
+				int nBase = _ListCheck( m_aHid, 0, NList, NList, null, null, 0, null );
+				foreach( int[] e in Fakes ) {
+					for( int k = nLo; k <= nHi; k++ ) {
+						int nTo = Math.Min( NList - 1, nHi + HiddenWin ), nGTo = nHi + HiddenWin * 2;
+						List<int[]>[] Hid = m_aHid == null ? new List<int[]>[NList] : (List<int[]>[])m_aHid.Clone();
+						Hid[k] = Hid[k] == null ? new List<int[]>() : new List<int[]>( Hid[k] );
+						int nLocal0 = _ListCheck( m_aHid, k, nTo, nGTo, null, Snap[k], k, null );
+						Hid[k].Add( e );
+						if( _ListCheck( Hid, k, nTo, nGTo, null, Snap[k], k, null ) > nLocal0 ) continue;
+						List<int>[] Q = new List<int>[NList];
+						for( int i = 0; i < NList; i++ ) Q[i] = new List<int>();
+						if( _ListCheck( Hid, 0, NList, NList, Q, null, 0, null ) > nBase ) continue;
+						L.Add( new HidVar { Pred = Q.Select( q => q.ToArray() ).ToArray(), Hid = Hid, Key = (h ^ ((ulong)(uint)k << 40) ^ ((ulong)(uint)e[0] << 20) ^ (uint)e[1]) * 0x9E3779B97F4A7C15UL } );
+					}
+				}
+			}
+			if( L.Count == 0 ) return false;
+			int[][] Was = ListPred;
+			foreach( HidVar v in L ) {
+				if( v.Key == m_nHidKey ) continue;
+				ListPred = v.Pred;
+				if( _PieceKeeps( B, Ord, InTemp ) ) { m_aHid = v.Hid; m_nHidKey = v.Key; m_nHidDeep++; return true; }
+			}
+			ListPred = Was;
+			return false;
+		}
 
 		// (a wrong round: its reset faces, those in the way first; the faces that would do, the best first)
 		class AWrong {
@@ -38,6 +119,7 @@ namespace Unpasm {
 		// had and wanted, for the moves...
 		ARes _Forced( int[] Ord, int[] Rot, bool bRecord, double fStop ) {
 			ARes R = new ARes();
+			_HidBase();
 			Sim.Init( _FV( Ord, Rot ), N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
 			int nLeft = N;
@@ -91,6 +173,17 @@ namespace Unpasm {
 						}
 						if( bRecord ) W.Good = G.OrderByDescending( g => g.Key ).Select( g => g.Value ).ToArray();
 						if( nGood < 0 ) {
+#if LMTOOLS
+							if( nAny < 0 && m_bADump ) {
+								Console.WriteLine( "    anneal: dead end at round {0}: faces left: {1}", R.Rounds, string.Join( " ", Enumerable.Range( 0, N ).Where( p => Sim.StripId[p] < 0 ).Select( p => Ord[p] + (Ord[p] >= NList ? "S" : "<" + string.Join( ",", ListPred[Ord[p]].Where( z => !InTemp[z] ) )) ) ) );
+								for( int p = 0; p < N; p++ ) {
+									if( Sim.StripId[p] >= 0 ) continue;
+									int nB;
+									SExp x = Sim.BestExperiment( p, out nB );
+									Console.WriteLine( "    anneal:   from {0}: {1:0.##}: {2}", Ord[p], x.Val, string.Join( " ", Sim.Pieces( x ).Select( z => { IntBuf B = Sim.Faces( z ); return "[" + string.Join( " ", Enumerable.Range( 0, z.Count ).Select( i => B[i * 4] >= 0 ? Ord[B[i * 4]].ToString() : "*" + B[i * 4 + 1] + "." + B[i * 4 + 2] ) ) + "]"; } ) ) );
+								}
+							}
+#endif
 							if( nAny < 0 ) { R.E += 2 + nLeft * 0.1; R.Bad++; R.Rounds++; return R; }		// (nothing left would do)
 							nTake = nAny;
 						}
@@ -199,7 +292,13 @@ namespace Unpasm {
 				}
 				Res Rb = _Eval( BOrd, BRot, true );
 				if( Rb.Better( CurIO ) ) { OrdIO = BOrd; RotIO = BRot; CurIO = Rb; }
+#if LMTOOLS
+				m_bADump = Diag;
+#endif
 				ARes Ab = _Forced( BOrd, BRot, true, 1e9 );
+#if LMTOOLS
+				m_bADump = false;
+#endif
 				sNote += string.Format( " [annealed {0}: {1:0.##} to {2:0.##}, rounds {3} wrong of {4}, first {5}]", nStart, fFirst, fLeast, Ab.Bad, Ab.Rounds, Rb.Bad );
 #if LMTOOLS
 				if( Diag ) Console.WriteLine( "    inv:   anneal: {0}; wrong: {1}", sNote, string.Join( " | ", Ab.Wrong.Select( w => w.Round + (w.Any ? "" : "!") + ": smp " + string.Join( ",", w.Smp ) + " good " + string.Join( ",", (w.Good ?? new int[0]).Take( 12 ) ) ) ) );

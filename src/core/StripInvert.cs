@@ -1617,7 +1617,7 @@ namespace Unpasm {
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
 			if( !Decompile.ListMemo ) return _SolveAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote );
 			ulong h = HashList( HashList( HashList( 17, ListFaces ) * 31, StripFaces ) * 31, TargetStrips );
-			h = _HashOf( h, new[] { nLo, aInfo == null ? 0 : 1, nBudget, nSeed, DupOwn ? 1 : 0, SweepStart ? 1 : 0, MaxMs } );
+			h = _HashOf( h, new[] { nLo, aInfo == null ? 0 : 1, nBudget, nSeed, DupOwn ? 1 : 0, SweepStart ? 1 : 0, MaxMs, WideNow ? 1 : 0 } );
 			if( aInfo != null ) h = HashList( h, aInfo );
 			h = _HashOf( _HashOf( _HashOf( _HashOf( h, StartOrd ), StartRot ), StartPref ), StartPrefRot );
 			if( PosOf != null ) foreach( int v in ListFaces.Concat( StripFaces ).SelectMany( f => f ).Distinct() ) { Vec3? p = PosOf( v ); if( p != null ) h = _HashOf( h, new[] { v, FBits.Of( p.Value.X ), FBits.Of( p.Value.Y ), FBits.Of( p.Value.Z ) } ); }
@@ -1700,7 +1700,7 @@ namespace Unpasm {
 			while( Sim.Round() ) { }
 			Sim.Finish();
 			List<int> C = new List<int>();
-			foreach( List<int> p in Sim.BigPieces ) {
+			foreach( var p in Sim.BigPieces ) {
 				for( int i = 0; i < p.Count; i += 4 ) {
 					if( p[i] < 0 ) continue;
 					int id = Ord[p[i]];

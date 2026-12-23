@@ -34,6 +34,20 @@ namespace Unpasm {
 				}
 				return 0;
 			}
+			// (lists that have faces twice, and whether their repeats as one block are the whole order: a6 repeats <raw .ape>...)
+			if( asArgs.Length > 2 && asArgs[1] == "repeats" ) {
+				foreach( string sFile in asArgs.Skip( 2 ).SelectMany( a => Directory.Exists( a ) ? Directory.GetFiles( a, "*.ape" ) : new[] { a } ) ) {
+					XbMesh M = XbMesh.Read( File.ReadAllBytes( sFile ), uint.MaxValue );
+					foreach( XbCluster c1 in M.Materials.SelectMany( q => q.Clusters ) ) {
+						List<int[]> T1 = M.Triangles( c1 );
+						int nTwice = T1.Count - T1.Select( f => { int[] g = ListRun.Turned( f[0], f[1], f[2] ); return g[0] + "," + g[1] + "," + g[2]; } ).Distinct().Count();
+						if( nTwice == 0 || T1.Count < 12 ) continue;
+						bool bDone = FirstUseClimb.Solve( M, c1, 0, 1, long.MaxValue ) != null;
+						Console.WriteLine( "{0}\t{1}\t{2}\t{3} twice\t{4}\t{5}", Path.GetFileNameWithoutExtension( sFile ), c1.ListStart, T1.Count, nTwice, bDone ? "whole" : "-", FirstUseClimb.Note );
+					}
+				}
+				return 0;
+			}
 			if( asArgs.Length < 5 || asArgs[1] != "climb" ) { Console.Error.WriteLine( "lmtools a6 climb <raw .ape> <list start> <tries> [<seed> [<in> [<out>]]]" ); return 1; }
 			XbMesh m = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
 			int nStart = int.Parse( asArgs[3] ), nTries = int.Parse( asArgs[4] ), nSeed = asArgs.Length > 5 ? int.Parse( asArgs[5] ) : 1;

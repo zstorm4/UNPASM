@@ -4334,10 +4334,11 @@ namespace Unpasm {
 		// A list no search has solved: FirstUseClimb.cs, a short climb and then a long one, asked once a list...
 		public static bool FirstUseClimbOn = true;		// (--nofirstuseclimb)
 		public static int[] ClimbTries = { 4000, 150000 };
+		public static int ClimbRepeats = 24;
 		public static int Climbed, ClimbLeft;
 		static XbMesh _ClimbOf;
 		static Dictionary<XbCluster, List<int[]>> _ClimbKnown = new Dictionary<XbCluster, List<int[]>>();
-		static List<int[]> _ClimbFromFirstUses( XbMesh Mesh, XbCluster Cluster ) {
+		static List<int[]> _ClimbFromFirstUses( XbMesh Mesh, XbCluster Cluster, bool bStartOnly = false ) {
 			if( _ClimbOf != Mesh ) { _ClimbOf = Mesh; _ClimbKnown.Clear(); }
 			List<int[]> P;
 			if( _ClimbKnown.TryGetValue( Cluster, out P ) ) return P;
@@ -4354,6 +4355,10 @@ namespace Unpasm {
 				}
 			}
 #endif
+			if( bStartOnly ) {
+				P = FirstUseClimb.Solve( Mesh, Cluster, 0, 1, long.MaxValue );
+				if( P == null ) return null;
+			}
 			for( int i = 0; i < ClimbTries.Length && P == null; i++ ) P = FirstUseClimb.Solve( Mesh, Cluster, ClimbTries[i], 1, long.MaxValue );
 			_ClimbKnown[Cluster] = P;
 			if( P != null ) Climbed++; else ClimbLeft++;
@@ -4545,11 +4550,19 @@ namespace Unpasm {
 			List<int[]> WasForce = _ForceOrder;
 			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _ResumeOrder( Mesh, Cluster, Tris, VBTris );
 #endif
+			// (a list of many faces twice: the first uses' order and the repeats as one block asked before the searches, which spend half an hour on gowj_cage_2's 80.
+			// The next most of any list of the 1,289 meshes is 16, and that mesh's too)
+			List<int[]> Start = null;
+			if( FirstUseClimbOn && bAsked && _ForceOrder == null && StripOrder.FirstUseWanted && !abFlip.Any( b => b ) && !s_bCollectOnly && VBTris.Count - VBTris.Select( f => _RotKeyN( f[0], f[1], f[2] ) ).Distinct().Count() >= ClimbRepeats ) {
+				Start = _ClimbFromFirstUses( Mesh, Cluster, true );
+				if( Start != null && !_SegCollOrderOk( Mesh, Cluster, Start ) ) Start = null;
+				bClimbed = Start != null;
+			}
 			// (TwinCarry: the list's twin key, and an order a twin list of this mesh was solved with, in this list's vertices)
-			string sTwin = TwinCarry && bColl && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
+			string sTwin = TwinCarry && bColl && Start == null && _ForceOrder == null && !abFlip.Any( b => b ) ? _TwinKey( ListFaces, StripFaces, Cluster, MakeChain() ) : null;
 			ulong nProf0 = Prof.Now();
 			Prof.In( "solve" );
-			List<int[]> P = _ForceOrder != null ? _ForceOrder : _TwinOnly ? null : !abFlip.Any( b => b ) && _SolveInput == null
+			List<int[]> P = _ForceOrder != null ? _ForceOrder : Start != null ? Start : _TwinOnly ? null : !abFlip.Any( b => b ) && _SolveInput == null
 				? _SolveKept( Mesh, Cluster, VBTris, ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, bColl ? MakeChain : null, Sum )
 				: StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart + nSeedAdd * 104729, abFlip.Any( b => b ) ? Base : _SolveInput, bColl ? MakeChain : null, Sum );
 			Prof.Out();

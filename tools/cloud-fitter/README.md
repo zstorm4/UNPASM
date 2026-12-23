@@ -27,3 +27,6 @@ xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions 
 
 ## Local lamp refit with the simulator (tune/lampfit-we02/)
 we02's west tunnel doorway: a cluster of tiny fitted lamps sat on the arch's fixture faces and gave hot spots of both signs. The fit (pasm bake + simulated change on our own layout, PASMRASTER=1, `-samples 1000000`) softened 14 lamps: 3.901 -> 3.785 by triangle, all texels 3.182 -> 3.162, vertex-lit 2.2465 -> 2.0276, placed objects unchanged (data c50b0fe). Graded on all four measures; vertex samples checked in the fit so vertex-lit surfaces don't get worse.
+
+## Whole-level refit with the fixed simulator (tune/levelfit/)
+One simulator run (PASMRASTER=1, -bounce, -samples 1000000, UNPASM_LOCAL=pasm's Local) holds every lamp plus moved/scaled copies for derivatives; a linear model through pasm's grow and blur (saturated texels get zero derivative, the shot scaled by the shooter's radiance) is solved by bounded least squares on by-triangle, texel and vertex-lit rows, re-linearised each round with half-step moves. Lamps that reach placed objects are frozen; the shooter is held so the shot stays on its texel. we02: 145 lamps, 3.746 -> 3.180 by triangle (forecast 3.234), all texels 3.107 -> 2.723, vertex-lit 2.027 -> 1.505, objects 1.423 -> 1.360 (data 9bf39ad).

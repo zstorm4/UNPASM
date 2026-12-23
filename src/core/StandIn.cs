@@ -12,12 +12,19 @@
 // vehiclerat.cpp ClassHierarchyAddToWorld, the RAT's turret at AttachPoint_Turret); -lights leaves out the meshes' own
 // lights (dynamic lights the game would switch on: the RAT's headlamp).  Research 1's grmrratnd00 = GRMRRata_00 with
 // grmrturret1 at AttachPoint_Turret.  A placement whose mesh= game data names a mesh in the master needs no row.
+//
+//   <placed mesh>,<mesh> -cut
+//
+// The placed mesh was another shape than the drawn one, and the world is cut along it: the shape is read from the world's
+// own geometry at the placements (StandInCut below), the drawn mesh gives its bones, materials and vertex format.
+// Repair 1's gosr_door2 (its four upper doorways) with gosr_door1.
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/19/26 unpasm      Created.
+// 12/23/26 unpasm      -cut: a stand-in shaped by the world's cut at its placements (StandInCut).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -31,13 +38,14 @@ namespace Unpasm {
 		public string Placed, Base;
 		public List<KeyValuePair<string, string>> Attach = new List<KeyValuePair<string, string>>();	// mesh, bone of the base
 		public bool NoLights;
+		public bool Cut;		// (the shape from the world's cut at the placements: StandInCut)
 
 		public IEnumerable<string> Meshes {
 			get { return new[] { Base }.Concat( Attach.Select( a => a.Key ) ); }
 		}
 
 		public override string ToString() {
-			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "");
+			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "");
 		}
 
 		// "<mesh> [<mesh>@<bone>]... [-lights]"...
@@ -46,13 +54,15 @@ namespace Unpasm {
 			foreach( string sTok in s.Split( new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries ) ) {
 				if( sTok.Equals( "-lights", StringComparison.OrdinalIgnoreCase ) ) {
 					r.NoLights = true;
+				} else if( sTok.Equals( "-cut", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Cut = true;
 				} else if( r.Base == null && !sTok.Contains( "@" ) ) {
 					r.Base = sTok;
 				} else if( sTok.Contains( "@" ) ) {
 					int n = sTok.IndexOf( '@' );
 					r.Attach.Add( new KeyValuePair<string, string>( sTok.Substring( 0, n ), sTok.Substring( n + 1 ) ) );
 				} else if( sTok != "+" ) {
-					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights])" );
+					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights] [-cut])" );
 				}
 			}
 			if( r.Base == null ) {
@@ -65,8 +75,11 @@ namespace Unpasm {
 	static class StandIn {
 		// The stand-in: the base APE with each attachment merged in (its bones under the attach bone, its vertices moved
 		// into the base's model space), the lights left out when asked...
-		public static ApeFile Build( StandInRecipe r, Func<string, ApeFile> Decompiled ) {
+		public static ApeFile Build( StandInRecipe r, Func<string, ApeFile> Decompiled, Func<IEnumerable<XbWorld>> Worlds = null ) {
 			ApeFile Ape = Decompiled( r.Base );
+			if( r.Cut && Worlds != null ) {
+				StandInCut.Shape( Ape, r, Worlds() );
+			}
 			foreach( KeyValuePair<string, string> a in r.Attach ) {
 				_Attach( Ape, Decompiled( a.Key ), a.Value, a.Key );
 			}
@@ -144,7 +157,7 @@ namespace Unpasm {
 		}
 
 		// Row-vector 4x3 matrices (p' = p.x Right + p.y Up + p.z Front + Pos), as CFMtx43...
-		static Vec3 _Xform( Mtx43 m, Vec3 p ) {
+		internal static Vec3 _Xform( Mtx43 m, Vec3 p ) {
 			return new Vec3( p.X * m.Right.X + p.Y * m.Up.X + p.Z * m.Front.X + m.Pos.X,
 				p.X * m.Right.Y + p.Y * m.Up.Y + p.Z * m.Front.Y + m.Pos.Y,
 				p.X * m.Right.Z + p.Y * m.Up.Z + p.Z * m.Front.Z + m.Pos.Z );
@@ -168,7 +181,7 @@ namespace Unpasm {
 			return new Vec3( p.X * m.Right.X + p.Y * m.Up.X + p.Z * m.Front.X, p.X * m.Right.Y + p.Y * m.Up.Y + p.Z * m.Front.Y,
 				p.X * m.Right.Z + p.Y * m.Up.Z + p.Z * m.Front.Z );
 		}
-		static Mtx43 _Inverse( Mtx43 m ) {
+		internal static Mtx43 _Inverse( Mtx43 m ) {
 			double a = m.Right.X, b = m.Right.Y, c = m.Right.Z, d = m.Up.X, e = m.Up.Y, f = m.Up.Z, g = m.Front.X, h = m.Front.Y, k = m.Front.Z;
 			double det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
 			if( Math.Abs( det ) < 1e-20 ) {

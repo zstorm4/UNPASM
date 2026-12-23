@@ -5477,7 +5477,7 @@ namespace Unpasm {
 						continue;
 					}
 					Copies.Add( new KeyValuePair<string, MstEntry>( sPlaced, Master.Find( Recipe.Base + ".ape" ) ) );
-					if( Recipe.Attach.Count > 0 || Recipe.NoLights ) {
+					if( Recipe.Attach.Count > 0 || Recipe.NoLights || Recipe.Cut ) {
 						Recipes.Add( Recipe );
 					}
 				}
@@ -5514,7 +5514,7 @@ namespace Unpasm {
 						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
-							Ape = StandIn.Build( Recipe, Decompiled );
+							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ) );
 						}
 						// (lmpass.csv: this mesh's mask texture as its own copy, which pasm's lightmapper doesn't find)...
 						foreach( string[] p in LmPass.Where( p => p[0].Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) ) {

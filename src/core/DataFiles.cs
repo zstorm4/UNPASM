@@ -135,7 +135,7 @@ namespace Unpasm {
 			}
 			foreach( string sLine in File.ReadAllLines( sFile ) ) {
 				string[] a = sLine.Split( ',' );
-				if( a.Length == 2 && a[0].Trim() != "" && a[1].Trim() != "" ) {
+				if( a.Length == 2 && !a[0].TrimStart().StartsWith( "#" ) && a[0].Trim() != "" && a[1].Trim() != "" ) {
 					Map[a[0].Trim()] = StandInRecipe.Parse( a[0].Trim(), a[1] );
 				}
 			}

@@ -17,8 +17,6 @@ namespace Unpasm {
 	static partial class Decompile {
 		public static bool SiblingColl = true;
 		public static int SiblingSolved;
-		// (the master the meshes are read from: set by the commands that write them)
-		public static Mst SiblingMaster;
 		static XbMesh _SibFor;
 		static List<XbMesh> _Sibs;
 

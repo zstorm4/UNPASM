@@ -644,7 +644,8 @@ namespace Unpasm {
 
 		// (from its saved order when there is one that is right for it, MeshOrders.cs; else searched)
 		public static ApeFile Mesh( XbMesh Mesh, out string sAid ) {
-			ApeFile f = MeshOrders.Replay( Mesh, out sAid ) ?? _MeshOf( Mesh, out sAid );
+			ApeFile f = MeshOrders.Replay( Mesh, out sAid );
+			if( f == null ) { f = _MeshOf( Mesh, out sAid ); f = _SiblingPass( Mesh, f, ref sAid ); }
 			_KeptEnd( Mesh );
 			Prof.Dump( Mesh.Name );
 			return f;
@@ -747,18 +748,18 @@ namespace Unpasm {
 				return f;
 			}
 #if LMTOOLS
-			_ResumeRest( Mesh, f );
+			if( _Given == null ) _ResumeRest( Mesh, f );		// (_SiblingPass's second time: its orders, not the file's)
 			if( _ResumeApe == null )
 #endif
-			{ Prof.In( "twinpass" ); if( TwinCarry ) _TwinPass( Mesh ); Prof.Out(); }
+			{ Prof.In( "twinpass" ); if( TwinCarry && _Given == null ) _TwinPass( Mesh ); Prof.Out(); }
 			_TwinSolved.Clear(); _TwinLeft.Clear();
 #if LMTOOLS
 			if( _ResumeApe == null ) {
 #endif
 			Prof.In( "mtlsum" );
-			if( MultiSum && _SegCtxs.Count > 0 ) _MaterialSumPass( Mesh );
+			if( MultiSum && _SegCtxs.Count > 0 && _Given == null ) _MaterialSumPass( Mesh );
 			Prof.Out(); Prof.In( "mtljoint" );
-			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 ) _MaterialJointPass( Mesh );
+			if( MultiSum && MtlJoint && _SegCtxs.Count > 0 && _Given == null ) _MaterialJointPass( Mesh );
 			Prof.Out();
 #if LMTOOLS
 			}
@@ -2424,6 +2425,17 @@ namespace Unpasm {
 			if( a == null ) _VPosAt[nVB] = a = Enumerable.Range( 0, (int)Mesh.VBs[nVB].VtxCount ).Select( v => Mesh.GetVertex( nVB, v ).Pos ).ToArray();
 			return a[i];
 		}
+		// (an order a walk gives must also have the stripper write the compiled strips' indices: Perfect asks for the faces and first uses
+		// alone, and a strip's first face turned can draw the same faces with a swap less: grdzzobby00's list at 2511, a fan of 8, came out
+		// of the material's joint pass 2 indices short.  The walks go on over such orders as before; only what they give is held to it;
+		// --nowalkindices)
+		public static bool WalkIndices = true;
+		public static int WalkIdxBad;
+		static bool _WalkIdxOK( List<int[]> O ) {
+			if( !WalkIndices || StripOrder.IndicesRight( O ) ) return true;
+			WalkIdxBad++;
+			return false;
+		}
 		static List<List<int[]>> _LegalWalk( XbMesh Mesh, XbCluster c, List<int[]> O0, int nSeed, Func<List<int[]>, ulong> Key, Func<List<int[]>, bool> Keep, int nKeep, out string sNote, Func<List<int[]>, int[]> Steps = null ) {
 			Random Rng = new Random( nSeed );
 			List<int[]> Cur = O0.Select( f => (int[])f.Clone() ).ToList();
@@ -2467,7 +2479,7 @@ namespace Unpasm {
 				}
 				ulong nKey = Key( O );
 				Keys.Add( nKey );
-				if( Out.Count < nKeep && (Keep == null || Keep( O )) && KeptKeys.Add( nKey ) ) { Out.Add( O.Select( f => (int[])f.Clone() ).ToList() ); nKept++; }
+				if( Out.Count < nKeep && (Keep == null || Keep( O )) && !KeptKeys.Contains( nKey ) && _WalkIdxOK( O ) && KeptKeys.Add( nKey ) ) { Out.Add( O.Select( f => (int[])f.Clone() ).ToList() ); nKept++; }
 			}
 			StripOrder.Perfect( O0 );
 			Prof.Out();
@@ -2514,7 +2526,7 @@ namespace Unpasm {
 				Cur = O;
 				nCur = nD;
 				if( nD < nBest ) nBest = nD;
-				if( nD == 0 ) Hit = O;
+				if( nD == 0 && _WalkIdxOK( O ) ) Hit = O;
 			}
 			Prof.Out( "targetwalk" );
 			StripOrder.Perfect( O0 );
@@ -4521,7 +4533,7 @@ namespace Unpasm {
 				}
 				StripOrder.LoOverride = InvertLo ? nLoOther : -1;
 				StripOrder.UseInvert = Invert && !Mesh.GameCube;
-				StripOrder.SiblingInfo = SiblingColl && _bObjectMesh && StripOrder.FirstUseWanted && CollOrder && !abFlip.Any( b => b ) ? () => _SiblingInfo( Mesh, Cluster, ListFaces, StripFaces ) : (Func<int[][]>)null;
+				StripOrder.SiblingInfo = SiblingColl && StripOrder.FirstUseWanted && CollOrder && !abFlip.Any( b => b ) ? () => _SiblingInfo( Mesh, Cluster, ListFaces, StripFaces ) : (Func<int[][]>)null;
 #if LMTOOLS
 				StripInvert.Diag = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "2" || Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
 				StripInvert.Diag2 = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
@@ -4546,9 +4558,25 @@ namespace Unpasm {
 #if LMTOOLS
 			int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SEEDADD" ), out nSeedAdd );
 #endif
-#if LMTOOLS
 			List<int[]> WasForce = _ForceOrder;
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _GivenOrder( Mesh, Cluster, VBTris );
+#if LMTOOLS
 			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _ResumeOrder( Mesh, Cluster, Tris, VBTris );
+#endif
+#if LMTOOLS
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _TryOrders( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum );
+			if( Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) != null && _SolveInput == null && !s_bCollectOnly && !abFlip.Any( b => b ) && StripFaces.Count > 0 ) {
+				string sNote; List<int[]> U = _UseOrder( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum, out sNote );
+				if( U == null && _ForceOrder != null && Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) == "2" ) {
+					int nW = 0; string sWas = "";
+					foreach( List<int[]> O in UseOrder.Orders( ListFaces.Concat( StripFaces ).ToList(), v => _VPos( Mesh, Cluster.VB, v ), StripOrder.LoOverride, f => { List<int[]> TT = ListFaces.Concat( StripFaces ).ToList(); _CollFace q; return _CollOf( Mesh, Cluster ).ByFace.TryGetValue( _RotKeyN( TT[f][0], TT[f][1], TT[f][2] ), out q ) && q.T.Length == 1 ? q.T[0] : null; } ) ) {
+						string sW = string.Join( " ", O.Select( t => _RotKey( t[0], t[1], t[2] ) ) ); if( sW == sWas ) continue; sWas = sW; nW++;
+						List<int> D = Enumerable.Range( 0, O.Count ).Where( i => _RotKey( O[i][0], O[i][1], O[i][2] ) != _RotKey( _ForceOrder[i][0], _ForceOrder[i][1], _ForceOrder[i][2] ) ).ToList();
+						Console.WriteLine( "    walk {0}: {1} of {2} faces elsewhere, first at {3}", nW, D.Count, O.Count, D.Count > 0 ? D[0] + ": " + string.Join( " ", Enumerable.Range( Math.Max( 0, D[0] - 2 ), Math.Min( 6, O.Count - Math.Max( 0, D[0] - 2 ) ) ).Select( i => string.Join( ",", O[i] ) ) ) + "   known " + string.Join( " ", Enumerable.Range( Math.Max( 0, D[0] - 2 ), Math.Min( 6, O.Count - Math.Max( 0, D[0] - 2 ) ) ).Select( i => string.Join( ",", _ForceOrder[i] ) ) ) : "-" );
+					}
+				}
+				Console.WriteLine( "  useorder: {0} list at {1} ({2} faces, {3}): {4} {5}", Mesh.Name, Cluster.ListStart, Tris.Count, bColl ? "collision" : "no collision", U != null ? "FOUND" : "left", sNote );
+			}
 #endif
 			// (a list of many faces twice: the first uses' order and the repeats as one block asked before the searches, which spend half an hour on gowj_cage_2's 80.
 			// The next most of any list of the 1,289 meshes is 16, and that mesh's too)
@@ -4568,8 +4596,15 @@ namespace Unpasm {
 			Prof.Out();
 #if LMTOOLS
 			if( Prof.On && _ForceOrder == null && !StripOrder.OpenOnly ) Console.WriteLine( "  proflist: {0}\t{1}\t{2}\t{3}\t{4:F0}\t{5}\t{6}\t{7}\t{8}", Mesh.Name, Cluster.ListStart, Tris.Count, Prof.Path(), Prof.Ms( nProf0 ), P == null ? "none" : StripOrder.Perfect( P ) ? "right" : "part", Sum == null ? "-" : P != null && Sum( P ) ? "sum" : "nosum", _ExtraSum != null ? "x" : "-", StripOrder.InvertNote );
-			_ForceOrder = WasForce;
 #endif
+			_ForceOrder = WasForce;
+			// (nothing found it: the order read off the vertices' numbers, UseOrder.cs)
+			if( P == null && UseOrder.On && WasForce == null && _SolveInput == null && !s_bCollectOnly && !_TwinOnly && !Mesh.GameCube && StripFaces.Count > 0 && !abFlip.Any( b => b ) ) {
+				string sNote;
+				P = _UseOrder( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum, out sNote );
+				if( P != null ) UseOrdersFound++;
+				_ComboNote( "{0} list at {1} ({2} faces) not solved: by its vertices' numbers: {3}", Mesh.Name, Cluster.ListStart, Tris.Count, sNote );
+			}
 			// (left by the searches, or right without its collision data only: climbed from its first uses)
 			if( FirstUseClimbOn && bAsked && StripOrder.FirstUseWanted && !abFlip.Any( b => b ) && !s_bCollectOnly && (P == null || !_ListRight( Mesh, Cluster, P, VBTris )) ) {
 				List<int[]> C = _ClimbFromFirstUses( Mesh, Cluster );

@@ -4528,7 +4528,7 @@ namespace Unpasm {
 				}
 				StripOrder.LoOverride = InvertLo ? nLoOther : -1;
 				StripOrder.UseInvert = Invert && !Mesh.GameCube;
-				StripOrder.SiblingInfo = SiblingColl && _bObjectMesh && StripOrder.FirstUseWanted && CollOrder && !abFlip.Any( b => b ) ? () => _SiblingInfo( Mesh, Cluster, ListFaces, StripFaces ) : (Func<int[][]>)null;
+				StripOrder.SiblingInfo = SiblingColl && StripOrder.FirstUseWanted && CollOrder && !abFlip.Any( b => b ) ? () => _SiblingInfo( Mesh, Cluster, ListFaces, StripFaces ) : (Func<int[][]>)null;
 #if LMTOOLS
 				StripInvert.Diag = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "2" || Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
 				StripInvert.Diag2 = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";

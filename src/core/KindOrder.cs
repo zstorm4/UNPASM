@@ -624,6 +624,7 @@ namespace Unpasm {
 					StripOrder.FirstUseWanted = true;
 					StripInvert.QuickSum = null; StripInvert.QuickExtraAt = -1; StripInvert.Specs = null;
 					StripInvert.PosOf = v => v >= 0 && v < Mesh.VBs[C.VB].VtxCount ? (Vec3?)Decompile._VPos( Mesh, C.VB, v ) : null;
+					StripInvert.FirstUseStart = () => Decompile._FirstUseBest( Mesh, C );
 					Func<Func<int[], int[]>> MakeChain = () => {
 						Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( Mesh, C.VB ); var Next = new Dictionary<string, int>();
 						return t => {

@@ -384,7 +384,7 @@ namespace Unpasm {
 						if( id >= NList ) { bOK = false; break; }
 						// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
 						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
-						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
+						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) || _LearnOther( x, p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
 							// (the ties read again with a hidden face: the experiment from the start)
 							foreach( int a in _Added ) InTemp[a] = false;
 							return _Cons( x, Ord, InTemp, bApply );
@@ -1870,6 +1870,8 @@ namespace Unpasm {
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMB" ), out n ) ) ShortClimb = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTCLIMBRUNS" ), out n ) ) ShortClimbRuns = n;
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_SHORTPAIRNEAR" ), out n ) ) ShortPairNear = n;
+			double fAH;
+			if( double.TryParse( Environment.GetEnvironmentVariable( "UNPASM_ANNEALHOT" ), out fAH ) ) { AnnealHot = fAH; AnnealCold = Math.Min( AnnealCold, fAH / 4 ); }
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FORCERUNS" ), out n ) ) { ForceRuns = n; ForceRunFaces = int.MaxValue; }
 			if( int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FORCESIDE" ), out n ) ) ForceSide = n;
 			if( Environment.GetEnvironmentVariable( "UNPASM_FORCECLIMB" ) == "0" ) ForceClimb = false;
@@ -2709,6 +2711,8 @@ namespace Unpasm {
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVSTARTONLY" ) != null ) { Note = "start file only"; return null; }
 			if( s_bForceFirst && !m_bWide && !m_bAnneal ) { Note = "lab: the wide pass only"; return null; }
+			// (lab, UNPASM_INVSTARTUSE: the start file's order searched on from)
+			if( m_ArtOrd != null && Environment.GetEnvironmentVariable( "UNPASM_INVSTARTUSE" ) != null ) { Ord = (int[])m_ArtOrd.Clone(); Rot = (int[])m_ArtRot.Clone(); Cur = _Eval( Ord, Rot, true ); First += " [start file: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]"; m_ArtOrd = null; }
 #endif
 			if( StartOrd != null ) {
 				int[] OrdS = (int[])StartOrd.Clone(), RotS = (int[])StartRot.Clone();

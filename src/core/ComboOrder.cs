@@ -990,7 +990,7 @@ namespace Unpasm {
 					_FitSpheresAndLightmapUVs( Mesh, f );
 					int nMtlLeft = MtlOff.Count( m => _MtlOff( Mesh, Mesh.Materials[m] ) );
 					HashSet<int> Left = new HashSet<int>( Ctxs.Where( x => _SphereOff( Mesh, x ) ).Select( x => x.Seg ) );
-					bool bKeep = Left.IsSubsetOf( SegOff ) && MtlHad.All( m => _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ) && Left.Count + nMtlLeft < nBest;
+					bool bKeep = Left.IsSubsetOf( SegOff ) && MtlHad.All( m => _MtlSumRight( Mesh, Mesh.Materials[m], null, null ) == 1 ) && Left.Count + nMtlLeft < nBest + (anPhases[0] == 2 ? 1 : 0);		// (Max's own order kept where it costs nothing)
 					_ComboNote( "{0}: segments off {1} -> {2}, materials off {3} -> {4}: {5}", Mesh.Name, SegOff.Count, Left.Count, MtlOff.Count, nMtlLeft, bKeep ? "kept" : "not kept" );
 					if( bKeep ) {
 						nBest = Left.Count + nMtlLeft;

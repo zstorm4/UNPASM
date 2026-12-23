@@ -146,11 +146,106 @@ namespace Unpasm {
 					if( j < 0 ) break;
 				}
 			}
+			int nPlain = Right.Count;
+			if( Right.Count == 0 && Parts.Count == 1 ) Right = _PrimRingBlocks( L, T, ref nAsked );
 			int[] anTake = null;
 			int nLegal = 0;
 			if( Right.Count > 0 ) _WithList( Mesh, L, () => { foreach( int[] an in Right ) if( _ComboLegal( Mesh, L, an ) ) { nLegal++; if( anTake == null ) anTake = an; } } );
-			_ComboNote( "{0} seg {1} list at {2} ({3} faces, {4} parts): {5} orders of a Max sphere, {6} with the material's average, {7} legal", Mesh.Name, L.X.Seg, L.C.ListStart, L.N, Parts.Count, nAsked, Right.Count, nLegal );
+			_ComboNote( "{0} seg {1} list at {2} ({3} faces, {4} parts): {5} orders of a Max sphere, {6} with the material's average{8}, {7} legal", Mesh.Name, L.X.Seg, L.C.ListStart, L.N, Parts.Count, nAsked, Right.Count, nLegal, nPlain == 0 && Right.Count > 0 ? " (rings made again)" : "" );
 			return anTake;
+		}
+		// A dome some of whose rings were made again after it: Max's order up to the first of those, then ring after ring, each round from its own
+		// first face with its own first corners.  The vertices' numbers, given at their first use, say which ring comes when and most of where it
+		// starts (gomp12_sky's gradient: the cap, rings 1 to 5, 8, then 7 and 6); the average tells the rest...
+		static List<int[]> _PrimRingBlocks( _CList L, List<int[]> T, ref int nAsked ) {
+			List<int[]> Right = new List<int[]>();
+			Dictionary<int, int> Val = new Dictionary<int, int>();
+			foreach( int q in T.SelectMany( t => t ) ) { int n0; Val.TryGetValue( q, out n0 ); Val[q] = n0 + 1; }
+			int n = Val.Values.Max(), nEnd;
+			if( n < 6 || Val.Count( q => q.Value == n ) != 1 ) return Right;
+			int nPole = Val.First( q => q.Value == n ).Key;
+			List<int[]> R = _PrimRings( T, nPole, out nEnd );
+			if( R == null || nEnd >= 0 || R.Count < 3 ) return Right;
+			Dictionary<string, int> Face = new Dictionary<string, int>();
+			for( int t = 0; t < T.Count; t++ ) Face[_PrimKey( T[t][0], T[t][1], T[t][2] )] = t;
+			Func<int[], int> Code = q => { int t; return Face.TryGetValue( _PrimKey( q[0], q[1], q[2] ), out t ) ? t * 3 + Array.IndexOf( T[t], q[0] ) : -1; };
+			// (the first uses: a block of faces from the next number on; -1 where a vertex comes out of turn)
+			Func<bool[], int, int[], int> Use = ( abUsed, nNext, an ) => {
+				foreach( int c in an ) for( int k = 0; k < 3; k++ ) {
+					int v = L.V[c / 3 * 3 + (c % 3 + k) % 3];
+					if( abUsed[v] ) continue;
+					if( v != nNext ) return -1;
+					abUsed[v] = true; nNext++;
+				}
+				return nNext;
+			};
+			// (Max's own caps and rings that begin the list)
+			for( int nVar = 0; nVar < n * 16 && Right.Count < 64; nVar++ ) {
+				int s = nVar / 16, d = (nVar & 1) == 0 ? 1 : n - 1, nShift = (nVar >> 1) & 1;
+				bool bOther = (nVar & 4) != 0, bFlip = (nVar & 8) != 0;
+				Func<int, int, int> Q = ( i, k ) => R[i][((s + d * (k % n) - i * nShift) % n + n) % n];
+				Func<int[], int> Make = q => Code( bFlip ? new[] { q[1], q[0], q[2] } : q );
+				int[] anCap = Enumerable.Range( 0, n ).Select( k => Make( new[] { nPole, Q( 0, k ), Q( 0, k + 1 ) } ) ).ToArray();
+				if( anCap.Any( c => c < 0 ) ) continue;
+				bool[] abUsed = new bool[L.VB.Length];
+				int nNext = Use( abUsed, 0, anCap );
+				if( nNext < 0 ) continue;
+				// (each ring's faces round it, in the direction gone)
+				int[][] Ring = new int[R.Count][];
+				bool bOK = true;
+				for( int i = 1; i < R.Count && bOK; i++ ) {
+					Ring[i] = Enumerable.Range( 0, n ).SelectMany( k => {
+						int a = Q( i - 1, k ), b = Q( i, k ), c = Q( i, k + 1 ), e = Q( i - 1, k + 1 );
+						return !bOther ? new[] { Make( new[] { a, b, c } ), Make( new[] { a, c, e } ) } : new[] { Make( new[] { b, c, e } ), Make( new[] { b, e, a } ) };
+					} ).ToArray();
+					bOK = Ring[i].All( c => c >= 0 );
+				}
+				if( !bOK ) continue;
+				List<int> Head = new List<int>( anCap );
+				int nRing = 1;
+				for( ; nRing < R.Count; nRing++ ) {
+					bool[] ab = (bool[])abUsed.Clone();
+					int nTo = Use( ab, nNext, Ring[nRing] );
+					if( nTo < 0 ) break;
+					abUsed = ab; nNext = nTo; Head.AddRange( Ring[nRing] );
+				}
+				List<int> Rest = Enumerable.Range( nRing, R.Count - nRing ).ToList();
+				_ComboNote( "seg {0} list at {1}: Max's order from column {2}: {3} of {4} rings follow the first uses", L.X.Seg, L.C.ListStart, s, nRing, R.Count );
+				if( nRing < 2 || Rest.Count > 4 ) continue;
+				float[] af0 = (float[])L.Start[1].Clone();
+				_AddOrder( af0, L.Pos[1], Head.ToArray() );
+				int nSeen = 0;
+				_PrimBlocks( L, Ring, Rest, abUsed, nNext, Head, af0, Use, Right, ref nSeen );
+				nAsked += nSeen;
+			}
+			return Right;
+		}
+		static void _PrimBlocks( _CList L, int[][] Ring, List<int> Rest, bool[] abUsed, int nNext, List<int> Head, float[] afSum, Func<bool[], int, int[], int> Use, List<int[]> Right, ref int nSeen ) {
+			if( Rest.Count == 0 ) {
+				nSeen++;
+				float[] afT = (float[])afSum.Clone();
+				_Add( afT, L.After[1] );
+				if( (float)(afT[0] * L.Mul[1]) == L.Want[1][0] && (float)(afT[1] * L.Mul[1]) == L.Want[1][1] && (float)(afT[2] * L.Mul[1]) == L.Want[1][2] ) Right.Add( Head.ToArray() );
+				return;
+			}
+			foreach( int i in Rest ) {
+				int N = Ring[i].Length;
+				int[] an = new int[N];
+				for( int nWay = 0; nWay < 2; nWay++ ) for( int s = 0; s < N; s++ ) for( int nTurn = 0; nTurn < 9; nTurn++ ) {
+					for( int k = 0; k < N; k++ ) {
+						int j = nWay == 0 ? (s + k) % N : (s - k + N) % N, c = Ring[i][j], t = j % 2 == 0 ? nTurn % 3 : nTurn / 3;
+						an[k] = c / 3 * 3 + (c % 3 + t) % 3;
+					}
+					bool[] ab = (bool[])abUsed.Clone();
+					int nTo = Use( ab, nNext, an );
+					if( nTo < 0 ) continue;
+					float[] af = (float[])afSum.Clone();
+					_AddOrder( af, L.Pos[1], an );
+					Head.AddRange( an );
+					_PrimBlocks( L, Ring, Rest.Where( q => q != i ).ToList(), ab, nTo, Head, af, Use, Right, ref nSeen );
+					Head.RemoveRange( Head.Count - N, N );
+				}
+			}
 		}
 		static IEnumerable<int[]> _PrimPerms( int n ) {
 			if( n == 1 ) return new[] { new[] { 0 } };

@@ -402,6 +402,7 @@ namespace Unpasm {
 				startPoint = NvStrip.JumpTo( N, _fMeshJump );
 			}
 			if( startPoint == -1 ) startPoint = NvStrip.JumpTo( N, _fMeshJump );
+			_nLastStart = startPoint;
 			int i = startPoint;
 			do {
 				if( StripId[i] < 0 ) { result = i; break; }
@@ -524,8 +525,10 @@ namespace Unpasm {
 			RoundWon = null;
 			if( KeepAll ) { RoundExps.Clear(); RoundValues.Clear(); }
 			if( Done ) return false;
+			RoundStartCount = 0;
 			for( int i = 0; i < Samples; i++ ) {
 				int next = _ResetPoint();
+				RoundStarts[RoundStartCount++] = _nLastStart;
 				if( next < 0 ) { Done = true; break; }
 				if( RoundFaces.Contains( next ) ) { RoundFaces.Add( -1 ); continue; }
 				RoundFaces.Add( next );
@@ -540,9 +543,19 @@ namespace Unpasm {
 				if( x.Val > bestValue ) { bestValue = x.Val; RoundBest = nAt + j; RoundWon = x; nWonFace = f; }
 				nAt += 6;
 			}
-			if( RoundWon != null ) _Commit( RoundWon, _Comp[_Id[nWonFace]] );
+			m_nWonFace = nWonFace;
+			if( RoundWon != null && !Hold ) _Commit( RoundWon, _Comp[_Id[nWonFace]] );
 			return !Done;
 		}
+		// (Hold: Round leaves its winner uncommitted; the caller commits it, or another face's experiment in its place: StripInvert's
+		// forced runs, which go on past a wrong round with a right experiment)
+		public bool Hold;
+		public int[] RoundStarts = new int[Samples];		// (the places the last round's reset points looked from)
+		public int RoundStartCount;
+		int _nLastStart;
+		int m_nWonFace;
+		public int RoundWonAt { get { return m_nWonFace; } }
+		public void CommitAt( int nFace, SExp x ) { _Commit( x, _Comp[_Id[nFace]] ); }
 
 		void _Commit( SExp x, SComp C ) {
 			All.Add( x );

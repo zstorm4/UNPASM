@@ -5289,6 +5289,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nowidesweep" ) { StripInvert.WideSweep = false; continue; }		// (StripInvert: the wide search not also from the sweep's first orders)
 				if( asArgs[i] == "--noshortmoves" ) { StripInvert.ShortClimb = 0; StripInvert.ShortPairNear = 0; continue; }		// (StripInvert: the wide search without the short moves judged by the stripper)
 				if( asArgs[i] == "--shortmoves" && i + 2 < asArgs.Length ) { StripInvert.ShortClimb = int.Parse( asArgs[++i] ); StripInvert.ShortPairNear = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the places a short move may go, and how near a reset face a pair's moves must be)
+				if( asArgs[i] == "--noforceclimb" ) { StripInvert.ForceClimb = false; continue; }		// (StripInvert: the wide search without the climb on forced runs)
+				if( asArgs[i] == "--forceruns" && i + 1 < asArgs.Length ) { StripInvert.ForceRuns = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the most forced runs a list)
 				if( asArgs[i] == "--widemaxfaces" && i + 1 < asArgs.Length ) { StripInvert.WideMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the longest list the wide search takes; 1000, was 600)
 				if( asArgs[i] == "--nowidesearch" ) { StripInvert.WideSearch = false; continue; }		// (StripInvert: a list the searches leave not searched once more furthest order first, with the ends of the order among a move's places and the strips' first faces turned)
 				if( asArgs[i] == "--notwinrelabel" ) { StripInvert.TwinRelabel = false; continue; }		// (StripInvert: two same faces' collision triangles not exchanged where a round is wrong)
@@ -5656,6 +5658,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: lists solved without the collision data only, searched with it again from that order: {0} solved of {1}", StripOrder.HintSolved, StripOrder.HintTried );
 			Console.WriteLine( "unpasm: lists left with the collision data, searched again with two same faces' collision triangles exchanged: {0} solved in {1} searches", StripOrder.TwinCollSolved, StripOrder.TwinCollTried );
 			Console.WriteLine( "unpasm: lists left by the searches, searched again furthest order first: {0} solved of {1} ({2} by the strips' first faces turned)", StripInvert.WideSolved, StripInvert.WideLists, StripInvert.WideTurns );
+			Console.WriteLine( "unpasm: climb on forced runs: {0} lists solved of {1} tried ({2} steps)", StripInvert.ForceSolved, StripInvert.ForceClimbs, StripInvert.ForceSteps );
 			Console.WriteLine( "unpasm: short moves judged by the stripper: {0} lists solved of {1} tried ({2} steps, {3} pairs)", StripInvert.ShortSolved, StripInvert.ShortClimbs, StripInvert.ShortClimbSteps, StripInvert.ShortPairs );
 			Console.WriteLine( "unpasm: lists with two same faces left by the search, searched again with their collision triangles exchanged where a round is wrong: {0} solved of {1} ({2} exchanges kept)", StripInvert.TwinSolved, StripInvert.TwinLists, StripInvert.TwinRelabels );
 			Console.WriteLine( "unpasm: unsolved display lists NvTriStrip would draw a face of the other way round: {0} put right, {1} not ({2} faces given a material of their own)", StripOrder.WindingFixed, StripOrder.WindingLeft, Decompile.FacesKeptApart );

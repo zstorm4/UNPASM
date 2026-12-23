@@ -200,9 +200,10 @@ namespace Unpasm {
 							LightsFile.Write( Path.Combine( sDir, sWorld + "_lights.txt" ), sWorld, Rec.Floor, Rec.SkyH ?? new double[3], Rec.SkyZ ?? new double[3], Rec.Lights.Where( l => l.Type != 3 ).ToList() );
 						}
 						File.WriteAllText( Path.Combine( sDir, sWorld + "_instlight.txt" ), r.InstanceLighting );
-						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{9}",
+						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
-							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved );
+							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
+							DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "" );
 						nWritten++;
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

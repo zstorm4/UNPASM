@@ -59,7 +59,7 @@ namespace Unpasm {
 			public ApeFile Ape;
 			public string InstanceLighting;
 			public List<string> Warnings = new List<string>();
-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved;
+			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4;
 		}
 
 		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
@@ -67,6 +67,11 @@ namespace Unpasm {
 		public static bool CullNone = true;
 		// ShapePre (--noshapepre): a box / sphere / cylinder / point's matrix and sizes from before pasm unitized them (PasmShape.cs).
 		public static bool ShapePre = true;
+		// PortalOrder (--noportalorder): the corners and first edge of the cell faces pasm makes its own portals of, from the compiled portals (_PortalFaces).
+		// FacePoints (--nofacepoints): a cell face's point (ApeVisFaces_t Centroid, which pasm keeps as the plane's point: PortalData.cpp 45) the compiled plane's.
+		public static bool PortalOrder = true, FacePoints = true;
+		// FaceNormals (--nofacenormals): a cell face's normal the floats pasm's own unitizing turns into the compiled plane's (_NormalBefore).
+		public static bool FaceNormals = true;
 
 		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
 		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
@@ -272,9 +277,10 @@ namespace Unpasm {
 			}
 
 			// Vis volumes (not pasm's slop volume 0) and the portals pasm didn't make...
+			List<XbVisCell>[] aCells = new List<XbVisCell>[w.Volumes.Count];
+			List<CellGeom>[] aGeoms = new List<CellGeom>[w.Volumes.Count];
 			for( int v = 1; v < w.Volumes.Count; v++ ) {
 				XbVisVolume Volume = w.Volumes[v];
-				BinWriter W = new BinWriter();
 				// (cells pasm cut in two where they crossed another volume's cell, put back together: written as two,
 				// pasm auto-portals the face between them and finds both sides in this volume.  _MergeSplitCells)
 				int nMerged;
@@ -282,7 +288,18 @@ namespace Unpasm {
 				List<XbVisCell> Cells = _MergeSplitCells( w.Cells.Skip( Volume.CellFirst ).Take( Volume.CellCount ).ToList(), Others, out nMerged );
 				r.CellsMerged += nMerged;
 				// (every pair as pasm tests them on load: one it refuses is moved a few thousandths, _SettleCells)...
-				List<CellGeom> Geoms = _SettleCells( Cells, v, r );
+				aCells[v] = Cells;
+				aGeoms[v] = _SettleCells( Cells, v, r );
+			}
+			// (the faces pasm makes its own portals of: their corners and edge order from the compiled portals, _PortalFaces)
+			if( PortalOrder ) {
+				_PortalFaces( w, aGeoms, r );
+			}
+			for( int v = 1; v < w.Volumes.Count; v++ ) {
+				XbVisVolume Volume = w.Volumes[v];
+				BinWriter W = new BinWriter();
+				List<XbVisCell> Cells = aCells[v];
+				List<CellGeom> Geoms = aGeoms[v];
 				int nCells = Math.Min( MAX_CELLS, Cells.Count );
 				if( Cells.Count > MAX_CELLS ) {
 					r.Warnings.Add( string.Format( "volume {0}: {1} cells, the APE holds {2}", v, Cells.Count, MAX_CELLS ) );
@@ -619,6 +636,94 @@ namespace Unpasm {
 #endif
 		}
 
+		// The faces pasm makes its own portals of.  A portal pasm made between two volumes (FVIS_PORTAL_FLAG_AUTOPORTAL) is a
+		// face of one of their cells (PortalData.cpp CPortalData_Portal::Create( face ), from ClipOverlappingVols): a face
+		// of four corners gives them as its edges first name them (CPortalData_Face::GetPtList: the first edge's two points
+		// in the edge's own order, then each later edge's new point; the last two exchanged where that order does not go
+		// round), the normal from the first three.  1,796 of retail's 1,800 are that: their normals are the cross product
+		// of their own corners, float for float.  So a compiled portal holds four of a cell's corners as the source had
+		// them, and which edge of the face came first and which way it ran (3ds Max's MNMesh edge: the exporter wrote
+		// v1, v2 as Max had them, ProcessNode.cpp 968).  Here each such portal is laid on the four-cornered faces of its
+		// two volumes' cells that it covers: the face's corners take the portal's floats (the cell rebuilt from its planes
+		// has them a few float steps off), its edges start at the portal's first two corners, in the portal's order...
+		static void _PortalFaces( XbWorld w, List<CellGeom>[] aGeoms, Result r ) {
+			const double EPS = 0.02;
+			int nAuto = 0, nClash = 0;
+			HashSet<XbVisPortal> Placed = new HashSet<XbVisPortal>();
+			// (first on the faces of each portal's lower volume, whose face pasm takes where both volumes' cover it; then the
+			// portals left, on the other volume's: the smaller face, which is not the whole of the lower one's)
+			HashSet<long> Set = new HashSet<long>();
+			for( int nPass = 0; nPass < 2; nPass++ ) {
+				foreach( XbVisPortal Portal in w.Portals ) {
+					if( !_IsAutoPortal( w, Portal ) || Portal.VertCount != 4 || Placed.Contains( Portal ) ) {
+						continue;			// (on a face of its lower volume: that is the face pasm makes it of, ClipOverlappingVols asks rVol1's first)
+					}
+					if( nPass == 0 ) nAuto++;
+					bool bAny = false;
+					int nLow = Math.Min( Portal.Volume[0], Portal.Volume[1] );
+					foreach( int v in Portal.Volume.Distinct() ) {
+						if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null || (v == nLow) != (nPass == 0) ) {
+							continue;
+						}
+						for( int c = 0; c < aGeoms[v].Count; c++ ) {
+							CellGeom g = aGeoms[v][c];
+							for( int f = 0; f < g.Faces.Count; f++ ) {
+								int[] anFace = g.Faces[f];
+								if( anFace.Length != 4 ) {
+									continue;
+								}
+								// (each portal corner on its own corner of the face)
+								int[] anAt = new int[4];
+								bool bAll = true;
+								for( int i = 0; i < 4 && bAll; i++ ) {
+									anAt[i] = -1;
+									for( int k = 0; k < 4; k++ ) {
+										if( _Len( _Sub( g.Pts[anFace[k]], Portal.Verts[i] ) ) < EPS && !anAt.Take( i ).Contains( k ) ) {
+											anAt[i] = k;
+											break;
+										}
+									}
+									bAll = anAt[i] >= 0;
+								}
+								// (and going round it, either way: the four in the face's order or against it)
+								if( !bAll || !((anAt[1] - anAt[0] + 4) % 4 == 1 ? (anAt[2] - anAt[1] + 4) % 4 == 1 && (anAt[3] - anAt[2] + 4) % 4 == 1
+										: (anAt[1] - anAt[0] + 4) % 4 == 3 && (anAt[2] - anAt[1] + 4) % 4 == 3 && (anAt[3] - anAt[2] + 4) % 4 == 3) ) {
+									continue;
+								}
+								bAny = true;
+								long nCell = (long)v << 40 | (long)c << 20;
+								for( int i = 0; i < 4; i++ ) {
+									if( Set.Add( nCell | (uint)anFace[anAt[i]] ) ) {
+										g.Pts[anFace[anAt[i]]] = Portal.Verts[i];
+									}
+								}
+								// (the face's edges from the one between the portal's first two corners on, the way the face
+								// goes round; that edge's own two points in the portal's order)
+								bool bWith = (anAt[1] - anAt[0] + 4) % 4 == 1;
+								int nFirst = bWith ? anAt[0] : anAt[1];
+								int[] anEdges = g.FaceEdges[f], anNewFace = new int[4], anNewEdges = new int[4];
+								for( int i = 0; i < 4; i++ ) {
+									anNewFace[i] = anFace[(nFirst + i) % 4];
+									anNewEdges[i] = anEdges[(nFirst + i) % 4];
+								}
+								g.Faces[f] = anNewFace;
+								g.FaceEdges[f] = anNewEdges;
+								int[] anEdge = g.Edges[anNewEdges[0]];
+								int a = anFace[anAt[0]], b = anFace[anAt[1]];
+								if( !Set.Add( nCell | 1L << 19 | (uint)anNewEdges[0] ) && (anEdge[0] != a || anEdge[1] != b) ) {
+									nClash++;			// (already the first edge of another portal's face, the other way)
+								} else {
+									anEdge[0] = a; anEdge[1] = b;
+								}
+							}
+						}
+					}
+					if( bAny ) Placed.Add( Portal );
+				}
+			}
+			r.PortalFaces = Placed.Count; r.PortalFaceClashes = nClash; r.PortalsAuto4 = nAuto;
+		}
+
 		// ApeVisPortal_t (124 bytes)...
 		static ApeRaw _PortalBytes( XbVisPortal Portal, string sName ) {
 			BinWriter W = new BinWriter();
@@ -866,6 +971,37 @@ namespace Unpasm {
 			return Geoms;
 		}
 
+		// pasm unitizes a cell face's normal as it loads it (PortalData.cpp CPortalData_Plane::Create, compiled in:
+		// m_Normal *= 1.0f / fmath_AcuSqrt( Mag2 ), a float each step), so a compiled plane's normal is not always what
+		// that gives of itself (252 of retail's 10,968 are not), and written back as it is it comes out a float step off.
+		// The nearest floats that pasm unitizes to it, each axis up to two steps away; the normal itself where it stays...
+		static Vec3 _Unitized( Vec3 n ) {
+			float fMag2 = (float)((double)n.X * n.X + (double)n.Y * n.Y + (double)n.Z * n.Z);
+			float k = (float)(1.0 / (float)Math.Sqrt( fMag2 ));
+			return new Vec3( (float)((double)n.X * k), (float)((double)n.Y * k), (float)((double)n.Z * k) );
+		}
+
+		static bool _SameBits( Vec3 a, Vec3 b ) { return FBits.Of( a.X ) == FBits.Of( b.X ) && FBits.Of( a.Y ) == FBits.Of( b.Y ) && FBits.Of( a.Z ) == FBits.Of( b.Z ); }
+		static float _Stepped( float f, int n ) { return f == 0 || n == 0 ? f : FBits.To( FBits.Of( f ) + n ); }		// (a zero stays: the face is square to that axis)
+
+		static Vec3 _NormalBefore( Vec3 n ) {
+			if( _SameBits( _Unitized( n ), n ) ) {
+				return n;
+			}
+			for( int nFar = 1; nFar <= 6; nFar++ ) {
+				for( int x = -2; x <= 2; x++ ) for( int y = -2; y <= 2; y++ ) for( int z = -2; z <= 2; z++ ) {
+					if( Math.Abs( x ) + Math.Abs( y ) + Math.Abs( z ) != nFar ) {
+						continue;
+					}
+					Vec3 m = new Vec3( _Stepped( n.X, x ), _Stepped( n.Y, y ), _Stepped( n.Z, z ) );
+					if( _SameBits( _Unitized( m ), n ) ) {
+						return m;
+					}
+				}
+			}
+			return n;
+		}
+
 		// A cell (ApeVisCell_t, 4672 bytes) rebuilt from its bounding planes (normals point in): the corners where three
 		// planes meet inside the rest, each plane's corners as a face (normal out), the faces' edges...
 		static CellGeom _CellGeom( XbVisCell Cell, string sName, List<string> Warnings ) {
@@ -911,8 +1047,8 @@ namespace Unpasm {
 					On = On.Take( MAX_DEGREE ).ToList();
 				}
 				Faces.Add( On.ToArray() );
-				g.Normals.Add( Out );
-				g.Centroids.Add( new Vec3( (float)On.Average( x => Points[x].X ), (float)On.Average( x => Points[x].Y ), (float)On.Average( x => Points[x].Z ) ) );
+				g.Normals.Add( FaceNormals ? _NormalBefore( Out ) : Out );
+				g.Centroids.Add( FacePoints ? Plane.Point : new Vec3( (float)On.Average( x => Points[x].X ), (float)On.Average( x => Points[x].Y ), (float)On.Average( x => Points[x].Z ) ) );
 			}
 
 			List<int[]> Edges = g.Edges;			// a, b, face count, face 0, face 1

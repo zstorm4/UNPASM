@@ -25,13 +25,10 @@ namespace Unpasm {
 					foreach( XbCluster c1 in M.Materials.SelectMany( q => q.Clusters ).OrderBy( q => q.ListStart ) ) {
 						if( M.Triangles( c1 ).Count < 12 || (Only != null && !Only.Contains( c1.ListStart )) ) continue;
 						System.Diagnostics.Stopwatch W1 = System.Diagnostics.Stopwatch.StartNew();
-						int nS1;
-						if( !int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FUCSEED" ), out nS1 ) ) nS1 = 1;
-						List<int[]> Got = FirstUseClimb.Solve( M, c1, int.Parse( asArgs[2] ), nS1, long.MaxValue );
-						bool bDone = Got != null;
-						// (UNPASM_FUCOUT=<folder>: the order, or the best met, for UNPASM_INVSTARTFILE)
-						string sOutD = Environment.GetEnvironmentVariable( "UNPASM_FUCOUT" );
-						if( sOutD != null && (Got ?? FirstUseClimb.BestOrder) != null ) File.WriteAllText( Path.Combine( sOutD, Path.GetFileNameWithoutExtension( sFile ) + "_" + c1.ListStart + "_" + M.Triangles( c1 ).Count + ".ord" ), string.Join( " ", (Got ?? FirstUseClimb.BestOrder).Select( f => f[0] + "," + f[1] + "," + f[2] ) ) );
+						bool bDone = FirstUseClimb.Solve( M, c1, int.Parse( asArgs[2] ), 1, long.MaxValue ) != null;
+						// (UNPASM_FUCOUT=<folder>: the best order of each, <mesh>_<list>_<faces>.ord, .solved.ord where it is whole)
+						string sOutDir = Environment.GetEnvironmentVariable( "UNPASM_FUCOUT" );
+						if( sOutDir != null && FirstUseClimb.BestOrder != null ) File.WriteAllText( Path.Combine( sOutDir, Path.GetFileNameWithoutExtension( sFile ) + "_" + c1.ListStart + "_" + M.Triangles( c1 ).Count + (bDone ? ".solved" : "") + ".ord" ), string.Join( " ", FirstUseClimb.BestOrder.Select( f => string.Join( ",", f ) ) ) );
 						Console.WriteLine( "{0}\t{1}\t{2}\t{3}\tstart {4}\tbest {5}\tof {6}\tasked {7}\t{8} ms\t{9}\t{10}", Path.GetFileNameWithoutExtension( sFile ), c1.ListStart, M.Triangles( c1 ).Count, c1.Strips.Count, FirstUseClimb.Start, FirstUseClimb.Best, FirstUseClimb.Full, FirstUseClimb.Asked, W1.ElapsedMilliseconds, bDone ? "SOLVED" : "left", FirstUseClimb.Note );
 					}
 				}

@@ -27,12 +27,13 @@ namespace Unpasm {
 
 	static class FirstUseClimb {
 		public static double Heat = 0.5;		// (neighbours)
+		public static bool RepeatBlock = true;	// (--norepeatblock)
 		public static int Start, Best, Full, Asked;	// (of the last run)
 		public static string Note = "";
-		public static List<int[]> BestOrder;	// (of the last run: its faces in the best order met, as they went in)
+		public static List<int[]> BestOrder;		// (the best met, also of a list left)
 
 		public static List<int[]> Solve( XbMesh m, XbCluster c, int nTries, int nSeed, long nWork ) {
-			Note = ""; BestOrder = null; Start = Best = Full = Asked = 0;
+			Note = ""; Start = Best = Full = Asked = 0; BestOrder = null;
 			int[][] F = m.Triangles( c ).Select( f => (int[])f.Clone() ).ToArray();
 			int N = F.Length, nList = c.ListTriCount;
 			if( N < 12 || F.Any( f => f[0] == f[1] || f[1] == f[2] || f[0] == f[2] ) ) { Note = "a face with a corner twice"; return null; }
@@ -71,19 +72,21 @@ namespace Unpasm {
 			bool bTurns = abTurn.Any( b => b );
 			Func<int[], ulong> Key = f => ((ulong)(uint)f[0] << 42) | ((ulong)(uint)f[1] << 21) | (ulong)(uint)f[2];
 			ulong[] K = F.Select( Key ).ToArray();
+			Note = "";
 
-			// The first uses' own order: a face that brings nothing in as early as its packet and vertices let it, else the one that brings most...
-			int[] anRot = new int[N], an;
-			{
+			// The first uses' own order of the faces asked for: a face that brings nothing in as early as its packet and vertices let it, else the one that
+			// brings most.  Null where no face can follow...
+			Func<bool[], int[]> FirstOrder = abUse => {
 				List<int> O = new List<int>( N );
+				int nUse = abUse.Count( b => b );
 				bool[] abIn = new bool[N], abHave = (bool[])abOld.Clone();
-				Dictionary<int, Queue<int>> Runs = Enumerable.Range( 0, N ).Where( t => anRun[t] >= 0 ).GroupBy( t => anRun[t] ).ToDictionary( g => g.Key, g => new Queue<int>( g.OrderBy( t => anPlace[t] ) ) );
+				Dictionary<int, Queue<int>> Runs = Enumerable.Range( 0, N ).Where( t => abUse[t] && anRun[t] >= 0 ).GroupBy( t => anRun[t] ).ToDictionary( g => g.Key, g => new Queue<int>( g.OrderBy( t => anPlace[t] ) ) );
 				int[] anNew = F.SelectMany( f => f ).Distinct().Where( v => !abOld[v] ).OrderBy( v => v ).ToArray();
 				int nAt = 0;
-				while( O.Count < N ) {
+				while( O.Count < nUse ) {
 					int nPick = -1, nMost = -1, nRot = 0;
 					for( int t = 0; t < N && nMost < 9; t++ ) {
-						if( abIn[t] || (anRun[t] >= 0 && Runs[anRun[t]].Peek() != t) ) continue;
+						if( !abUse[t] || abIn[t] || (anRun[t] >= 0 && Runs[anRun[t]].Peek() != t) ) continue;
 						for( int r = 0; r < (abTurn[t] ? 3 : 1); r++ ) {
 							int nB = 0;
 							bool bOK = true;
@@ -92,12 +95,14 @@ namespace Unpasm {
 						}
 					}
 					if( nPick < 0 ) { Note = "no face can follow after " + O.Count; return null; }
-					abIn[nPick] = true; anRot[O.Count] = nRot; O.Add( nPick );
+					abIn[nPick] = true; O.Add( nPick * 3 + nRot );
 					if( anRun[nPick] >= 0 ) Runs[anRun[nPick]].Dequeue();
 					foreach( int v in F[nPick] ) if( !abHave[v] ) { abHave[v] = true; nAt++; }
 				}
-				an = O.Select( ( t, i ) => t * 3 + anRot[i] ).ToArray();
-			}
+				return O.ToArray();
+			};
+			int[] an = FirstOrder( Enumerable.Repeat( true, N ).ToArray() );
+			if( an == null ) return null;
 			int[] anMet = new int[nMaxV + 1], anLast = new int[RunNo.Count], anLastAt = new int[RunNo.Count];
 			int nStamp = 0;
 			Func<int[], bool> Legal = O => {
@@ -148,7 +153,35 @@ namespace Unpasm {
 			Start = Best = nNow;
 			if( nNow < 0 ) { Note = "not run"; return null; }
 			BestOrder = an.Select( n => (int[])aTurned[n].Clone() ).ToList();
-			if( bWhole ) return an.Select( n => (int[])aTurned[n].Clone() ).ToList();
+			if( bWhole ) return BestOrder;
+			// Faces twice: the art may have the second copies as one block, a part pasted in after its first (gowj_cage_2: 80 faces, in every packet after all
+			// the first copies and before vertex 466 and up; scattered as early as they may go they put every reset point a few faces on).  The block
+			// in the first copies' order, two that share an edge, or that their packet has so, the other way round; tried at every place it may stand...
+			Dictionary<ulong, int> FirstOf = new Dictionary<ulong, int>();
+			int[] anFirst = Enumerable.Repeat( -1, N ).ToArray();		// (a second copy's first)
+			for( int t = 0; t < N; t++ ) { int[] f = ListRun.Turned( F[t][0], F[t][1], F[t][2] ); ulong n = Key( f ); int nF; if( FirstOf.TryGetValue( n, out nF ) ) anFirst[t] = nF; else FirstOf[n] = t; }
+			int[] anA = RepeatBlock && anFirst.Any( t => t >= 0 ) ? FirstOrder( anFirst.Select( t => t < 0 ).ToArray() ) : null;
+			if( anA != null ) {
+				Dictionary<int, int> PlaceA = new Dictionary<int, int>();
+				for( int i = 0; i < anA.Length; i++ ) PlaceA[anA[i] / 3] = i;
+				int[] anB = Enumerable.Range( 0, N ).Where( t => anFirst[t] >= 0 ).OrderBy( t => PlaceA[anFirst[t]] ).ThenBy( t => t ).ToArray();
+				for( int i = 0; i + 1 < anB.Length; i++ ) {
+					int p = anB[i], q = anB[i + 1];
+					if( F[p].Count( v => F[q].Contains( v ) ) != 2 && !(anRun[p] >= 0 && anRun[p] == anRun[q] && anPlace[p] > anPlace[q]) ) continue;
+					anB[i] = q; anB[i + 1] = p; i++;
+				}
+				int[] anO = new int[N];
+				for( int nAt = 0; nAt <= anA.Length; nAt++ ) {
+					Array.Copy( anA, anO, nAt );
+					for( int i = 0; i < anB.Length; i++ ) anO[nAt + i] = anB[i] * 3;
+					Array.Copy( anA, nAt, anO, nAt + anB.Length, anA.Length - nAt );
+					if( !Legal( anO ) ) continue;
+					Asked++;
+					int nGot = Score( anO );
+					if( nGot > Best ) { Best = nGot; BestOrder = anO.Select( n => (int[])aTurned[n].Clone() ).ToList(); }
+					if( bWhole ) { Note = "its " + anB.Length + " repeats as a block at " + nAt; return BestOrder = anO.Select( n => (int[])aTurned[n].Clone() ).ToList(); }
+				}
+			}
 			Random Rnd = new Random( nSeed );
 			int[] anT = new int[N];
 			long nWork0 = R.Sim.Work;
@@ -174,8 +207,8 @@ namespace Unpasm {
 				if( !bOK ) { Note = "no legal change"; break; }
 				Asked++;
 				int nGot = Score( anT );
-				if( nGot > Best ) { Best = nGot; BestOrder = anT.Select( n => (int[])aTurned[n].Clone() ).ToList(); }
-				if( bWhole ) return anT.Select( n => (int[])aTurned[n].Clone() ).ToList();
+				if( nGot > Best || bWhole ) { Best = nGot; BestOrder = anT.Select( n => (int[])aTurned[n].Clone() ).ToList(); }
+				if( bWhole ) return BestOrder;
 				if( nGot < nNow && Rnd.NextDouble() >= Math.Exp( (nGot - nNow) / fT ) ) continue;
 				int[] z = an; an = anT; anT = z;
 				nNow = nGot;

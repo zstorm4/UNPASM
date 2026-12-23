@@ -775,7 +775,7 @@ namespace Unpasm {
 				int nCells = aGeoms[v].Count;
 				PasmVis.Target[] aT = new PasmVis.Target[nCells];
 				bool[][] aabHeld = new bool[nCells][];
-				bool[] abFit = new bool[nCells];
+				bool[] abFit = new bool[nCells], abNear = new bool[nCells];
 				for( int c = 0; c < nCells; c++ ) {
 					XbVisCell Cell = w.Cells[Volume.CellFirst + c];
 					PasmVis.Target t = aT[c] = new PasmVis.Target();
@@ -799,10 +799,11 @@ namespace Unpasm {
 							// same box, and pasm files both on one side of a node only if their boxes' centres are equal)
 							Vec3 lo, hi;
 							PasmVis.Box( aGeoms[v][c].Pts, out lo, out hi );
-							if( PasmVis.Steps( _Axis( lo, a ), _Axis( n.Lo, a ) ) <= NEAR_SIDE ) bLo = true;
-							if( PasmVis.Steps( _Axis( hi, a ), _Axis( n.Hi, a ) ) <= NEAR_SIDE ) bHi = true;
 							t.Lo[a] = _Axis( n.Lo, a ); t.Hi[a] = _Axis( n.Hi, a );
-							t.HasLo[a] = bLo; t.HasHi[a] = bHi; t.BoundLo[a] = !bLo; t.BoundHi[a] = !bHi;
+							t.BoundLo[a] = !bLo; t.BoundHi[a] = !bHi;
+							if( !bLo && PasmVis.Steps( _Axis( lo, a ), _Axis( n.Lo, a ) ) <= NEAR_SIDE ) { bLo = true; abNear[c] = true; }
+							if( !bHi && PasmVis.Steps( _Axis( hi, a ), _Axis( n.Hi, a ) ) <= NEAR_SIDE ) { bHi = true; abNear[c] = true; }
+							t.HasLo[a] = bLo; t.HasHi[a] = bHi;
 						}
 					}
 					aabHeld[c] = Enumerable.Range( 0, aGeoms[v][c].Pts.Count ).Select( i => Held.Contains( (long)v << 40 | (long)c << 20 | (uint)i ) ).ToArray();
@@ -817,6 +818,14 @@ namespace Unpasm {
 					r.CellsFit++;
 					long nBefore = PasmVis.Cost( aGeoms[v][c].Pts, aT[c] );
 					abFit[c] = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c );
+					if( !abFit[c] && abNear[c] ) {
+						// (the near sides are then not the node's: only held under them)
+						for( int a = 0; a < 3; a++ ) {
+							if( aT[c].BoundLo[a] ) aT[c].HasLo[a] = false;
+							if( aT[c].BoundHi[a] ) aT[c].HasHi[a] = false;
+						}
+						abFit[c] = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c );
+					}
 					if( !abFit[c] && aT[c].HasVol ) {
 						// (without the volume's radius then: the cell's own sphere and box at least)
 						aT[c].HasVol = false;

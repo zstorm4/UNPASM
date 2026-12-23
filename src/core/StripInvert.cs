@@ -1623,7 +1623,7 @@ namespace Unpasm {
 		// one asked about, as the passes over a mesh ask again with other sums; --nolistmemo: not)
 		class _None { public string Note; public int[] FOrd, FRot, Counts; }
 		static Dictionary<ulong, _None> _Nones = new Dictionary<ulong, _None>();
-		public static void NoneClear() { _Nones.Clear(); }
+		public static void NoneClear() { _Nones.Clear(); _SibKeep.Clear(); }
 		static ulong _HashOf( ulong h, int[] a ) { if( a == null ) return (h ^ 0x51) * 1099511628211UL; foreach( int v in a ) { h = (h ^ (uint)v) * 0x9E3779B97F4A7C15UL; h ^= h >> 31; } return (h ^ (uint)a.Length) * 1099511628211UL; }
 		public static ulong HashList( ulong h, IEnumerable<int[]> L ) { foreach( int[] a in L ) h = _HashOf( h, a ); return h ^ (h >> 29); }
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
@@ -1709,7 +1709,31 @@ namespace Unpasm {
 		public static List<int[][]> Sibs;
 		public static int SibTried, SibSolved;
 		int[][] m_aSib;
+		// (what these searches found for a list, kept while the mesh is worked on, as the passes over a mesh ask again with other sums: the
+		// order, gone on from the next time, or none)
+		class _SibKept { public string Note; public int[] Ord, Rot; }
+		static Dictionary<ulong, _SibKept> _SibKeep = new Dictionary<ulong, _SibKept>();
 		public static List<int[]> SolveSib( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			ulong h = HashList( HashList( HashList( 29, ListFaces ) * 31, StripFaces ) * 31, TargetStrips );
+			h = _HashOf( h, new[] { nLo, aInfo == null ? 0 : 1, nBudget, nSeed, SibStart && Sibs != null ? Sibs.Count : 0 } );
+			if( aInfo != null ) h = HashList( h, aInfo );
+			_SibKept x;
+			List<int[]> R;
+			if( _SibKeep.TryGetValue( h, out x ) ) {
+				bGood = false;
+				sNote = x.Note;
+				if( x.Ord == null ) return null;
+				StripInvert s = new StripInvert();
+				StartOrd = (int[])x.Ord.Clone(); StartRot = (int[])x.Rot.Clone();
+				try { R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood ); } finally { StartOrd = null; StartRot = null; }
+				sNote = "from the order kept: " + s.Note;
+				return R;
+			}
+			R = _SolveSibAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote );
+			_SibKeep[h] = new _SibKept { Note = sNote, Ord = R == null ? null : (int[])LastOrd.Clone(), Rot = R == null ? null : (int[])LastRot.Clone() };
+			return R;
+		}
+		static List<int[]> _SolveSibAll( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
 			bGood = false;
 			sNote = "";
 			int[] FOrd = FailOrd, FRot = FailRot;
@@ -1751,7 +1775,9 @@ namespace Unpasm {
 		// order or all the faces that hang together put elsewhere, or a face with no collision corner turned; one that loses nothing is
 		// always kept (so the order drifts between its equals), one that loses rounds now and then.  Counts only, its own seed...
 		public static bool Drift = true;
-		public static long DriftFaces = 24000000;		// (faces run a list and start at most: 360,000 runs of a list of 67 faces)
+		public static long DriftFaces = 60000000;		// (faces run since the last gain at most: 900,000 runs of a list of 67 faces; DriftMore times that in all)
+		public static int DriftMore = 6, DriftBack = 20000;
+		static readonly double[] s_afDrift = { 2.0, 1.2, 0.7, 0.4 };		// (how readily a loss is kept: another each time it goes back to the furthest)
 		public static int DriftTried, DriftSolved;
 		bool m_bDrift;
 		static int _DriftScore( Res R ) { return R.Solved ? int.MaxValue : R.Bad > R.Rounds ? (R.Rounds + 1) * 4 + R.Sub : R.Bad * 4 + (R.Off < 0 || R.Off >= 1000 ? 0 : R.Off == 1 ? 3 : R.Off <= 3 ? 2 : 1); }
@@ -1775,7 +1801,8 @@ namespace Unpasm {
 			int[] New = new int[N], Pick = new int[N], Rest = new int[N];
 			long nSince = 0;
 			nRuns = 0;
-			for( long n = 0; n < nMax * 4 && nRuns < nMax; n++ ) {
+			int nCycle = 0;
+			for( long n = 0; n < nMax * DriftMore * 4 && nSince < nMax && nRuns < nMax * DriftMore; n++ ) {
 				int[] RT = R;
 				int nKind = Rnd.Next( 100 );
 				if( Free.Length > 0 && nKind < 15 ) {
@@ -1804,11 +1831,11 @@ namespace Unpasm {
 				Res Rn = _Eval( OrdN, RotN, false );
 				nRuns++; nSince++;
 				int sN = _DriftScore( Rn );
-				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / 2.0 ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
+				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / s_afDrift[nCycle & 3] ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
 				if( sN > nBest ) { nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
 				if( Rn.Solved ) break;
 				// (long without a gain: back to the furthest)
-				if( nSince > 0 && nSince % 20000 == 0 ) { O = BestO; R = BestR; s = nBest; }
+				if( nSince > 0 && nSince % DriftBack == 0 ) { nCycle++; O = BestO; R = BestR; s = nBest; }
 			}
 #if LMTOOLS
 			if( Diag ) Console.WriteLine( "    inv:   drift: {0} runs, to round {1} of {2}{3}", nRuns, BestRes.Bad, BestRes.Rounds, BestRes.Solved ? ": solved" : "" );

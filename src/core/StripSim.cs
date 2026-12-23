@@ -107,6 +107,7 @@ namespace Unpasm {
 		// worth, six a reset point in the same order (KeepAll); the one committed, by its place among them)
 		public List<int> RoundFaces = new List<int>();
 		public SExp RoundWon;
+		public List<SExp> RoundOf = new List<SExp>();		// (each reset face's best experiment, in their order)
 		public bool KeepAll;			// (for the lab: every experiment of the round in RoundExps)
 		public List<SExp> RoundExps = new List<SExp>();
 		public List<float> RoundValues = new List<float>();
@@ -522,6 +523,7 @@ namespace Unpasm {
 		// last (a reset point found no face left)...
 		public bool Round() {
 			RoundFaces.Clear();
+			RoundOf.Clear();
 			RoundBest = -1;
 			RoundWon = null;
 			if( KeepAll ) { RoundExps.Clear(); RoundValues.Clear(); }
@@ -539,6 +541,7 @@ namespace Unpasm {
 				int j;
 				if( KeepAll ) for( j = 0; j < 6; j++ ) { _nVis++; _nxVis = 0; SExp y = _Take( _Run( f, j >> 1, (j & 1) == 0 ) ); RoundExps.Add( y ); RoundValues.Add( y.Val ); }
 				SExp x = BestExperiment( f, out j );
+				RoundOf.Add( x );
 				if( x.Val > bestValue ) { bestValue = x.Val; RoundBest = nAt + j; RoundWon = x; nWonFace = f; }
 				nAt += 6;
 			}

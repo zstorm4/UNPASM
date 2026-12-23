@@ -1067,7 +1067,7 @@ namespace Unpasm {
 						Prof.Out();
 						if( sLate != "" ) InvertNote += " [" + sLate + "]";
 					}
-					if( RI == null && nPassD < 2 && ((StripInvert.SibStart && StripInvert.Sibs != null) || StripInvert.OldFirst) ) {
+					if( RI == null && nPassD < 2 && ((StripInvert.SibStart && StripInvert.Sibs != null) || StripInvert.OldFirst || StripInvert.Drift) ) {
 						string sSib;
 						RI = StripInvert.SolveSib( ListFaces, StripFaces, TargetStrips, nLo, nPass == 0 ? aInfoAll : null, InvertBudget, nSeed, Good, out bGoodI, out sSib );
 						InvertNote += sSib;

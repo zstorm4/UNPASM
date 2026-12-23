@@ -692,6 +692,16 @@ namespace Unpasm {
 						foreach( ushort id in W.F ) if( id != 0xffff ) R.StrRound[id] = nRound;
 					}
 					if( !_Cons( W, Ord, InTemp, true ) ) {
+						if( m_bDrift ) {
+							// (Drift's slope: the experiments that stand in the way of the round's best right one, or none right at all)
+							float fCons = -1;
+							int nAt = -1, nOff = 0;
+							List<SExp> E = Sim.RoundOf;
+							bool[] ab = new bool[E.Count];
+							for( int i = 0; i < E.Count; i++ ) { ab[i] = E[i] != W && _Cons( E[i], Ord, InTemp, false ); if( ab[i] && E[i].Val > fCons ) { fCons = E[i].Val; nAt = i; } }
+							for( int i = 0; i < E.Count; i++ ) if( !ab[i] && (E[i].Val > fCons || (E[i].Val == fCons && i < nAt)) ) nOff++;
+							R.Off = nAt < 0 ? 1000 : nOff;
+						}
 						R.Bad = nRound; R.Rounds = nRound + 1;
 						if( m_bOff ) {
 							// (each reset face's best experiment, the first of the most: right or not)
@@ -1712,6 +1722,18 @@ namespace Unpasm {
 				sNote += " [old vertices' faces by number: " + s.Note + "]";
 				if( R != null ) { OldSolved++; return R; }
 			}
+			if( Drift && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
+				for( int nW = 0; nW < 2; nW++ ) {
+					StripInvert s = new StripInvert();
+					s.m_bDrift = true;
+					s.m_bOld = nW == 1;
+					if( nW == 1 && !ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) break;
+					DriftTried++;
+					List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+					sNote += " [drift: " + s.Note + "]";
+					if( R != null ) { DriftSolved++; return R; }
+				}
+			}
 			if( SibStart && Sibs != null ) foreach( int[][] S in Sibs ) {
 				StripInvert s = new StripInvert();
 				s.m_aSib = S;
@@ -1724,6 +1746,78 @@ namespace Unpasm {
 			FailOrd = FOrd; FailRot = FRot;
 			return null;
 		}
+		// The search by many cheap runs (Drift, --nodrift): what the other searches leave wants several moves none of which gets the order
+		// further by itself, and they take only moves that do or that the tables like.  Here any move is run: a face, a stretch of the
+		// order or all the faces that hang together put elsewhere, or a face with no collision corner turned; one that loses nothing is
+		// always kept (so the order drifts between its equals), one that loses rounds now and then.  Counts only, its own seed...
+		public static bool Drift = true;
+		public static long DriftFaces = 24000000;		// (faces run a list and start at most: 360,000 runs of a list of 67 faces)
+		public static int DriftTried, DriftSolved;
+		bool m_bDrift;
+		static int _DriftScore( Res R ) { return R.Solved ? int.MaxValue : R.Bad > R.Rounds ? (R.Rounds + 1) * 4 + R.Sub : R.Bad * 4 + (R.Off < 0 || R.Off >= 1000 ? 0 : R.Off == 1 ? 3 : R.Off <= 3 ? 2 : 1); }
+		bool _Drift( ref int[] Ord, ref int[] Rot, ref Res Cur, int nSeed, out int nRuns ) {
+			Random Rnd = new Random( nSeed ^ 0x2f6e2b1 );
+			long nMax = DriftFaces / N;
+#if LMTOOLS
+			long nX;
+			if( long.TryParse( Environment.GetEnvironmentVariable( "UNPASM_DRIFTFACES" ), out nX ) ) nMax = nX / N;
+#endif
+			// (the faces that hang together over shared vertices)
+			int[] Up = Enumerable.Range( 0, N ).ToArray();
+			Func<int, int> Top = i => { while( Up[i] != i ) i = Up[i] = Up[Up[i]]; return i; };
+			Dictionary<int, int> By = new Dictionary<int, int>();
+			for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { int q; if( By.TryGetValue( v, out q ) ) Up[Top( id )] = Top( q ); else By[v] = id; }
+			int[] Comp = Enumerable.Range( 0, N ).Select( id => Top( id ) ).ToArray();
+			int[] Free = Enumerable.Range( NList, N - NList ).Where( id => RotFix[id] < 0 ).ToArray();
+			int[] O = Ord, R = Rot, BestO = Ord, BestR = Rot;
+			int s = _DriftScore( Cur ), nBest = s;
+			Res BestRes = Cur;
+			int[] New = new int[N], Pick = new int[N], Rest = new int[N];
+			long nSince = 0;
+			nRuns = 0;
+			for( long n = 0; n < nMax * 4 && nRuns < nMax; n++ ) {
+				int[] RT = R;
+				int nKind = Rnd.Next( 100 );
+				if( Free.Length > 0 && nKind < 15 ) {
+					RT = (int[])R.Clone();
+					int id = Free[Rnd.Next( Free.Length )];
+					RT[id] = (RT[id] + 1 + Rnd.Next( 2 )) % 3;
+					Array.Copy( O, New, N );
+				} else {
+					int a = Rnd.Next( N ), nP = 0, nR = 0, nTo;
+					if( nKind < 45 ) {
+						int c = Comp[O[a]];
+						for( int i = 0; i < N; i++ ) if( Comp[O[i]] == c ) Pick[nP++] = O[i]; else Rest[nR++] = O[i];
+						if( nR == 0 ) continue;
+					} else {
+						int nLen = nKind < 75 ? 1 : 2 + Rnd.Next( 1 + Rnd.Next( Math.Max( 1, Math.Min( N / 3, 24 ) ) ) );
+						if( a + nLen > N ) nLen = N - a;
+						if( nLen == N ) continue;
+						for( int i = 0; i < N; i++ ) if( i >= a && i < a + nLen ) Pick[nP++] = O[i]; else Rest[nR++] = O[i];
+					}
+					if( nP > 1 && Rnd.Next( 12 ) == 0 ) Array.Reverse( Pick, 0, nP );
+					nTo = Rnd.Next( 3 ) == 0 ? Math.Max( 0, Math.Min( nR, a + Rnd.Next( -6, 7 ) ) ) : Rnd.Next( nR + 1 );
+					Array.Copy( Rest, 0, New, 0, nTo ); Array.Copy( Pick, 0, New, nTo, nP ); Array.Copy( Rest, nTo, New, nTo + nP, nR - nTo );
+				}
+				int[] RotN = new int[N], OrdN = _Rebuild( New, RT, RotN, new int[0] );
+				if( OrdN == null || (RT == R && OrdN.SequenceEqual( O )) || !_Valid( OrdN, RotN ) ) continue;
+				Res Rn = _Eval( OrdN, RotN, false );
+				nRuns++; nSince++;
+				int sN = _DriftScore( Rn );
+				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / 2.0 ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
+				if( sN > nBest ) { nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
+				if( Rn.Solved ) break;
+				// (long without a gain: back to the furthest)
+				if( nSince > 0 && nSince % 20000 == 0 ) { O = BestO; R = BestR; s = nBest; }
+			}
+#if LMTOOLS
+			if( Diag ) Console.WriteLine( "    inv:   drift: {0} runs, to round {1} of {2}{3}", nRuns, BestRes.Bad, BestRes.Rounds, BestRes.Solved ? ": solved" : "" );
+#endif
+			if( nBest <= _DriftScore( Cur ) ) return false;
+			Ord = BestO; Rot = BestR; Cur = _Eval( Ord, Rot, true );
+			return true;
+		}
+
 		// First orders for a list that draws faces on vertices an earlier list brought in (OldFirst, --nooldfirst; a mesh's later LODs): such a
 		// face brings nothing in, so the first uses do not place it.  In the art they stand first, by their vertices' numbers: godt_statue
 		// 1864's quads come out of the stripper as 236-292, 941-1028 ... 214-234, the input from the first reset point's place on and
@@ -2515,6 +2609,16 @@ namespace Unpasm {
 			Res CurW0 = Cur;
 			if( m_bWide && !Cur.Solved ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+			}
+			if( m_bDrift && !Cur.Solved ) {
+				int nD;
+				System.Diagnostics.Stopwatch WD = System.Diagnostics.Stopwatch.StartNew();
+				_Drift( ref Ord, ref Rot, ref Cur, nSeed, out nD );
+				First += " [drift, " + nD + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null ) Console.WriteLine( "  drift: {0} faces, {1} runs in {2} ms: {3}", N, nD, WD.ElapsedMilliseconds, Cur.Solved ? "solved" : Cur.Bad + "/" + Cur.Rounds );
+#endif
+				if( !Cur.Solved && !(Cur.Bad > Cur.Rounds) ) { Note = "left (first orders" + First + ")"; return null; }
 			}
 			// (agent 8, lab: where the beam does not solve it, the short moves from the same first order; taken only where they solve it,
 			// so the searches after this one go on as they did)

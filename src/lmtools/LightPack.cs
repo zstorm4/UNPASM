@@ -72,7 +72,7 @@ namespace Unpasm {
 
 		public class Tri {
 			public int Vol, Seg, Mtl, Index;
-			public bool Back;
+			public bool Back, Unlit;				// (Unlit: in pasm's lighting without a lightmap: it takes neighbours' edges, no chart)
 			public float[] P = new float[9];		// corners x, y, z
 			public float[] N = new float[3];		// pasm's unit normal
 		}
@@ -90,18 +90,28 @@ namespace Unpasm {
 			public List<Chart> Charts = new List<Chart>();
 		}
 
-		// The world's lightmapped triangles in pasm's order...
+		public static bool s_bLitOnly = false;		// (-litonly: the lightmapped triangles alone, in the source's order, as before 12/23)
+		// The world's statically lit triangles in pasm's order...
 		public static List<Tri> Triangles( ApeFile f ) {
 			List<Tri> Out = new List<Tri>();
 			var Segs = f.Segments.Select( ( s, k ) => new { s, k, n = _VolNumber( s.Name ) } ).Where( x => x.n >= 0 ).OrderBy( x => x.n ).ThenBy( x => x.k );
+			var Kong = s_bLitOnly ? null : KindOrder.KongOrder( f );
 			foreach( var x in Segs ) {
 				ApeSegment Seg = x.s;
-				for( int m = 0; m < Seg.Materials.Count; m++ ) {
-					ApeMaterial Mtl = Seg.Materials[m];
-					if( Mtl.Layers.Count == 0 || string.IsNullOrEmpty( Mtl.Layers[0].Texnames[Decompile.LIGHTMAP_SLOT] ) ) continue;
+				foreach( ApeMaterial Mtl in Kong == null ? Seg.Materials : Kong[Seg] ) {
+					int m = Seg.Materials.IndexOf( Mtl );
+					// (LMG_StaticallyLightMaterial and AddVolumeKongMesh: vertex-lit materials and those that take no lightmap are in the
+					// triangle list too, in the volume's material order, and linked)...
+					uint nFlags = Mtl.Flags | Mtl.Commands.Flags;
+					bool bUnlit = false;
+					if( Kong == null ) { if( Mtl.Layers.Count == 0 || string.IsNullOrEmpty( Mtl.Layers[0].Texnames[Decompile.LIGHTMAP_SLOT] ) ) continue; }
+					else {
+						if( ((nFlags & 0x20) != 0 && (nFlags & 0x80) == 0) || (nFlags & 1) != 0 || Mtl.Commands.ShaderNum == 18 || Mtl.Commands.ShaderNum == 31 ) continue;
+						bUnlit = (nFlags & 0x84) != 0;
+					}
 					List<Tri> Fronts = new List<Tri>();
 					for( uint i = 0; i + 2 < Mtl.NumIndices; i += 3 ) {
-						Tri t = new Tri { Vol = x.n, Seg = x.k, Mtl = m, Index = (int)(i / 3) };
+						Tri t = new Tri { Vol = x.n, Seg = x.k, Mtl = m, Index = (int)(i / 3), Unlit = bUnlit };
 						for( int c = 0; c < 3; c++ ) {
 							Vec3 p = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i + c)]].Pos;
 							t.P[3 * c] = p.X; t.P[3 * c + 1] = p.Y; t.P[3 * c + 2] = p.Z;
@@ -112,7 +122,7 @@ namespace Unpasm {
 					Out.AddRange( Fronts );
 					if( Mtl.Layers[0].TwoSided == 0 ) continue;
 					foreach( Tri a in Fronts ) {
-						Tri b = new Tri { Vol = a.Vol, Seg = a.Seg, Mtl = a.Mtl, Index = a.Index, Back = true };
+						Tri b = new Tri { Vol = a.Vol, Seg = a.Seg, Mtl = a.Mtl, Index = a.Index, Back = true, Unlit = bUnlit };
 						int[] Order = { 1, 0, 2 };
 						for( int c = 0; c < 3; c++ ) for( int k = 0; k < 3; k++ ) b.P[3 * c + k] = a.P[3 * Order[c] + k];
 						b.N = _Normal( b.P );
@@ -216,7 +226,7 @@ namespace Unpasm {
 			Volume V = new Volume { Vol = nVol, Lumel = fLumel };
 			bool[] Taken = new bool[T.Count];
 			for( int i = 0; i < T.Count; i++ ) {
-				if( T[i].Vol != nVol || Taken[i] ) continue;
+				if( T[i].Vol != nVol || Taken[i] || T[i].Unlit ) continue;
 				Chart C = new Chart();
 				float[] n0 = T[i].N;
 				int nAxis = _Axis( n0 );
@@ -227,7 +237,7 @@ namespace Unpasm {
 					int k = Todo.Pop();
 					for( int e = 0; e < 3; e++ ) {
 						int j = E[k][e];
-						if( j < 0 || Taken[j] || T[j].Vol != nVol ) continue;
+						if( j < 0 || Taken[j] || T[j].Unlit || T[j].Vol != nVol ) continue;
 						float[] n = T[j].N;
 						float fDot = n0[0] * n[0] + n0[1] * n[1] + n0[2] * n[2];
 						if( !(fDot > 0.9f) || _Axis( n ) != nAxis ) continue;
@@ -320,6 +330,7 @@ namespace Unpasm {
 		public static double AreaMetric( List<Tri> T ) {
 			double fArea = 0;
 			foreach( Tri t in T ) {
+				if( t.Unlit ) continue;
 				double ax = t.P[3] - t.P[0], ay = t.P[4] - t.P[1], az = t.P[5] - t.P[2], bx = t.P[6] - t.P[0], by = t.P[7] - t.P[1], bz = t.P[8] - t.P[2];
 				fArea += Math.Sqrt( ax * ax + ay * ay + az * az ) * Math.Sqrt( bx * bx + by * by + bz * bz );
 			}
@@ -407,6 +418,7 @@ namespace Unpasm {
 			}
 			Func<string, int> Opt = s => Array.IndexOf( asArgs, s );
 			HashSet<int> Only = Opt( "-vol" ) > 0 ? new HashSet<int>( asArgs[Opt( "-vol" ) + 1].Split( ',' ).Select( s => int.Parse( s, IC ) ) ) : null;
+			s_bLitOnly = Opt( "-litonly" ) > 0;
 			List<Tri> T = Triangles( ApeFile.Read( File.ReadAllBytes( asArgs[1] ) ) );
 			double fLumel;
 			if( Opt( "-ss" ) > 0 ) {
@@ -431,7 +443,7 @@ namespace Unpasm {
 			if( Out != null ) Out.WriteLine( "vol,segment,material,triangle,back,chart,u0,v0,u1,v1,u2,v2,mu0,mv0,mu1,mv1,mu2,mv2" );
 			int nAll = 0, nAllSame = 0, nNear = 0;
 			// (the master's triangles no triangle here has the key of, for the triangles here without a key of the master's: _Near)
-			HashSet<string> Ours = Lit == null ? null : new HashSet<string>( T.Select( t => { int[] o; return _Key( t, out o ); } ) );
+			HashSet<string> Ours = Lit == null ? null : new HashSet<string>( T.Where( t => !t.Unlit ).Select( t => { int[] o; return _Key( t, out o ); } ) );
 			HashSet<string> Near = new HashSet<string>();
 			HashSet<string> Free = Lit == null ? null : new HashSet<string>( Lit.Keys.Where( k => !Ours.Contains( k ) ) );
 			foreach( int nVol in T.Select( t => t.Vol ).Distinct().OrderBy( v => v ) ) {

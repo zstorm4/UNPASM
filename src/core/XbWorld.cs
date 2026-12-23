@@ -39,6 +39,7 @@ namespace Unpasm {
 	}
 
 	class XbVisVolume {
+		public uint Key;		// (CFWorldKey: pasm's count of the source triangles, over everything compiled in that run, when one last touched the volume)
 		public int ID, Flags, PortalCount, CellCount, CellFirst, ActiveSteps, StepDecrement;
 		public Sphere Sphere;
 		public int WorldGeo = -1;			// Index into the world's meshes
@@ -222,6 +223,7 @@ namespace Unpasm {
 				_Check( a, n, 124, "volume" );
 				XbVisVolume v = new XbVisVolume();
 				v.ID = Bin.U16( a, n );
+				v.Key = Bin.U32( a, n + 4 );
 				v.Flags = a[n + 2];
 				v.Sphere = Sphere.Read( a, n + 16 );
 				v.PortalCount = a[n + 32];

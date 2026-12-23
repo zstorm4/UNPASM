@@ -2380,7 +2380,7 @@ namespace Unpasm {
 // (a VB's vertices' positions, read once a mesh)
 		static XbMesh _VPosMesh;
 		static Vec3[][] _VPosAt;
-		static Vec3 _VPos( XbMesh Mesh, int nVB, int i ) {
+		internal static Vec3 _VPos( XbMesh Mesh, int nVB, int i ) {
 			if( _VPosMesh != Mesh ) { _VPosMesh = Mesh; _VPosAt = new Vec3[Mesh.VBs.Count][]; }
 			Vec3[] a = _VPosAt[nVB];
 			if( a == null ) _VPosAt[nVB] = a = Enumerable.Range( 0, (int)Mesh.VBs[nVB].VtxCount ).Select( v => Mesh.GetVertex( nVB, v ).Pos ).ToArray();
@@ -3969,13 +3969,13 @@ namespace Unpasm {
 		public static bool SumOrder = true;
 		static XbMesh _CollByFaceMesh;
 		static Dictionary<int, Dictionary<string, List<XbCollTri>>> _CollByFaceVB;
-		static string _RotKey( int a, int b, int c ) {
+		internal static string _RotKey( int a, int b, int c ) {
 			if( b < a && b < c ) return b + "," + c + "," + a;
 			if( c < a && c < b ) return c + "," + a + "," + b;
 			return a + "," + b + "," + c;
 		}
 		// A VB's collision triangles by the triangle each was made from (its corners 0, 2, 1: MLMesh_Coll.cpp), in stored order...
-		static Dictionary<string, List<XbCollTri>> _CollByFace( XbMesh Mesh, int nVB ) {
+		internal static Dictionary<string, List<XbCollTri>> _CollByFace( XbMesh Mesh, int nVB ) {
 			if( _CollByFaceMesh != Mesh ) {
 				_CollByFaceMesh = Mesh;
 				_CollByFaceVB = new Dictionary<int, Dictionary<string, List<XbCollTri>>>();

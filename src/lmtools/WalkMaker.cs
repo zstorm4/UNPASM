@@ -194,7 +194,7 @@ namespace Unpasm {
 				}
 			}
 			}
-			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0;
+			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0, nFill = 0, nNoFill = 0;
 			// the lines...
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
@@ -422,6 +422,13 @@ namespace Unpasm {
 				if( L.Count == 0 ) { nEmpty++; continue; }
 				var Src = L.GroupBy( d => From[d].Seg + "." + From[d].Mtl ).OrderByDescending( g => g.Count() ).First().Key;
 				if( L.All( d => Bare.Contains( d ) ) ) BareKinds.Add( Out.Count( z => z.StartsWith( "#! walk kind " ) ) );
+				// (a UV set the shader has no use for is in some volumes' buffers and 0 in the others', and pasm compares it all the same as it merges corners: where the art
+				// has the first set there again, as it nearly always has, the line says so)
+				string sSet = ""; if( (_Flags( m ) & 1) == 0 && m.LayersUsed > 1 ) {
+					int nSame = 0, nElse = 0;
+					foreach( Tri d in L ) { Tri h = From[d]; if( h == d ) continue; for( int k = 0; k < 3; k++ ) { ApeVert y = Now( d, h, k ), o = d.V[k]; if( y == null ) continue; for( int z = 1; z < Math.Min( 4, (int)m.LayersUsed ); z++ ) if( y.U[z] == 0 && y.V[z] == 0 && (y.U[0] != 0 || y.V[0] != 0) ) { if( o.U[z] == o.U[0] && o.V[z] == o.V[0] ) nSame++; else nElse++; } } }
+					if( nSame > nElse ) sSet = " u"; nFill += nSame > nElse ? nSame : 0; nNoFill += nSame > nElse ? nElse : nSame;
+				}
 				// (what it collides with is read from the master, but of a kind that left no trace there only the art tells; so of one the art lets collide with nothing)
 				ApeCommands cA = m.Commands, cM = f.Segments[int.Parse( Src.Split( '.' )[0] )].Materials[int.Parse( Src.Split( '.' )[1] )].Commands; string sColl = "";
 				if( cA.NoColl != cM.NoColl || cA.CollID != cM.CollID || cA.CollMask != cM.CollMask || cA.ReactType != cM.ReactType || cA.SurfaceType != cM.SurfaceType ) {
@@ -429,7 +436,7 @@ namespace Unpasm {
 					string sC = string.Format( "c{0}/{1}/{2}/{3}/{4}", cA.NoColl, cA.CollID, cA.CollMask, cA.ReactType, cA.SurfaceType );
 					if( bBare ) sColl = " " + sC; if( s_bSay ) Say.AppendFormat( "  collision: {0} {1} flags {2:x}, {3} triangles: the art {4}, the master c{5}/{6}/{7}/{8}/{9}{10}\n", Src, L[0].Tex, _Flags( m ), L.Count, sC, cM.NoColl, cM.CollID, cM.CollMask, cM.ReactType, cM.SurfaceType, bBare ? ", the art's taken" : "" );
 				}
-				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) + sColl );
+				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) + sColl + sSet );
 				var S = new StringBuilder( "#! walk tris" );
 				for( int i = 0; i < L.Count; ) {
 					string s = Item[L[i]]; int n = 1;
@@ -504,8 +511,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own; {27} undrawn ones not retail's, {28} of its own there, {29} normals turned; {30} by the art's normals, {31} by the cuts'", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count, nTheirs, nSwap, nFlip, nNorm, nCutN );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own; {27} undrawn ones not retail's, {28} of its own there, {29} normals turned; {30} by the art's normals, {31} by the cuts'; UV sets filled at {32} corners, wrong at {33}", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count, nTheirs, nSwap, nFlip, nNorm, nCutN, nFill, nNoFill );
 			nOwnTris = nOwn;
 			return Out;
 		}

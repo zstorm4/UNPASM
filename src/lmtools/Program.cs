@@ -151,6 +151,7 @@ namespace Unpasm {
 				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "clipattr":	return ClipAttr.Run( asArgs );
 				case "clipalpha":	return ClipAlpha.Run( asArgs );
+				case "clipweld":	return ClipWeld.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );

@@ -5,8 +5,9 @@
 // counts or averages before the cut (basis vectors, edge links, the volumes' keys, the order the pieces come in) needs the triangles whole.
 // Lines of a data file say which pieces were one triangle and in which order the triangles stood; every position, normal, texture
 // coordinate and colour is still the master's: a triangle's corners are corners of its pieces.
-//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1> [order] [c<no collision>/<id>/<mask>/<react>/<surface>]   a kind (one material of pasm's kong segment), made like that material
+//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1> [order] [c<no collision>/<id>/<mask>/<react>/<surface>] [u]   a kind (one material of pasm's kong segment), made like that material
 //   #! walk tris <item> ...                                            its triangles in order
+// (u: a UV set after the first that the master has as 0, 0 is the first again.)
 // An item is <segment>.<material>.<triangle><start>[+n]: a triangle of the decompiled world (n of them one after another), its corners from
 // a = 0, b = 1, c = 2, or the back of it, corners turned and normals negated: x = 0 2 1, y = 2 1 0, z = 1 0 2; or P<v>,<v>,<v>: a triangle
 // pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
@@ -65,7 +66,7 @@ namespace Unpasm {
 			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
 				string[] r = p.Split( ':', '=' ); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].A = float.Parse( r[2], CultureInfo.InvariantCulture );
 			}
-			var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
+			var Fill = new List<ApeMaterial>(); var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
 				if( a[0] == "alpha" || a[0] == "rgb" ) continue;
@@ -84,11 +85,12 @@ namespace Unpasm {
 					uint nFlags = uint.Parse( a[2], NumberStyles.HexNumber );
 					m.Flags = nFlags; m.Commands.Flags = (byte)nFlags;
 					foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.TwoSided = (byte)(a[3] == "1" ? 1 : 0); l.Commands.Flags = (byte)nFlags; l.Texnames[Decompile.LIGHTMAP_SLOT] = ""; }
+					if( a.Skip( 4 ).Contains( "u" ) ) Fill.Add( m );
 					foreach( string z in a.Skip( 4 ).Where( x => x[0] == 'c' ) ) {
 						string[] h = z.Substring( 1 ).Split( '/' ); m.Commands.NoColl = byte.Parse( h[0] ); m.Commands.CollID = byte.Parse( h[1] ); m.Commands.CollMask = ushort.Parse( h[2] ); m.Commands.ReactType = ushort.Parse( h[3] ); m.Commands.SurfaceType = ushort.Parse( h[4] );
 						foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.Commands.NoColl = m.Commands.NoColl; l.Commands.CollID = m.Commands.CollID; l.Commands.CollMask = m.Commands.CollMask; l.Commands.ReactType = m.Commands.ReactType; l.Commands.SurfaceType = m.Commands.SurfaceType; }
 					}
-					if( a.Length > 4 && a[4][0] != 'c' ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
+					if( a.Length > 4 && a[4][0] != 'c' && a[4] != "u" ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
 					// (two kinds of the art's that compile alike stay two only by a name of their own in a texture slot nothing reads)
 					if( !Keys.Add( KindOrder.FullKey( m ) + "|" + nFlags ) && m.Layers.Count > 0 ) { m.Layers[0].Texnames[ApeLayer.TEXTURE_MAX - 1] = "walk" + One.Materials.Count; nNamed++; }
 					m.FirstIndex = (uint)One.Indices.Count; m.NumIndices = 0;
@@ -128,6 +130,7 @@ namespace Unpasm {
 					m.NumIndices += (uint)nRun * 3; nWhole += nRun;
 				}
 			}
+			foreach( ApeMaterial k in Fill ) for( uint i = k.FirstIndex; i < k.FirstIndex + k.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)i]]; for( int z = 1; z < Math.Min( 4, (int)k.LayersUsed ); z++ ) if( v.U[z] == 0 && v.V[z] == 0 ) { v.U[z] = v.U[0]; v.V[z] = v.V[0]; } }
 			// (a vertex no triangle uses is left out)
 			var New = new Dictionary<uint, uint>(); var V = new List<ApeVert>();
 			for( int i = 0; i < One.Indices.Count; i++ ) {

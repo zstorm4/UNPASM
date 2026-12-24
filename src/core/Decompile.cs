@@ -2030,6 +2030,7 @@ namespace Unpasm {
 			// (SegMtlCollLod: a segment's collision is made of one LOD.  Where just one LOD draws every collision triangle the segment has, a
 			// triangle other LODs draw too is that LOD's: grdggltchmp segment 2, all of LOD 2's; the two triangles of a small material in
 			// every LOD stand before LOD 2's 34 in one packet, and stood for no material; --nosegmtlcolllod)
+			bool bCollLod = false;		// (some triangle stands for a material by it)
 			if( SegMtlCollLod && SegMtlOrderLOD ) {
 				// (by the compiled lists: a vertex two LODs draw is one LOD's in VertMap)
 				for( int u = 0; u < nCount; u++ ) foreach( XbCluster c in Mesh.Materials[UnitMtl[U[u]]].Clusters.Where( q => q.Seg == s && q.LOD == U[u].LODIndex ) ) foreach( int[] f in Mesh.Triangles( c ) ) {
@@ -2047,7 +2048,7 @@ namespace Unpasm {
 					foreach( var kv in TriUnits ) {
 						if( kv.Value.Count < 2 ) continue;
 						List<int> Of = kv.Value.Where( u => U[u].LODIndex == Lods[0] ).ToList();
-						if( Of.Count == 1 ) TriUnit[kv.Key] = Of[0];
+						if( Of.Count == 1 ) { TriUnit[kv.Key] = Of[0]; bCollLod = true; }
 					}
 				}
 			}
@@ -2102,8 +2103,8 @@ namespace Unpasm {
 				// and the translucent ones last, whatever their LODs: grdrrata_00's segment 0, an *order 1 material at LODs 0 and 1 first)
 				Func<int, bool> LodHeld = u => bLod && Left.Any( o => LodBefore( o, u ) );
 				int nHead = Left.First( o => !LodHeld( o ) );
-				// (nTry 1, SegMtlCollLod: none can follow, as the one that stands first waits for one that brings no vertex in: such a one now)
-				for( int nTry = 0; nTry < (SegMtlCollLod ? 2 : 1) && nPick < 0; nTry++ )
+				// (nTry 1, only where SegMtlCollLod gave a triangle to a material: none can follow, as the one that stands first waits for one that brings no vertex in: such a one now)
+				for( int nTry = 0; nTry < (bCollLod ? 2 : 1) && nPick < 0; nTry++ )
 				foreach( int u in Left ) {
 					if( LodHeld( u ) ) continue;
 					List<long> Own = Verts[u].Where( v => !In.Contains( v ) ).ToList();

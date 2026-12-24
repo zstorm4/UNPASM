@@ -146,6 +146,7 @@ namespace Unpasm {
 				case "packseq":	return PackSeq.Run( asArgs );
 				case "walkjoin":	return WalkJoin.Run( asArgs );
 				case "onelayer":	return OneLayer.Run( asArgs );
+				case "vertdiff":	return VertDiff.Run( asArgs );
 				case "matdump":	return MatDump.Run( asArgs );
 				case "walkfix":	return WalkLists.Fix( asArgs );
 				case "walklists":	return WalkLists.Run( asArgs );

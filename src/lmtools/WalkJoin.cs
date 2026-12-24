@@ -24,7 +24,7 @@ namespace Unpasm {
 	static class WalkJoin {
 		class One {
 			public KindOrder.ListIn L; public Dictionary<int, List<int[]>> Of = new Dictionary<int, List<int[]>>(); public ListRun Run; public List<int[]> T; public int nList, nLo; public Dictionary<ulong, int> Face = new Dictionary<ulong, int>();
-			public int Cost;
+			public int Cost; public Dictionary<int, List<int>> FromOf = new Dictionary<int, List<int>>();
 		}
 		static ulong _K( int[] f ) { int k = f[0] <= f[1] && f[0] <= f[2] ? 0 : f[1] <= f[2] ? 1 : 2; return ((ulong)(uint)f[k] << 42) | ((ulong)(uint)f[(k + 1) % 3] << 21) | (uint)f[(k + 2) % 3]; }
 
@@ -90,7 +90,7 @@ namespace Unpasm {
 					var o = new One { L = L, nList = L.C.ListTriCount, nLo = KindOrder.LoOf( L ) }; ushort[] anIB = L.Mesh.IBs[L.C.IB]; List<int[]> In = KindOrder.CornersOf( L, L.In );
 					o.T = L.C.Strips.Select( s => Enumerable.Range( s.Start, s.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList(); for( int k = 0; k < o.nList; k++ ) o.Face[_K( L.Want[k] )] = k;
 					for( int k = 0; k < L.In.Count; k++ ) {
-						int[] x = Whence[L.FromM[k].M][L.From[k]]; List<int[]> h; if( !o.Of.TryGetValue( x[1], out h ) ) o.Of[x[1]] = h = new List<int[]>();
+						int[] x = Whence[L.FromM[k].M][L.From[k]]; List<int[]> h; if( !o.Of.TryGetValue( x[1], out h ) ) { o.Of[x[1]] = h = new List<int[]>(); o.FromOf[x[1]] = new List<int>(); } o.FromOf[x[1]].Add( L.From[k] );
 						if( x[3] == 1 ) { h.Add( In[k] ); Turn[x[1]] = Array.IndexOf( L.In[k], In[k][0] ); } else h.Add( L.In[k] );
 					}
 					o.Run = ListRun.Fresh( L.Want.ToArray(), o.nList, o.T ); Lists.Add( o );
@@ -99,7 +99,7 @@ namespace Unpasm {
 				Func<One, List<int>, int> Ask = ( o, O ) => _Cost( o, O.Where( o.Of.ContainsKey ).SelectMany( x => o.Of[x] ).ToList() );
 				var Cur = Slots.ToList(); foreach( One o in Lists ) o.Cost = Ask( o, Cur ); int nCur = Lists.Sum( o => o.Cost );
 				Console.WriteLine( "{0} kind {1}: {2} lists, {3} items in them, {4} not the designers'; cost {5}: {6}", sWorld, nKind, Lists.Count, Slots.Length, Free.Count, nCur, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ) );
-				if( Free.Count == 0 || nCur == 0 ) return 0;
+				int nWalk = int.Parse( Opt( "-sums" ) ?? "0" ); if( Free.Count == 0 || (nCur == 0 && nWalk == 0) ) return 0;
 				// (-links: what the lists say for certain of one item before another: a face that alone can bring a vertex in stands before every face with a
 				// later one, and a collision packet has its faces in their order.  The order now, moved no more than those ask)
 				Dictionary<int, HashSet<int>> After = null, Before = null;
@@ -122,7 +122,8 @@ namespace Unpasm {
 					while( Left.Count > 0 ) { int x = Left.FindIndex( y => In[y] == 0 ); if( x < 0 ) { nBroken++; x = Enumerable.Range( 0, Left.Count ).OrderBy( y => In[Left[y]] ).ThenBy( y => y ).First(); } int a = Left[x]; Left.RemoveAt( x ); O.Add( a ); foreach( int b in After[a] ) if( Left.Contains( b ) ) In[b]--; }
 					int nWas = nCur; foreach( One o in Lists ) o.Cost = Ask( o, O ); int nThen = Lists.Sum( o => o.Cost );
 					Console.WriteLine( "  {0} links, {1} against each other; the order they ask for: cost {2} (was {3}): {4}", nHard, nBroken, nThen, nWas, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ) );
-					Cur = O; nCur = nThen; Before = Slots.ToDictionary( x => x, x => new HashSet<int>() ); foreach( var kv in After ) foreach( int b in kv.Value ) Before[b].Add( kv.Key );
+					if( nWas > 0 ) { Cur = O; nCur = nThen; } else foreach( One o in Lists ) o.Cost = 0;		// (an order that is right already is left as it is)
+					Before = Slots.ToDictionary( x => x, x => new HashSet<int>() ); foreach( var kv in After ) foreach( int b in kv.Value ) Before[b].Add( kv.Key );
 				}
 				// (where a run may stand among the others, by the links)
 				Action<List<int>, int[], int[]> Bounds = ( Rest, Run, an ) => { an[0] = 0; an[1] = Rest.Count; if( After == null ) return; var A = new HashSet<int>( Run.SelectMany( x => Before[x] ) ); var B = new HashSet<int>( Run.SelectMany( x => After[x] ) ); for( int k = 0; k < Rest.Count; k++ ) { if( A.Contains( Rest[k] ) ) an[0] = k + 1; if( an[1] == Rest.Count && B.Contains( Rest[k] ) ) an[1] = k; } };
@@ -160,6 +161,28 @@ namespace Unpasm {
 					var Hit = Run.SelectMany( x => In0[x] ).Distinct().ToList(); int[] an = Hit.Select( o => Ask( o, O ) ).ToArray(); int nNow = nCur + an.Sum() - Hit.Sum( o => o.Cost );
 					if( nNow > nCur && Rnd.NextDouble() >= Math.Exp( (nCur - nNow) / fHeat ) ) continue;
 					Cur = O; for( int k = 0; k < Hit.Count; k++ ) Hit[k].Cost = an[k]; nCur = nNow; if( nCur < nBest ) { nBest = nCur; Best = new List<int>( Cur ); }
+				}
+				// (-sums: the materials' average positions, every corner added in the source's order in single floats: among the orders all the lists allow)
+				if( nWalk > 0 && nBest == 0 ) {
+					var Mats = Lists.GroupBy( o => o.L.M ).Where( g => g.First().L.Mesh.Materials[g.Key.Compiled].Clusters.Count == g.Count() ).ToList(); Console.WriteLine( "  {0} compiled materials all in these lists", Mats.Count );
+					var Faces = Mats.Select( g => g.SelectMany( o => o.Of.SelectMany( x => x.Value.Select( ( t, n ) => new { Item = x.Key, At = o.FromOf[x.Key][n], P = t.Select( i => o.L.Mesh.GetVertex( o.L.C.VB, i ).Pos ).ToArray() } ) ) ).GroupBy( x => x.Item ).ToDictionary( x => x.Key, x => x.OrderBy( y => y.At ).SelectMany( y => y.P ).ToArray() ) ).ToList();
+					Func<float, float, int> Steps = ( a, b ) => Math.Abs( BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ) - BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 ) );
+					Func<int, List<int>, int> OffOf = ( m, O ) => { float x = 0, y = 0, z = 0; int n = 0; foreach( int i in O ) { Vec3[] v; if( !Faces[m].TryGetValue( i, out v ) ) continue; foreach( Vec3 q in v ) { x = (float)(x + q.X); y = (float)(y + q.Y); z = (float)(z + q.Z); n++; } } float fN = (float)(1f / (float)n); Vec3 w3 = Mats[m].First().L.Mesh.Materials[Mats[m].Key.Compiled].AveragePos; return Steps( (float)(x * fN), w3.X ) + Steps( (float)(y * fN), w3.Y ) + Steps( (float)(z * fN), w3.Z ); };
+					Func<List<int>, int[]> Off = O => Enumerable.Range( 0, Mats.Count ).Select( m => OffOf( m, O ) ).ToArray();
+					Cur = new List<int>( Best ); int[] anOff = Off( Cur ); int nLow = anOff.Sum(), nNowOff = nLow; Console.WriteLine( "  averages off by {0} steps: {1}", nLow, string.Join( " ", Enumerable.Range( 0, Mats.Count ).Select( m => KindOrder.KeyOf( Mats[m].First().L ) + ":" + anOff[m] ) ) );
+					for( int m = 0; m < Mats.Count; m++ ) { var Seq = Cur.Where( Faces[m].ContainsKey ).SelectMany( i => Faces[m][i] ).ToList(); Vec3 w3 = Mats[m].First().L.Mesh.Materials[Mats[m].Key.Compiled].AveragePos; XbMaterial Xm = Mats[m].First().L.Mesh.Materials[Mats[m].Key.Compiled]; Console.WriteLine( "    {0}: {1} corners of {2}, about {3:F3} {4:F3} {5:F3}, stored {6}; seg {7}", KindOrder.KeyOf( Mats[m].First().L ), Seq.Count, 3 * Mats[m].Sum( o => o.L.Want.Count ), Seq.Average( v => v.X ), Seq.Average( v => v.Y ), Seq.Average( v => v.Z ), w3, string.Join( ",", Xm.Clusters.Select( c => c.ListTriCount + "+" + c.Strips.Count ) ) ); }
+					// (a sum off by far has pieces in it that no list shows, too thin to be drawn: its volume keeps the order it has, as every one right now does)
+					var Hold = Enumerable.Range( 0, Mats.Count ).Where( m => anOff[m] == 0 || anOff[m] > 1000 ).ToList(); foreach( int m in Hold ) anOff[m] = 0; nLow = nNowOff = anOff.Sum();
+					var Still = Lists.Where( o => !Mats.Where( ( g, m ) => !Hold.Contains( m ) ).Any( g => g.Contains( o ) ) ).ToList(); var Moves = Slots.Where( i => In0[i].Any( o => !Still.Contains( o ) ) ).ToArray();
+					var Seq0 = Still.ToDictionary( o => o, o => Cur.Where( o.Of.ContainsKey ).ToList() ); Console.WriteLine( "  {0} averages to mend, off by {1} steps, {2} items in them", Mats.Count - Hold.Count, nLow, Moves.Length );
+					long nHeld = 0; int nTry = 0;
+					for( ; nTry < nWalk && nLow > 0; nTry++ ) {
+						int nItem = Moves[Rnd.Next( Moves.Length )], a = Cur.IndexOf( nItem ), nLen = 1 + (Rnd.Next( 3 ) == 0 ? Rnd.Next( 4 ) : 0); if( a + nLen > Cur.Count ) continue;
+						int[] Run = Cur.GetRange( a, nLen ).ToArray(); var O = new List<int>( Cur ); O.RemoveRange( a, nLen ); int[] anB = new int[2]; Bounds( O, Run, anB ); if( anB[1] < anB[0] ) continue; int b = anB[0] + Rnd.Next( anB[1] - anB[0] + 1 ); if( b == a ) continue; O.InsertRange( b, Run );
+						if( Run.SelectMany( x => In0[x] ).Distinct().Any( o => Still.Contains( o ) ? !O.Where( o.Of.ContainsKey ).SequenceEqual( Seq0[o] ) : Ask( o, O ) != 0 ) ) continue;
+						nHeld++; int n = Off( O ).Where( ( q, m ) => !Hold.Contains( m ) ).Sum(); if( n > nNowOff + (Rnd.Next( 20 ) == 0 ? 12 : 3) ) continue; Cur = O; nNowOff = n; if( n < nLow ) { nLow = n; Best = new List<int>( O ); }
+					}
+					Console.WriteLine( "  {0} orders tried, {1} right in every list; averages now off by {2} steps", nTry, nHeld, nLow );
 				}
 				foreach( One o in Lists ) o.Cost = Ask( o, Best );
 				Console.WriteLine( "  cost {0}: {1}; right: {2} of {3} lists", nBest, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ), Lists.Count( o => KindOrder.Right( o.L, Best.Where( o.Of.ContainsKey ).SelectMany( x => o.Of[x] ).ToList() ) ), Lists.Count );

@@ -89,6 +89,7 @@ namespace Unpasm {
 			public List<int[]> ListFaces { get { return L.Want.Take( L.C.ListTriCount ).ToList(); } }
 			public List<int[]> StripFaces { get { return L.Want.Skip( L.C.ListTriCount ).ToList(); } }
 		}
+		static bool s_bSay;
 		static long s_nBare = 300000;
 		static LJ s_Open; static Dictionary<string, int[]> s_Info;
 
@@ -325,7 +326,15 @@ namespace Unpasm {
 				var Gs = Enumerable.Range( 0, n ).GroupBy( i => Root( i ) ).ToList();
 				if( Gs.Count == 1 ) { Out.Add( c ); continue; }
 				double[] o = Off[c];
-				foreach( var g in Gs ) { RChart d = new RChart { Tris = g.Select( i => c.Tris[i] ).ToList() }; _Box( x, d, o[0], o[1], fLumel, W, H ); Off[d] = o; Out.Add( d ); }
+				// (boxes that lie over each other are one chart: a needle's edge can match none within the hundredth and be linked all the same)
+				var Bs = Gs.Select( g => { RChart d = new RChart { Tris = g.Select( i => c.Tris[i] ).ToList() }; _Box( x, d, o[0], o[1], fLumel, W, H ); return d; } ).ToList();
+				for( bool bAny = true; bAny; ) {
+					bAny = false;
+					for( int i = 0; i < Bs.Count && !bAny; i++ ) for( int j = 0; j < i && !bAny; j++ ) if( Bs[i].U < Bs[j].U + Bs[j].W && Bs[j].U < Bs[i].U + Bs[i].W && Bs[i].V < Bs[j].V + Bs[j].H && Bs[j].V < Bs[i].V + Bs[i].H ) { Bs[j].Tris.AddRange( Bs[i].Tris ); _Box( x, Bs[j], o[0], o[1], fLumel, W, H ); Bs.RemoveAt( i ); bAny = true; }
+				}
+				if( Bs.Count == 1 ) { Out.Add( c ); continue; }
+				if( s_bSay ) Console.WriteLine( "    parted: chart at {0},{1} {2}x{3}: {4}", c.U, c.V, c.W, c.H, string.Join( " | ", Gs.Select( g => { RChart d = new RChart { Tris = g.Select( i => c.Tris[i] ).ToList() }; _Box( x, d, o[0], o[1], fLumel, W, H ); return d.U + "," + d.V + " " + d.W + "x" + d.H + ": " + string.Join( " ", d.Tris.Take( 8 ).Select( i => x.T[i].Mtl + ":" + x.T[i].Index + (d.Tris.Count < 3 ? "(" + string.Join( ",", x.T[i].P.Select( v => v.ToString( "0.###" ) ) ) + ")" : "") ) ); } ) ) );
+				foreach( RChart d in Bs ) { d.Tris.Sort(); Off[d] = o; Out.Add( d ); }
 			}
 			return Out;
 		}
@@ -348,7 +357,10 @@ namespace Unpasm {
 		}
 		class Tally { public int Forced, Moved, Mats, BackForced, Mixed; }
 
+		static long s_nTries, s_nStuck;
 		static bool _Try( LJ a, List<int> PNew, int nTurnAt = -1, int nTurn = 0 ) {
+			s_nTries++;
+			if( s_bSay && s_nTries % 2000 == 0 ) Console.WriteLine( "      {0} orders asked: {1} of {2} triangles, strip {3}, right {4}", s_nTries, a.Key, a.K.Count, a.Strip, a.Right );
 			var P = PNew.Select( p => (int[])a.P[p].Clone() ).ToList(); var K = PNew.Select( p => a.K[p] ).ToList();
 			if( nTurnAt >= 0 && nTurn > 0 ) { int[] t = P[nTurnAt]; P[nTurnAt] = new[] { t[nTurn], t[(nTurn + 1) % 3], t[(nTurn + 2) % 3] }; }
 			if( !a.Strip && a.Right ) return false;
@@ -378,7 +390,7 @@ namespace Unpasm {
 				var Before = new List<Tuple<int, int>>();		// (first before second, asked for by the backs)
 				int nBest = int.MaxValue; List<int> MBest = null; Page PgBest = null; int nBestF = 0, nBestB = 0; bool bWish = true;
 				for( int nRound = 0; nRound < 400; nRound++ ) {
-					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0; bool bAgain = false;
+					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0, nMoves = 0; bool bAgain = false;
 					int[] anAt = new int[Chains.Count]; bool[] abIn = new bool[Tris];
 					var InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++;
 					var Need = new Dictionary<int, List<int>>(); foreach( var b in Before.Concat( Wish ) ) { List<int> l; if( !Need.TryGetValue( b.Item2, out l ) ) Need[b.Item2] = l = new List<int>(); l.Add( b.Item1 ); }
@@ -398,8 +410,9 @@ namespace Unpasm {
 						if( nPick < 0 ) foreach( int n in Free ) if( Now.Fits( _Chart( n, false ) ) ) { nPick = n; Now.Lay( _Chart( n, false ) ); break; }
 						if( nPick < 0 ) {
 							// (none begins a chart that fits: which would, of this material's)
+							if( s_bSay && ++s_nStuck % 200 == 0 ) Console.WriteLine( "      stuck {0} times: {1}.{2} at {3} of {4}, round {5}, {6} moves", s_nStuck, Vol, Mtl, Mt.Count, Tris, nRound, Y.Moved );
 							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
-							if( !Two && _MoveUp( Fit, Now, abIn ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
+							if( !Two && ++nMoves <= 4 * Tris && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
 							// (left: the chart laid as retail has it, its triangle out of place)
 							nForced++;
 							if( Say ) Console.WriteLine( "    {0}.{1} {2}: triangle {3} of {4}: next {5} begin charts that do not fit; {6}", Vol, Mtl, x.F.Segments[Seg].Materials[Mtl].Layers[0].Texnames[0], Mt.Count, Tris, string.Join( ",", Free ), Fit.Count == 0 ? "none of this material's does" : "wanted " + string.Join( " or ", Fit.Take( 4 ).Select( g => string.Join( ",", g.Take( 4 ) ) ) ) );
@@ -429,7 +442,7 @@ namespace Unpasm {
 				M = MBest; End = PgBest; Forced = nBestF; BackForced = nBestB;
 				return bWish && M != null;
 			}
-			bool _MoveUp( List<IGrouping<RChart, int>> Fit, Page Now, bool[] abIn ) {
+			bool _MoveUp( List<IGrouping<RChart, int>> Fit, Page Now, bool[] abIn, Dictionary<int, List<int>> Need ) {
 				foreach( var g in Fit ) foreach( int n in g ) foreach( LJ a in Mine ) {
 					var Idx = a.K.Select( k => a.T[k] - First ).ToList(); int p = Idx.IndexOf( n ), q = 0; if( p < 0 ) continue;
 					while( q < p && !(Idx[q] >= 0 && Idx[q] < Tris && !abIn[Idx[q]]) ) q++;
@@ -438,7 +451,7 @@ namespace Unpasm {
 					var Up = Enumerable.Range( 0, a.K.Count ).ToList(); Up.RemoveAt( p ); Up.Insert( q, p );
 					for( int r = 0; r < 3; r++ ) if( _Try( a, Up, q, r ) ) return true;
 					var Bad = new List<int>(); var Ok = new List<int>();
-					for( int z = q; z < p; z++ ) { RChart c = _Chart( Idx[z], false ); if( c != null && !Now.Begun.Contains( c ) && c != g.Key ) Bad.Add( z ); else Ok.Add( z ); }
+					for( int z = q; z < p; z++ ) { RChart c = _Chart( Idx[z], false ); List<int> nd; if( (c != null && !Now.Begun.Contains( c ) && c != g.Key) || (Need.TryGetValue( Idx[z], out nd ) && nd.Any( w => !abIn[w] )) ) Bad.Add( z ); else Ok.Add( z ); }
 					if( _Try( a, Enumerable.Range( 0, q ).Concat( Ok ).Concat( new[] { p } ).Concat( Bad ).Concat( Enumerable.Range( p + 1, a.K.Count - p - 1 ) ).ToList() ) ) return true;
 				}
 				return false;
@@ -456,6 +469,20 @@ namespace Unpasm {
 		class Links {
 			World x; public int[][] To; int[][] Ei, Ej;		// (each triangle's sharers either way; its own edge and theirs, as the scan from it names them)
 			int[] Pos, Order, Found; int[][] E;
+			// (a needle has two corners within the hundredth of each other: which edge a sharer finds, and whether it finds one, hangs on the corner
+			// each of the two begins with)
+			bool[] Needle; public int[] Turn;
+			bool _Match( int i, int j, out int nEi, out int nEj ) {
+				const double EPS = 0.01; float[] p = x.T[i].P, r = x.T[j].P; int m = 0, a0 = 0, a1 = 0, b0 = 0, b1 = 0; nEi = nEj = 0;
+				for( int c = 0; c < 3 && m < 2; c++ ) for( int d = 0; d < 3; d++ ) {
+					int a = (Turn[i] + c) % 3, b = (Turn[j] + d) % 3;
+					if( Math.Abs( (double)p[3 * a] - r[3 * b] ) < EPS && Math.Abs( (double)p[3 * a + 1] - r[3 * b + 1] ) < EPS && Math.Abs( (double)p[3 * a + 2] - r[3 * b + 2] ) < EPS ) { if( m == 0 ) { a0 = c; b0 = d; } else { a1 = c; b1 = d; } m++; break; }
+				}
+				if( m != 2 ) return false;
+				// (pasm's names, two times one corner the third edge, put back on the corners as the source has them)
+				Func<int, int, int, int> Edge = ( u, v, t ) => { int e = u + v == 1 ? 0 : u + v == 3 ? 1 : 2; return (e + t) % 3; };
+				nEi = Edge( a0, a1, Turn[i] ); nEj = Edge( b0, b1, Turn[j] ); return true;
+			}
 			public Links( World w ) {
 				x = w; var T = x.T; int n = T.Count; const double EPS = 0.01;
 				Func<float, long> Cell = v => (long)Math.Floor( v / EPS );
@@ -470,6 +497,8 @@ namespace Unpasm {
 					}
 					Rad[i] = IntelSse.Rcp( IntelSse.Rsqrt( (float)((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]) ) );
 				}
+				Turn = new int[n]; Needle = new bool[n];
+				for( int i = 0; i < n; i++ ) for( int a = 0; a < 3; a++ ) { int b = (a + 1) % 3; if( Enumerable.Range( 0, 3 ).All( k => Math.Abs( T[i].P[3 * a + k] - T[i].P[3 * b + k] ) < 0.021 ) ) Needle[i] = true; }
 				To = new int[n][]; Ei = new int[n][]; Ej = new int[n][];
 				Func<int, int, int> EdgeOf = ( a, b ) => a + b == 1 ? 0 : a + b == 3 ? 1 : 2;
 				for( int i = 0; i < n; i++ ) {
@@ -484,7 +513,7 @@ namespace Unpasm {
 						if( bApart ) continue;
 						int[] ci = new int[2], cj = new int[2]; int m = 0;
 						for( int a = 0; a < 3 && m < 2; a++ ) for( int b = 0; b < 3; b++ ) if( Math.Abs( (double)T[i].P[3 * a] - T[j].P[3 * b] ) < EPS && Math.Abs( (double)T[i].P[3 * a + 1] - T[j].P[3 * b + 1] ) < EPS && Math.Abs( (double)T[i].P[3 * a + 2] - T[j].P[3 * b + 2] ) < EPS ) { ci[m] = a; cj[m] = b; m++; break; }
-						if( m != 2 ) continue;
+						if( m != 2 && !((Needle[i] || Needle[j]) && m > 0) ) continue;
 						t.Add( j ); ei.Add( EdgeOf( ci[0], ci[1] ) ); ej.Add( EdgeOf( cj[0], cj[1] ) );
 					}
 					To[i] = t.ToArray(); Ei[i] = ei.ToArray(); Ej[i] = ej.ToArray();
@@ -493,8 +522,18 @@ namespace Unpasm {
 			}
 			public void Put( Mat m ) {
 				for( int k = 0; k < m.Tris; k++ ) for( int b = 0; b < (m.Two ? 2 : 1); b++ ) { int i = m.First + m.M[k] + b * m.Tris, p = m.First + k + b * m.Tris; Pos[i] = p; Order[p] = i; }
+				if( !m.Two ) foreach( LJ a in m.Mine ) for( int p = 0; p < a.K.Count; p++ ) { int i = a.T[a.K[p]]; if( i >= m.First && i < m.First + m.Tris ) Turn[i] = Math.Max( 0, Array.IndexOf( a.L.In[a.K[p]], a.P[p][0] ) ); }
 			}
 			public int At( int i ) { return Pos[i]; }
+			// (lab: the links as they stand against LightPack's own of the source as written)
+			public void Check( int nVol, ApeFile f ) {
+				Off( nVol, new Dictionary<int, RChart>(), null ); var T2 = LightPack.Triangles( f ); int[][] E2 = LightPack.Neighbours( T2 ); int nSay = 0;
+				for( int p = 0; p < T2.Count; p++ ) {
+					int i = Order[p]; if( x.T[i].Vol != nVol ) continue;
+					for( int e = 0; e < 3; e++ ) { int a = E[i][(e + Turn[i]) % 3], b = E2[p][e]; if( b >= 0 ) b = Order[b]; if( a != b && nSay++ < 12 ) Console.WriteLine( "      link {0}:{1} needle {2} turn {3} edge {4}: {5} here, {6} written", x.T[i].Mtl, x.T[i].Index, Needle[i], Turn[i], e, a < 0 ? "none" : x.T[a].Vol + "." + x.T[a].Mtl + ":" + x.T[a].Index + " needle " + Needle[a] + " turn " + Turn[a], b < 0 ? "none" : x.T[b].Vol + "." + x.T[b].Mtl + ":" + x.T[b].Index + " needle " + Needle[b] + " known " + To[i].Contains( b ) + " found " + Found[i] + "," + Found[b] + " places " + p + "," + Pos[b] + " mine " + string.Join( " ", E[i].Select( z => z < 0 ? "-" : x.T[z].Vol + "." + x.T[z].Mtl + ":" + x.T[z].Index ) ) + " theirs " + string.Join( " ", E2[p].Select( z => z < 0 ? "-" : x.T[Order[z]].Vol + "." + x.T[Order[z]].Mtl + ":" + x.T[Order[z]].Index ) ) ); }
+				}
+				if( nSay > 0 ) Console.WriteLine( "      {0} links other than the written source's", nSay );
+			}
 			// (a material's triangles in another order, tried before its lists are asked)
 			public void PutAs( Mat m, List<int> M ) { var Was = m.M; m.M = M; Put( m ); m.M = Was; }
 			// (the triangles whose links can touch the volume's: its own, their sharers and those one further, in the world's order)
@@ -505,7 +544,7 @@ namespace Unpasm {
 				for( int i = 0; i < x.T.Count; i++ ) if( x.T[i].Vol == nVol ) { m_Mark[i] = 1; S.Add( i ); }
 				for( int r = 0; r < 3; r++ ) foreach( int i in S.ToList() ) foreach( int j in To[i] ) if( m_Mark[j] == 0 ) { m_Mark[j] = 1; S.Add( j ); }
 				// (whole materials change places only among themselves: the places marked are those of the volume's materials and the others' own)
-				m_Places = S.OrderBy( i => i ).ToList();
+				m_Places = S.Select( i => Pos[i] ).OrderBy( p => p ).ToList();
 			}
 			// The volume's triangles in charts that are not retail's; Bad gets them...
 			public int Off( int nVol, Dictionary<int, RChart> Of, List<int> Bad ) {
@@ -516,7 +555,7 @@ namespace Unpasm {
 					int i = Order[p]; if( Found[i] >= 3 ) continue;
 					int[] to = To[i]; L.Clear();
 					for( int q = 0; q < to.Length; q++ ) if( Pos[to[q]] > p && m_Mark[to[q]] != 0 ) { int z = L.Count; L.Add( q ); while( z > 0 && Pos[to[L[z - 1]]] > Pos[to[q]] ) { L[z] = L[z - 1]; z--; } L[z] = q; }
-					foreach( int q in L ) { if( Found[i] >= 3 ) break; E[i][Ei[i][q]] = to[q]; Found[i]++; E[to[q]][Ej[i][q]] = i; Found[to[q]]++; }
+					foreach( int q in L ) { if( Found[i] >= 3 ) break; int ei = Ei[i][q], ej = Ej[i][q]; if( (Needle[i] || Needle[to[q]]) && !_Match( i, to[q], out ei, out ej ) ) continue; E[i][ei] = to[q]; Found[i]++; E[to[q]][ej] = i; Found[to[q]]++; }
 				}
 				int nOff = 0; var Taken = new HashSet<int>(); var Todo = new Stack<int>(); var Set = new List<int>();
 				foreach( int p in m_Places ) {
@@ -617,11 +656,12 @@ namespace Unpasm {
 				foreach( int i in Firsts ) {
 					ApeMaterial am = x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]; int nTris = (int)am.NumIndices / 3; bool bTwo = am.Layers[0].TwoSided != 0;
 					Mat m = new Mat { x = x, Vol = nVol, Seg = x.T[i].Seg, Mtl = x.T[i].Mtl, First = i, Tris = nTris, Two = bTwo, Say = bSay, Of = Of, Begin = Pg, Y = Y, Mine = Lists.Where( a => a.T.Any( t => t >= i && t < i + nTris * (bTwo ? 2 : 1) ) ).ToList() };
-					m.Run(); m.Say = false; Pg = m.End; Ms.Add( m );
+					var Wt = System.Diagnostics.Stopwatch.StartNew(); long nT0 = s_nTries; int nMv0 = Y.Moved; m.Run(); if( bSay && Wt.ElapsedMilliseconds > 500 ) Console.WriteLine( "    {0}.{1} {2}: {3} triangles, {4:0.0} s, {5} orders asked, {6} moves, {7} forced", nVol, m.Mtl, am.Layers[0].Texnames[0], nTris, Wt.Elapsed.TotalSeconds, s_nTries - nT0, Y.Moved - nMv0, m.Forced ); m.Say = false; Pg = m.End; Ms.Add( m );
 				}
 				int nSteps = 0, nOff0; foreach( Mat m in Ms ) Lk.Put( m ); nOff0 = Lk.Off( nVol, Of, null );
 				int nOff = _Link( x, nVol, Ms, Lk, Of, bSay, ref nSteps );
 				foreach( Mat m in Ms ) { m.Write(); Y.Mats++; Y.Forced += m.Forced; Y.BackForced += m.BackForced; }
+				if( bSay ) Lk.Check( nVol, x.F );
 				if( nOff0 > 0 ) Console.WriteLine( "    triangles in charts not retail's: {0} -> {1} ({2} tried)", nOff0, nOff, nSteps );
 				Console.WriteLine( "{0} vol {1:00}: {2} charts, {3} materials: {4} charts out of place ({5} by backs), {6} moves inside lists, {7} lists over two materials out of order", sWorld, nVol, C.Count, Y.Mats, Y.Forced + Y.BackForced, Y.BackForced, Y.Moved, Y.Mixed );
 			}
@@ -635,6 +675,7 @@ namespace Unpasm {
 				string sWorld = asArgs[3]; XbWorld w = XbWorld.Read( M, M.Find( sWorld + ".wld" ) );
 				string sFile = Path.Combine( asArgs[2], sWorld + ".wld" );
 				World x = _Open( ApeFile.Read( File.ReadAllBytes( sFile ) ), Path.ChangeExtension( sFile, ".aid" ), M, w );
+				s_bSay = bAll;
 				if( Opt( "-bare" ) > 0 ) s_nBare = long.Parse( asArgs[Opt( "-bare" ) + 1] );
 				if( Opt( "-solve" ) > 0 ) {
 					_SolveAll( x, asArgs[Opt( "-solve" ) + 1], Opt( "-max" ) > 0 ? int.Parse( asArgs[Opt( "-max" ) + 1] ) : 300, Opt( "-min" ) > 0 ? int.Parse( asArgs[Opt( "-min" ) + 1] ) : 0, Opt( "-try" ) > 0 ? int.Parse( asArgs[Opt( "-try" ) + 1] ) : 0, Opt( "-vol" ) > 0 ? int.Parse( asArgs[Opt( "-vol" ) + 1] ) : -1, sWorld );

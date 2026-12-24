@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -114,7 +115,22 @@ namespace Unpasm {
 				for( int k = 0; k < Kinds.Count; k++ ) if( Kinds[k].Count > 0 && KindOf.Count < Mats.Count && Kinds[k].Count == Mats[KindOf.Count].NumIndices / 3 ) KindOf.Add( k ); else nOff++;
 				if( KindOf.Count != Mats.Count ) throw new Exception( string.Format( "{0}: the data file's kinds are not the world's materials ({1} of {2} found)", sWorld, KindOf.Count, Mats.Count ) );
 				// (-show <list>,...: each piece of a list: its number in the compiled list, the walk's item it comes from and how many pieces that has)
-				if( sShow != null ) { foreach( KindOrder.ListIn L in KindOrder.Lists( p, w ) ) if( sShow.Split( ',' ).Contains( KindOrder.KeyOf( L ) ) ) { Console.WriteLine( "{0}: {1}", KindOrder.KeyOf( L ), KindOrder.OrderLine( L, L.In )[0] ); var Left = Enumerable.Range( 0, L.Want.Count ).ToList(); for( int k = 0; k < L.In.Count; k++ ) { int n = Left.First( z => Decompile._RotKey( L.Want[z][0], L.Want[z][1], L.Want[z][2] ) == Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ) ); Left.Remove( n ); int[] x = Whence[L.FromM[k].M][L.From[k]]; Console.WriteLine( "  {0}: kind {1} item {2}{3}, {4} pieces: {5}", n, x[0], x[1], x[2] == 1 ? " back" : "", x[3], Kinds[KindOf[x[0]]][x[1]] ); } } return 0; }
+				if( sShow != null && sShow.StartsWith( "item" ) ) {
+					// (item<kind>.<item>,...: the triangles themselves and what they are cut into)
+					var Clip = new PasmClip( M.Read( e ) );
+					foreach( string z in sShow.Substring( 4 ).Split( ',' ) ) {
+						int[] q = z.Split( '.' ).Select( int.Parse ).ToArray(); ApeMaterial m = Mats[q[0]]; ApeSegment sg = f.Segments.First( y => y.Materials.Contains( m ) );
+						ApeVert[] v = Enumerable.Range( 0, 3 ).Select( c => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + q[1] * 3 + c]] ).ToArray(); bool bTwo = KindOrder.Both.Count > 0 && Whence.Any( y => y.Value.Any( n => n[0] == q[0] && n[2] == 1 ) );
+						Console.WriteLine( "{0}: {1}: {2}{3}", z, Kinds[KindOf[q[0]]][q[1]], string.Join( " ", v.Select( x => string.Format( CultureInfo.InvariantCulture, "({0:R} {1:R} {2:R})", x.Pos.X, x.Pos.Y, x.Pos.Z ) ) ), bTwo ? " two-sided" : "" );
+						for( int b = 0; b < (bTwo ? 2 : 1); b++ ) {
+							PasmClip.Vert[] t = v.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z, x.U[0], x.V[0], x.A } } ).ToArray(); Vec3 fn = PasmClip.FaceNormal( t );
+							if( b == 1 ) { t = new[] { t[1], t[0], t[2] }.Select( x => new PasmClip.Vert { P = x.P, A = x.A.Select( ( a, k ) => k < 3 ? -a : a ).ToArray() } ).ToArray(); fn = new Vec3( -fn.X, -fn.Y, -fn.Z ); }
+							foreach( PasmClip.Piece y in Clip.Clip( t, fn ) ) Console.WriteLine( "    {0} vol {1}: {2}", b == 0 ? "front" : "back", y.Vol, string.Join( " ", y.V.Select( x => string.Format( CultureInfo.InvariantCulture, "({0:F3} {1:F3} {2:F3})", x.P.X, x.P.Y, x.P.Z ) ) ) );
+						}
+					}
+					return 0;
+				}
+				if( sShow != null ) { foreach( KindOrder.ListIn L in KindOrder.Lists( p, w ) ) if( sShow.Split( ',' ).Contains( KindOrder.KeyOf( L ) ) ) { Console.WriteLine( "{0}: {1}", KindOrder.KeyOf( L ), KindOrder.OrderLine( L, L.In )[0] ); var Left = Enumerable.Range( 0, L.Want.Count ).ToList(); for( int k = 0; k < L.In.Count; k++ ) { int n = Left.First( z => Decompile._RotKey( L.Want[z][0], L.Want[z][1], L.Want[z][2] ) == Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ) ); Left.Remove( n ); int[] x = Whence[L.FromM[k].M][L.From[k]]; Console.WriteLine( "  {0}: kind {1} item {2}{3}, {4} pieces: {5} piece {6}", n, x[0], x[1], x[2] == 1 ? " back" : "", x[3], Kinds[KindOf[x[0]]][x[1]], L.From[k] ); } } return 0; }
 				if( sFrom != null ) {
 					_From( File.ReadAllLines( sFrom ), KindOrder.Lists( p, w ), Whence, Kinds, KindOf );
 					for( int k = 0; k < Kinds.Count; k++ ) if( At[k] >= 0 ) asLines[At[k]] = "#! walk tris " + string.Join( " ", _Runs( Kinds[k] ) );

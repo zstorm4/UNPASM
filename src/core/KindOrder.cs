@@ -302,6 +302,7 @@ namespace Unpasm {
 			if( i < 0 ) Seq.Add( m ); else Seq.Insert( i, m );
 		}
 
+		public static void Link( List<ApeMaterial> Seq, ApeMaterial m ) { _Link( Seq, m ); }
 		public static string FullKey( ApeMaterial m ) { return _Full( m ); }
 		public static List<ApeMaterial> Linked( IEnumerable<ApeMaterial> Made ) { var L = new List<ApeMaterial>(); foreach( ApeMaterial m in Made ) _Link( L, m ); return L; }
 		static string _Full( ApeMaterial m ) { return LmData._KindKey( m ) + m.LODIndex + "|" + string.Join( "|", m.Layers.Take( (int)m.LayersUsed ).Select( l => (l.Texnames[Decompile.LIGHTMAP_SLOT] ?? "").ToLowerInvariant() ) ); }

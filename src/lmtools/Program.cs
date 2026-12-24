@@ -145,6 +145,9 @@ namespace Unpasm {
 				case "wldkinds":	return WorldKinds.Run( asArgs );
 				case "wldkeys":	return WorldKeys.Run( asArgs );
 				case "parents":	return ParentFinder.Run( asArgs );
+				case "vertkinds":	return VertKinds.Run( asArgs );
+				case "volkeys":	return VolKeys.Run( asArgs );
+				case "volfile":	return VolKeys.VolFile( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -4742,6 +4745,8 @@ namespace Unpasm {
 			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
 			if( Wanted.Remove( "--nofacenormals" ) ) DecompileWorld.FaceNormals = false;	// (a cell face's normal the compiled plane's as it is: pasm unitizes it once more)
 			if( Wanted.Remove( "--nofacepoints" ) ) DecompileWorld.FacePoints = false;		// (a cell face's point the average of its rebuilt corners, not the compiled plane's)
+			if( Wanted.Remove( "--nocellfit" ) ) DecompileWorld.CellFit = false;			// (a cell's corners where three planes meet, not moved to give pasm's spheres and boxes)
+			if( Wanted.Remove( "--noportalrects" ) ) DecompileWorld.PortalRects = false;	// (the longest edge of a face pasm boxes into a portal as unpasm's own order has it)
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) ) ) {
@@ -4926,7 +4931,8 @@ namespace Unpasm {
 						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
 							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
-							DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "" );
+							(DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1}{2})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "", r.PortalRects > 0 ? ", " + r.PortalRects + " more on the faces they box" : "" ) : "")
+								+ (r.CellsFit > 0 ? string.Format( "; cell corners: {0} of {1} cells give pasm's sphere and box ({2} after their corners were moved), {3} of {4} volumes' spheres", r.CellsFit - r.CellsFitLeft, r.CellsFit, r.CellsFitted, r.VolsFit - r.VolsFitLeft, r.VolsFit ) : "") + (r.CellsGiven > 0 ? string.Format( "; {0} cells as the data file has them", r.CellsGiven ) : "") );
 						nWritten++;
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

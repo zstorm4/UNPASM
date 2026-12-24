@@ -1484,6 +1484,27 @@ namespace Unpasm {
 			}
 			Console.WriteLine( "{0}: segments' average positions: {1} volumes ({2} with the box's centre), {3} not retail's, {4} put right", sWorld, nAll, nBox, nWas, nPut );
 		}
+		// The lists of a kind made to follow some of them, whose order stands: each that goes against it made anew by it, its own average and the charts kept.
+		// False: they cannot, and all is as it was...
+		static bool _Follow( World x, List<Mat> Ms, List<LJ> Fixed, Links Lk, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, Dictionary<int, int> OffOf, Random Rng, Dictionary<XbCluster, LJ> ByC ) {
+			var Lists = Ms.SelectMany( m => m.Mine ).Distinct().ToList(); var Was = Lists.ToDictionary( a => a, a => Tuple.Create( a.P, a.K ) ); var MWas = Ms.Select( m => new { m, m.M, m.Forced, m.BackForced, m.End, m.Hot } ).ToList(); bool bOk = false; bool bB;
+			for( int nRound = 0; nRound < 12 && !bOk; nRound++ ) {
+				int nC; var Rank = _Rank( x, Fixed.Concat( Lists.Where( a => !Fixed.Contains( a ) ).OrderBy( a => Rng.Next() ) ).Select( a => a.K.Select( k => a.T[k] ).Where( i => i >= 0 && !x.T[i].Back ).ToList() ), Par, null, Rng, out nC ); if( nC == 0 ) { bOk = true; break; }
+				// (the fixed ones' order first, the others' between)
+				var RankF = _Rank( x, Fixed.Select( a => a.K.Select( k => a.T[k] ).Where( i => i >= 0 && !x.T[i].Back ).ToList() ), Par, null, Rng, out nC );
+				foreach( LJ a in Lists.Where( q => !Fixed.Contains( q ) && q.Strip && q.Right ) ) {
+					// (what the fixed lists share with it in their order, on the places those have here)
+					var Sh = new List<int>(); foreach( int k in a.K ) { int p; if( a.T[k] >= 0 && Par.TryGetValue( a.T[k], out p ) && RankF.ContainsKey( -1L - p ) ) Sh.Add( k ); } bool bGoes = false; int nLast = -1; foreach( int k in Sh ) { int r = RankF[-1L - Par[a.T[k]]]; if( r < nLast ) bGoes = true; nLast = Math.Max( nLast, r ); } if( !bGoes ) continue;
+					var To = Sh.Select( ( k, z ) => new { k, z } ).OrderBy( q => RankF[-1L - Par[a.T[q.k]]] ).ThenBy( q => q.z ).Select( q => q.k ).ToList(); var Set = new HashSet<int>( Sh ); int nS = 0; int[] At = new int[a.K.Count]; for( int z = 0; z < a.K.Count; z++ ) At[Set.Contains( a.K[z] ) ? To[nS++] : a.K[z]] = z;
+					string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 200, Rng.Next( 100000 ), out sSay, k => At[k] ); if( P != null ) _Take( a, P );
+				}
+			}
+			if( bOk ) foreach( var g in Lists.Where( a => !Fixed.Contains( a ) && !ReferenceEquals( a.P, Was[a].Item1 ) ).GroupBy( a => a.L.M.Vol + "." + a.L.M.Compiled ) ) { LJ a0 = g.First(); if( _SumOff( a0.L.Mesh, a0.L.Mesh.Materials[a0.L.M.Compiled], c => ByC[c].P, out bB ) != 0 ) bOk = false; }
+			if( bOk ) foreach( Mat m in Ms ) { int nF = m.Forced + m.BackForced; if( !m.Run() || m.Forced + m.BackForced > nF ) bOk = false; Lk.Put( m ); }
+			if( bOk ) foreach( int v in Ms.Select( m => m.Vol ).Distinct() ) if( Lk.Off( v, Ms.First( m => m.Vol == v ).Of, null ) > OffOf[v] ) bOk = false;
+			if( !bOk ) { foreach( var kv in Was ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var q in MWas ) { q.m.M = q.M; q.m.Forced = q.Forced; q.m.BackForced = q.BackForced; q.m.End = q.End; q.m.Hot = q.Hot; Lk.Put( q.m ); } }
+			return bOk;
+		}
 		static int s_nAlts = 1, s_nSegTries = 200000;
 		static void _Sums( World x, List<Mat> All, List<LJ> Ls, Links Lk, string sFile, int nMax, string sWorld, bool bSay ) {
 			var Par = _ParentOf( sFile, Ls ); var Cu = _Cuts( x, Ls, sFile, Par, sWorld, false ); var Rng = new Random( 3 + s_nSums % 1009 ); var ByC = Ls.ToDictionary( a => a.L.C ); int nAll = 0, nBox = 0, nWrong = 0, nPut = 0, nFixed = 0; long nTotal = 0;
@@ -1518,11 +1539,13 @@ namespace Unpasm {
 					return bBox || (float)(fX * fInv) == Av.X && (float)(fY * fInv) == Av.Y && (float)(fZ * fInv) == Av.Z;
 				};
 				for( long n = 0; Can.Count > 0 && n < nMax && !bDone; n++ ) {
+					// (in the second half cut triangles change places too: the lists that share them have to follow)
+					bool bCross = nOff > 0 && n > nMax / 2 && Mine.Count == 0;
 					LJ a = Can[Rng.Next( Can.Count )]; var S = St[a]; List<Unit> U = S.Item1; int nU = U.Count; int[] O = (int[])S.Item2.Clone(), C = (int[])S.Item3.Clone(); Rule Ru = S.Item4; bool bMoved = false;
 					for( int nMv = 1 + Rng.Next( 3 ); nMv > 0; nMv-- ) {
 						if( Rng.Next( 5 ) == 0 ) { int u = Rng.Next( nU ); if( U[u].K.Count < 2 || U[u].Par >= 0 ) continue; C[u] = (C[u] + 1 + Rng.Next( U[u].K.Count - 1 )) % U[u].K.Count; bMoved = true; continue; }
 						int p = Rng.Next( nU ), q = Rng.Next( 3 ) > 0 ? Math.Max( 0, Math.Min( nU - 1, p + Rng.Next( 13 ) - 6 ) ) : Rng.Next( nU ); if( p == q ) continue; int t = O[p];
-						if( U[t].Par >= 0 ) { bool b = true; for( int z = Math.Min( p, q ); z <= Math.Max( p, q ) && b; z++ ) if( z != p && U[O[z]].Par >= 0 && Both( a, U[t].Par, U[O[z]].Par ) ) b = false; if( !b ) continue; }
+						if( U[t].Par >= 0 ) { bool b = true; for( int z = Math.Min( p, q ); z <= Math.Max( p, q ) && b; z++ ) if( z != p && U[O[z]].Par >= 0 && !bCross && Both( a, U[t].Par, U[O[z]].Par ) ) b = false; if( !b ) continue; }
 						if( p < q ) Array.Copy( O, p + 1, O, p, q - p ); else Array.Copy( O, q, O, q + 1, p - q ); O[q] = t; bMoved = true;
 					}
 					if( !bMoved ) continue;
@@ -1538,7 +1561,7 @@ namespace Unpasm {
 					nSumOk++; var KeepM = Ms.Select( m => new { m, m.M, m.Forced, m.BackForced, m.End, m.Hot } ).ToList(); bDone = true;
 					foreach( Mat m in Ms ) { int nF = m.Forced + m.BackForced; if( !m.Run() || m.Forced + m.BackForced > nF ) bDone = false; Lk.Put( m ); }
 					if( bDone ) foreach( Mat m in Ms ) if( Lk.Off( m.Vol, m.Of, null ) > OffOf[m.Vol] ) bDone = false;
-					if( bDone ) { string sKind = KindOrder.FullKey( x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl] ); int nC; _Rank( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).SelectMany( m => m.Fronts().Select( L => L.Select( i => m.First + i ).ToList() ) ), Par, null, Rng, out nC ); if( nC > 0 ) bDone = false; }
+					if( bDone ) { string sKind = KindOrder.FullKey( x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl] ); int nC; _Rank( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).SelectMany( m => m.Fronts().Select( L => L.Select( i => m.First + i ).ToList() ) ), Par, null, Rng, out nC ); if( nC > 0 ) bDone = bCross && _Follow( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).ToList(), g.ToList(), Lk, Par, Cu, OffOf, Rng, ByC ); if( nC > 0 && bDone && bSay ) Console.WriteLine( "      {0}: the lists that share its cut triangles followed", g.Key ); }
 					if( bDone ) Mine.Add( _AltOf( g, Ms ) );
 					// (the lights' links always from what stands; more of them where the segment's sum needs a choice)
 					bool bMore = bDone && Mine.Count < s_nAlts && SegWants( a0.Vol ); if( !bDone || bMore ) foreach( var k in KeepM ) { k.m.M = k.M; k.m.Forced = k.Forced; k.m.BackForced = k.BackForced; k.m.End = k.End; k.m.Hot = k.Hot; Lk.Put( k.m ); }

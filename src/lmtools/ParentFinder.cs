@@ -168,10 +168,56 @@ namespace Unpasm {
 				}
 				foreach( Parent z in All ) z.Weak = 0;
 				_Take( All );
+				if( Clip != null ) _ByCut();
 			}
 
+			// Last, what pasm's own cut proves: a triangle between any three corners of the pieces left in a patch that it cuts into just such pieces, bit for bit
+			// (one with a corner on a cell's plane, which the sides alone do not tell from a cut point)...
+			public PasmClip Clip; public Dictionary<int, int> VolID = new Dictionary<int, int>(); public int nByCut;
+			public static string _Key( int nVol, IEnumerable<Vec3> p ) { return nVol + "|" + string.Join( "", p.Select( v => FBits.Of( v.X + 0f ).ToString( "x8" ) + FBits.Of( v.Y + 0f ).ToString( "x8" ) + FBits.Of( v.Z + 0f ).ToString( "x8" ) ).OrderBy( z => z, StringComparer.Ordinal ) ); }
+			void _ByCut() {
+				var ByKey = new Dictionary<string, List<Tri>>();
+				foreach( Tri t in T ) { string k = t.Kind + "|" + _Key( VolID[t.Vol], t.X.Select( x => x.Pos ) ); List<Tri> L; if( !ByKey.TryGetValue( k, out L ) ) ByKey[k] = L = new List<Tri>(); L.Add( t ); }
+				var All = new List<Parent>(); var Seen = new HashSet<string>();
+				foreach( Tri t0 in T ) {
+					if( t0.Par >= 0 || t0.Area < 0.05 || t0.V.All( v => On[v].Count == 0 ) ) continue;
+					// (pieces met across a cell's plane, a few steps round this one)
+					var Patch = new HashSet<Tri> { t0 }; var Ring = new List<Tri> { t0 };
+					for( int n = 0; n < 4 && Patch.Count < 40; n++ ) { var Next = new List<Tri>(); foreach( Tri t in Ring ) foreach( int v in t.V ) if( On[v].Count > 0 ) foreach( Tri u in At[v] ) if( u.Par < 0 && u.Kind == t0.Kind && (_Dot( u.N, t0.N ) > 0.999 || u.Area < 0.05) && Patch.Add( u ) ) Next.Add( u ); Ring = Next; }
+					if( Patch.Count < 2 ) continue;
+					var C = new Dictionary<int, XbMesh.Vertex>(); foreach( Tri t in Patch ) for( int k = 0; k < 3; k++ ) if( !C.ContainsKey( t.V[k] ) ) C[t.V[k]] = t.X[k];
+					var K = C.Keys.ToList(); if( K.Count > 40 ) K = K.OrderBy( v => _Len( _D( P.P[v], t0.X[0].Pos ) ) ).Take( 40 ).ToList();
+					Vec3 m = new Vec3( (t0.X[0].Pos.X + t0.X[1].Pos.X + t0.X[2].Pos.X) / 3, (t0.X[0].Pos.Y + t0.X[1].Pos.Y + t0.X[2].Pos.Y) / 3, (t0.X[0].Pos.Z + t0.X[1].Pos.Z + t0.X[2].Pos.Z) / 3 );
+					for( int i = 0; i < K.Count; i++ ) for( int j = 0; j < K.Count; j++ ) for( int k = i + 1; k < K.Count; k++ ) {
+						if( j <= i || j == k ) continue; int a = K[i], b = K[j], c = K[k];
+						double[] nn = _X( _D( C[b].Pos, C[a].Pos ), _D( C[c].Pos, C[a].Pos ) ); double fA = _Len( nn ) / 2; if( fA < t0.Area * 1.001 ) continue;
+						if( _Dot( nn, t0.N ) < 0 ) continue; nn = _Unit( nn ); if( _Dot( nn, t0.N ) < 0.999 ) continue;
+						Vec3[] q = { C[a].Pos, C[b].Pos, C[c].Pos }; bool bIn = true; for( int s = 0; s < 3 && bIn; s++ ) if( _Dot( _X( _D( q[(s + 1) % 3], q[s] ), _D( m, q[s] ) ), nn ) < -1e-4 ) bIn = false; if( !bIn ) continue;
+						if( !Seen.Add( t0.Kind + "|" + string.Join( ",", new[] { a, b, c }.OrderBy( x => x ) ) + (_Dot( t0.N, new double[] { 0.61, 0.53, 0.59 } ) > 0 ? "+" : "-") ) ) continue;
+						var v3 = new[] { a, b, c }.Select( x => new PasmClip.Vert { P = C[x].Pos, A = new[] { C[x].Norm.X, C[x].Norm.Y, C[x].Norm.Z } } ).ToArray(); var Got = new List<Tri>(); bool bAll = true; int nCut = 0;
+						foreach( PasmClip.Piece p in Clip.Clip( v3, PasmClip.FaceNormal( v3 ) ) ) {
+							if( !p.Cut ) { bAll = false; break; }
+							double[] np = _X( _D( p.V[1].P, p.V[0].P ), _D( p.V[2].P, p.V[0].P ) ); bool bThin = _Len( np ) < 0.02;
+							List<Tri> L; if( !ByKey.TryGetValue( t0.Kind + "|" + _Key( p.Vol, p.V.Select( x => x.P ) ), out L ) ) { if( bThin ) continue; bAll = false; break; }
+							nCut++; Tri t = L.FirstOrDefault( x => x.Par < 0 && !Got.Contains( x ) && (x.Area < 0.05 || _Dot( x.N, nn ) > 0.9) ); if( t == null ) { bAll = false; break; } Got.Add( t );
+						}
+						if( bAll && nCut > 1 ) All.Add( new Parent { C = new[] { a, b, c }, X = new[] { C[a], C[b], C[c] }, T = Got, Area = fA } );
+					}
+				}
+				int nWas = Found.Count; _Take( All ); nByCut = Found.Count - nWas;
+			}
+
+			// (pasm's cut of it gives its pieces and no others; thin ones may be missing on either side)
+			// (first those of which that holds; it is no condition, for a corner taken from another piece may be a last bit off)
+			bool _Cuts( Parent z ) {
+				if( Clip == null ) return true;
+				var v3 = z.X.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); var S = new HashSet<string>( z.T.Select( t => _Key( VolID[t.Vol], t.X.Select( x => x.Pos ) ) ) ); int nOff = 0;
+				double[] n = _X( _D( v3[1].P, v3[0].P ), _D( v3[2].P, v3[0].P ) ); if( _Dot( n, z.T[0].N ) < 0 && z.T[0].Area > 0.05 ) { var q = v3[1]; v3[1] = v3[2]; v3[2] = q; }
+				foreach( PasmClip.Piece p in Clip.Clip( v3, PasmClip.FaceNormal( v3 ) ) ) { if( S.Remove( _Key( p.Vol, p.V.Select( x => x.P ) ) ) ) continue; double[] np = _X( _D( p.V[1].P, p.V[0].P ), _D( p.V[2].P, p.V[0].P ) ); if( _Len( np ) > 0.05 ) nOff++; }
+				return nOff == 0;
+			}
 			void _Take( List<Parent> All ) {
-				foreach( Parent z in All.Where( x => x.Weak < nMaxWeak ).OrderBy( x => x.Weak ).ThenByDescending( x => x.Area ) ) {
+				foreach( Parent z in All.Where( x => x.Weak < nMaxWeak ).OrderBy( x => _Cuts( x ) ? 0 : 1 ).ThenBy( x => x.Weak ).ThenByDescending( x => x.Area ) ) {
 					if( z.T.Any( t => t.Par >= 0 ) ) continue;
 					foreach( Tri t in z.T ) t.Par = Found.Count;
 					Found.Add( z );
@@ -221,7 +267,7 @@ namespace Unpasm {
 		}
 		static Finder _Read( XbWorld w, out List<string> Tex ) {
 			var F = new Finder(); var Kinds = new Dictionary<string, int>(); Tex = new List<string>();
-			F.Planes = w.Cells.SelectMany( c => c.Planes ).ToList();
+			F.Planes = w.Cells.SelectMany( c => c.Planes ).ToList(); foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) F.VolID[v.WorldGeo] = (int)v.ID;
 			for( int v = 0; v < w.Meshes.Count; v++ ) for( int m = 0; m < w.Meshes[v].Materials.Count; m++ ) {
 				XbMaterial Mt = w.Meshes[v].Materials[m]; string sK = _Kind( Mt ); int nK; if( !Kinds.TryGetValue( sK, out nK ) ) { Kinds[sK] = nK = Kinds.Count; Tex.Add( Mt.Layers[0] == null ? "" : (Mt.Layers[0].Name ?? "").ToLowerInvariant() ); }
 				int nAt = 0;
@@ -233,23 +279,40 @@ namespace Unpasm {
 			}
 			return F;
 		}
+		// The undrawn ones: collision triangles (wound the other way there) that no compiled list has at the same place, by what they collide with...
+		static Finder _ReadUndrawn( XbWorld w, out List<string> Tex ) {
+			var F = new Finder(); var Kinds = new Dictionary<string, int>(); Tex = new List<string>(); F.Planes = w.Cells.SelectMany( c => c.Planes ).ToList();
+			foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) {
+				F.VolID[v.WorldGeo] = (int)v.ID; XbMesh X = w.Meshes[v.WorldGeo]; var Drawn = new HashSet<string>(); int nAt = 0;
+				foreach( XbMaterial m in X.Materials ) foreach( XbCluster c in m.Clusters ) foreach( int[] t in X.Triangles( c ) ) Drawn.Add( Finder._Key( 0, t.Select( i => X.GetVertex( c.VB, i ).Pos ) ) );
+				foreach( XbCollTri c in X.CollTris ) {
+					var q = new[] { c.Idx[0], c.Idx[2], c.Idx[1] }.Select( i => X.GetVertex( c.VB, i ) ).ToArray(); if( Drawn.Contains( Finder._Key( 0, q.Select( x => x.Pos ) ) ) ) continue;
+					string sK = c.Mask + "/" + c.Type; int nK; if( !Kinds.TryGetValue( sK, out nK ) ) { Kinds[sK] = nK = Kinds.Count; Tex.Add( "" ); }
+					Tri t = new Tri { Vol = v.WorldGeo, Mtl = -1, At = nAt++, Kind = nK, X = q }; for( int k = 0; k < 3; k++ ) t.V[k] = F.P.Find( q[k].Pos, 0.004, true );
+					double[] n = _X( _D( q[1].Pos, q[0].Pos ), _D( q[2].Pos, q[0].Pos ) ); t.Area = _Len( n ) / 2; t.N = _Unit( n ); F.T.Add( t );
+				}
+			}
+			return F;
+		}
+		static string _Say( Vec3 p ) { return string.Join( " ", new[] { p.X, p.Y, p.Z }.Select( x => x.ToString( "R", CultureInfo.InvariantCulture ) ) ); }
 
 		public static int Run( string[] asArgs ) {
 			bool bSay = asArgs.Contains( "-v" ); int nTruth = Array.IndexOf( asArgs, "-truth" ); string sTruth = nTruth > 0 ? asArgs[nTruth + 1] : null;
-			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( ( x, i ) => x != "-v" && (nTruth < 0 || (i + 3 != nTruth && i + 3 != nTruth + 1)) ), StringComparer.OrdinalIgnoreCase );
+			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( ( x, i ) => x[0] != '-' && (nTruth < 0 || (i + 3 != nTruth && i + 3 != nTruth + 1)) ), StringComparer.OrdinalIgnoreCase );
 			Directory.CreateDirectory( asArgs[2] ); int[] Sum = new int[4];
 			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
 				string sWorld = e.Base.ToLowerInvariant(); if( sTruth != null && !File.Exists( Path.Combine( sTruth, sWorld + ".wld" ) ) ) continue;
-				XbWorld w = XbWorld.Read( M, e ); List<string> Tex; Finder F = _Read( w, out Tex );
+				XbWorld w = XbWorld.Read( M, e ); List<string> Tex; bool bUn = asArgs.Contains( "-undrawn" ); Finder F = bUn ? _ReadUndrawn( w, out Tex ) : _Read( w, out Tex );
+				if( !asArgs.Contains( "-nocut" ) ) F.Clip = new PasmClip( M.Read( e ) );
 				F.Run();
-				File.WriteAllLines( Path.Combine( asArgs[2], sWorld + ".tsv" ), F.Found.Select( z => string.Join( " ", z.X.SelectMany( x => new[] { x.Pos.X, x.Pos.Y, x.Pos.Z } ).Select( x => x.ToString( "R", CultureInfo.InvariantCulture ) ) ) + "\t" + string.Join( " ", z.T.Select( t => t.Vol + "." + t.Mtl + "." + t.At ) ) ) );
-				string sSay = string.Format( "{0,-12} {1} compiled triangles, {2} parents of {3} pieces", sWorld, F.T.Count, F.Found.Count, F.T.Count( t => t.Par >= 0 ) );
+				File.WriteAllLines( Path.Combine( asArgs[2], sWorld + ".tsv" ), F.Found.Select( z => string.Join( " ", z.X.SelectMany( x => new[] { x.Pos.X, x.Pos.Y, x.Pos.Z } ).Select( x => x.ToString( "R", CultureInfo.InvariantCulture ) ) ) + "\t" + (bUn ? string.Join( "\t", z.T.Select( t => "undrawn " + t.Vol + " " + string.Join( " ", t.X.Select( x => _Say( x.Pos ) ) ) ) ) : string.Join( " ", z.T.Select( t => t.Vol + "." + t.Mtl + "." + t.At ) )) ) );
+				string sSay = string.Format( "{0,-12} {1} compiled triangles, {2} parents of {3} pieces ({4} by the cut alone)", sWorld, F.T.Count, F.Found.Count, F.T.Count( t => t.Par >= 0 ), F.nByCut );
 				if( sTruth != null ) {
 					// (the source's triangles, both ways round where two-sided: right = a parent that is one of them; cut = theirs that no compiled triangle is)
 					ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( sTruth, sWorld + ".wld" ) ) ); var Src = new HashSet<string>(); var Whole = new HashSet<string>( F.T.Select( t => Tex[t.Kind] + _Key( t.V ) ) ); var CutT = new HashSet<string>();
-					foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( ((m.Flags | m.Commands.Flags) & 1) == 0 ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
+					foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( (((m.Flags | m.Commands.Flags) & 1) != 0) == bUn && (!bUn || m.Commands.NoColl == 0) ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
 						int[] V = new int[3]; for( int k = 0; k < 3; k++ ) V[k] = F.P.Find( sg.Verts[(int)sg.Indices[(int)m.FirstIndex + i + k]].Pos, 0.01, true );
-						for( int b = 0; b <= (m.Layers[0].TwoSided != 0 ? 1 : 0); b++ ) { string s = (m.Layers[0].Texnames[0] ?? "").ToLowerInvariant() + _Key( b == 0 ? V : new[] { V[1], V[0], V[2] } ); Src.Add( s ); if( !Whole.Contains( s ) ) CutT.Add( s ); }
+						for( int b = 0; b <= (m.Layers[0].TwoSided != 0 ? 1 : 0); b++ ) { string s = (bUn ? "" : (m.Layers[0].Texnames[0] ?? "").ToLowerInvariant()) + _Key( b == 0 ? V : new[] { V[1], V[0], V[2] } ); Src.Add( s ); if( !Whole.Contains( s ) ) CutT.Add( s ); }
 					}
 					var Mine = F.Found.ToDictionary( z => z, z => Tex[z.T[0].Kind] + _Key( z.C ) ); var MineS = new HashSet<string>( Mine.Values ); int nRight = Mine.Count( x => Src.Contains( x.Value ) ), nOf = CutT.Count( s => MineS.Contains( s ) );
 					sSay += string.Format( "; right {0}, wrong {1}; of the source's {2} cut ones found {3}", nRight, F.Found.Count - nRight, CutT.Count, nOf ); Sum[0] += nRight; Sum[1] += F.Found.Count - nRight; Sum[2] += CutT.Count; Sum[3] += nOf;

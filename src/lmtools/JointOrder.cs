@@ -1521,7 +1521,7 @@ namespace Unpasm {
 				LJ a0 = g.First(); XbMesh Mesh = a0.L.Mesh; XbMaterial Mt = Mesh.Materials[a0.L.M.Compiled]; if( Mt.Clusters.Any( c => !ByC.ContainsKey( c ) ) ) continue;
 				bool bBox; Func<XbCluster, List<int[]>> Now = c => ByC[c].P; int nOff = _SumOff( Mesh, Mt, Now, out bBox ); nAll++; if( bBox ) nBox++; var Mine = new List<Alt>(); Alts[g.Key] = Mine; var Ms = All.Where( m => m.Mine.Any( a => g.Contains( a ) ) ).ToList(); if( nOff == 0 ) { Mine.Add( _AltOf( g, Ms ) ); if( s_nAlts < 2 || !SegWants( a0.Vol ) ) continue; } else nWrong++;
 				var Free = g.Where( a => a.Strip && a.Right && a.K.Count > 1 ).ToList(); if( Free.Count == 0 ) { if( nOff > 0 ) nFixed++; if( bSay && nOff > 0 ) Console.WriteLine( "    sum {0} {1}: off by {2}, no list of it free", g.Key, a0.L.M.Tex, nOff ); continue; }
-				var Keep = Free.ToDictionary( a => a, a => Tuple.Create( a.P, a.K ) ); int nBest = nOff; long nAsked = 0, nRight = 0, nHits = 0, nSumOk = 0; int nSteps = 0; bool bDone = false, bB2;
+				var Keep = Free.ToDictionary( a => a, a => Tuple.Create( a.P, a.K ) ); int nBest = nOff; long nAsked = 0, nRight = 0, nHits = 0, nSumOk = 0; int nSteps = 0, nShook = 0; bool bDone = false, bB2;
 				// (each list as units, its state walked among retail's orders; two cut triangles keep their order, which the other volumes share)
 				var St = new Dictionary<LJ, Tuple<List<Unit>, int[], int[], Rule>>();
 				foreach( LJ a in Free ) {
@@ -1541,6 +1541,13 @@ namespace Unpasm {
 				for( long n = 0; Can.Count > 0 && n < nMax && !bDone; n++ ) {
 					// (in the second half cut triangles change places too: the lists that share them have to follow)
 					bool bCross = nOff > 0 && n > nMax / 2 && Mine.Count == 0;
+					// (nothing near this order: another of retail's orders for one of the lists, found from a start well shaken, and on from there)
+					if( nOff > 0 && Mine.Count == 0 && n > nMax / 8 && n % (nMax / 40 + 1) == 0 ) {
+						LJ b = Can[Rng.Next( Can.Count )]; int nBy = 4 << Rng.Next( 6 ); int[] AtB = new int[b.K.Count]; for( int z = 0; z < b.K.Count; z++ ) AtB[b.K[z]] = z * 4 + Rng.Next( nBy ); string sS; s_Open = null;
+						List<int[]> Pb = _SolveUnits( b, Par, Cu, 300, Rng.Next( 1000000 ), out sS, k => AtB[k] ); s_Open = null;
+						if( Pb != null && _Take( b, Pb ) ) { var S0 = St[b]; List<Unit> Ub = S0.Item1; int[] Ab = new int[b.K.Count]; for( int z = 0; z < b.K.Count; z++ ) Ab[b.K[z]] = z; int[] Cb = new int[Ub.Count]; bool bAll = true; for( int u = 0; u < Ub.Count && bAll; u++ ) { int c = 0; for( ; c < Ub[u].K.Count; c++ ) { bool h = true; for( int z = 0; z < Ub[u].K[c].Length && h; z++ ) { int k = Ub[u].K[c][z]; if( Ab[k] != Ab[Ub[u].K[c][0]] + z || b.P[Ab[k]][0] != b.L.In[k][Ub[u].R[c][z]] ) h = false; } if( h ) break; } if( c == Ub[u].K.Count ) bAll = false; else Cb[u] = c; }
+							if( bAll ) { St[b] = Tuple.Create( Ub, Enumerable.Range( 0, Ub.Count ).OrderBy( u => Ab[Ub[u].K[Cb[u]][0]] ).ToArray(), Cb, S0.Item4 ); KoOf[b] = b.K.ToArray(); RoOf[b] = b.K.Select( ( k, z ) => Math.Max( 0, Array.IndexOf( b.L.In[k], b.P[z][0] ) ) ).ToArray(); nShook++; } }
+					}
 					LJ a = Can[Rng.Next( Can.Count )]; var S = St[a]; List<Unit> U = S.Item1; int nU = U.Count; int[] O = (int[])S.Item2.Clone(), C = (int[])S.Item3.Clone(); Rule Ru = S.Item4; bool bMoved = false;
 					for( int nMv = 1 + Rng.Next( 3 ); nMv > 0; nMv-- ) {
 						if( Rng.Next( 5 ) == 0 ) { int u = Rng.Next( nU ); if( U[u].K.Count < 2 || U[u].Par >= 0 ) continue; C[u] = (C[u] + 1 + Rng.Next( U[u].K.Count - 1 )) % U[u].K.Count; bMoved = true; continue; }
@@ -1569,7 +1576,7 @@ namespace Unpasm {
 				}
 				if( Mine.Count > 0 ) { foreach( var kv in Mine[0].L ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var kv in Mine[0].M ) { kv.Key.M = kv.Value; Lk.Put( kv.Key ); } bDone = true; if( nOff == 0 ) nPut--; }
 				nTotal += nAsked; if( bDone ) nPut++; else foreach( LJ a in Free ) { a.P = Keep[a].Item1; a.K = Keep[a].Item2; }
-				if( bSay && (nOff > 0 || Mine.Count > 1) ) Console.WriteLine( "    sum {0} {1} ({2} triangles): off by {3}: {4}, {9} orders for it ({5} orders asked, {6} right, {7} met the sum, {8} of them right)", g.Key, a0.L.M.Tex, g.Sum( a => a.K.Count ), nOff, bDone ? "put right" : "left", nAsked, nRight, nHits, nSumOk, Mine.Count );
+				if( bSay && (nOff > 0 || Mine.Count > 1) ) Console.WriteLine( "    sum {0} {1} ({2} triangles): off by {3}: {4}, {9} orders for it ({5} orders asked, {6} right, {7} met the sum, {8} of them right, {10} other starts)", g.Key, a0.L.M.Tex, g.Sum( a => a.K.Count ), nOff, bDone ? "put right" : "left", nAsked, nRight, nHits, nSumOk, Mine.Count, nShook );
 			}
 			Console.WriteLine( "{0}: materials' average positions: {1} materials ({2} with the box's centre), {3} not retail's, {4} put right, {5} with no list free; {6} orders asked", sWorld, nAll, nBox, nWrong, nPut, nFixed, nTotal );
 			// (and other mixtures of a material's lists, which its own average does not feel but the segment's does)

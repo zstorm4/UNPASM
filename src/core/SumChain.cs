@@ -321,6 +321,31 @@ namespace Unpasm {
 				s.A = (float)(s.A + l[i]); s.B = (float)(s.B + l[i + 1]); s.C = (float)(s.C + l[i + 2]);
 			}
 		}
+		// (the corners of some triangles one after the other, the sum's three numbers and the other sum's of each: what _Add6 adds for them)
+		static float[] _Corners6( float[] m, float[] l, int[] an, int nFrom, int nNum ) {
+			float[] a = new float[nNum * 18];
+			for( int t = 0, n = 0; t < nNum; t++ ) {
+				int c = an[nFrom + t], f = c / 3 * 9, r = c % 3;
+				for( int k = 0; k < 3; k++, n += 6 ) { int i = f + (r + k) % 3 * 3; a[n] = m[i]; a[n + 1] = m[i + 1]; a[n + 2] = m[i + 2]; a[n + 3] = l[i]; a[n + 4] = l[i + 1]; a[n + 5] = l[i + 2]; }
+			}
+			return a;
+		}
+		// Every state of A gone on with by those triangles, into Q (bHold: the other sum too, else it is left at none)...
+		static unsafe void _GoOn( _Place A, _Place Q, float[] afC, bool bHold, int nVar, bool bStand ) {
+			int nC = afC.Length;
+			fixed( float* pC = afC ) for( int i = 0; i < A.Count; i++ ) {
+				_S6 s = A.S[i];
+				float x = s.X, y = s.Y, z = s.Z;
+				for( float* p = pC, pE = pC + nC; p < pE; p += 6 ) { x = (float)(x + p[0]); y = (float)(y + p[1]); z = (float)(z + p[2]); }
+				s.X = x; s.Y = y; s.Z = z;
+				if( bHold ) {
+					x = s.A; y = s.B; z = s.C;
+					for( float* p = pC, pE = pC + nC; p < pE; p += 6 ) { x = (float)(x + p[3]); y = (float)(y + p[4]); z = (float)(z + p[5]); }
+					s.A = x; s.B = y; s.C = z;
+				} else s.A = s.B = s.C = 0;
+				Q.Put( ref s, i, nVar, bStand );
+			}
+		}
 		// (states at one place, distinct, in the order they were come to; the arrays are used again for other places: hundreds of places a list, each of up to
 		// ChainStates * 12 states)
 		class _Place {
@@ -518,11 +543,11 @@ namespace Unpasm {
 						if( aP[p + 1] == null ) aP[p + 1] = _Place.New();
 						s_nChainWork += A.Count;
 						foreach( _Var V in T.At[p] ) s_nChainWork += (long)A.Count * V.An.Length;
-						for( int i = 0; i < A.Count; i++ ) { _S6 s = A.S[i]; _Add6( ref s, m, l, T.Base[p] ); if( !K.Hold ) s.A = s.B = s.C = 0; aP[p + 1].Put( ref s, i, 0, true ); }
+						_GoOn( A, aP[p + 1], _Corners6( m, l, T.Base, p, 1 ), K.Hold, 0, true );
 						for( int v = 0; v < T.At[p].Count; v++ ) {
 							_Var V = T.At[p][v];
 							_Place Q = aP[V.Hi + 1] ?? (aP[V.Hi + 1] = _Place.New());
-							for( int i = 0; i < A.Count; i++ ) { _S6 s = A.S[i]; for( int t = 0; t < V.An.Length; t++ ) _Add6( ref s, m, l, V.An[t] ); if( !K.Hold ) s.A = s.B = s.C = 0; Q.Put( ref s, i, p * ChainPerPlace + v + 1 ); }
+							_GoOn( A, Q, _Corners6( m, l, V.An, 0, V.An.Length ), K.Hold, p * ChainPerPlace + v + 1, false );
 						}
 						_Place.Free( ref aP[p] );
 					}

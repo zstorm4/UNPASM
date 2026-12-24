@@ -144,6 +144,9 @@ namespace Unpasm {
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
 				case "packseq":	return PackSeq.Run( asArgs );
+				case "walkjoin":	return WalkJoin.Run( asArgs );
+				case "onelayer":	return OneLayer.Run( asArgs );
+				case "matdump":	return MatDump.Run( asArgs );
 				case "walkfix":	return WalkLists.Fix( asArgs );
 				case "walklists":	return WalkLists.Run( asArgs );
 				case "listtris":	return ListTris.Run( asArgs );
@@ -5446,6 +5449,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
 				if( asArgs[i] == "--x87" && i + 1 < asArgs.Length ) { NvStrip.X87 = int.Parse( asArgs[++i] ); continue; }		// (the stripper's ties and reset point: 0 as before, 7 pasm's)
+				if( asArgs[i] == "--noonelayerworlds" ) { Decompile.OneLayerWorlds = false; continue; }
 				if( asArgs[i] == "--noonelayerlerp" ) { Decompile.OneLayerLerp = false; continue; }		// (a lerp shader on one layer written as two layers, as before)
 				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
 				if( asArgs[i] == "--noworldloose" ) { Decompile.LooseInWorlds = false; continue; }

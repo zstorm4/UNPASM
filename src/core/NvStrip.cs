@@ -1558,6 +1558,7 @@ namespace Unpasm {
 			return true;
 		}
 		public static ListRun Open( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> T ) { return Open( ListFaces.Concat( StripFaces ).ToArray(), ListFaces.Count, T ); }
+		public static ListRun Fresh( int[][] F, int nList, List<int[]> T ) { ListRun n = new ListRun(); n._Set( F, nList, T ); return n; }		// (one the caller keeps)
 		public static ListRun Open( int[][] F, int nList, List<int[]> T ) {
 			for( int i = 0; i < _Open.Count; i++ ) {
 				ListRun r = _Open[i];

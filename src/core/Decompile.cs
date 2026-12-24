@@ -367,6 +367,7 @@ namespace Unpasm {
 		}
 
 		public static bool OneLayerLerp = true, EnvSlotUnused = true;
+		public static bool OneLayerWorlds = true;		// (--noonelayerworlds: the lerp rule for object meshes only, as before)
 		public static int OneLayerLerpCount, EnvSlotUnusedCount;
 		public static bool LooseInWorlds = true;			// (the same in a world: Rocket 1's banks, whose second layer their shader does not draw; found by W2 in bake h12)
 		static bool _bObjectMesh;
@@ -451,8 +452,8 @@ namespace Unpasm {
 				m.Layers.Add( new ApeLayer() );
 			}
 			// A two-layer lerp shader on a material of one layer (the art names the shader itself): pasm made one texture
-			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00)...
-			if( OneLayerLerp && (_bObjectMesh || LooseInWorlds) && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
+			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00; in worlds too: Station 1 tess_grat01)...
+			if( OneLayerLerp && (_bObjectMesh || OneLayerWorlds) && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
 				&& (Mtl.Layers[2] == null || (!_bObjectMesh && (nShader == APE_oBASE_LERP_tLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_vLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_pLAYER_ADD_rbENV))) ) {		// (in a world the third register holds the environment map there: Sneak 2's Corrosive in volume 35)
 				nLayers = 1;
 				OneLayerLerpCount++;

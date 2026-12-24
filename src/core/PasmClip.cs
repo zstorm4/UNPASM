@@ -85,7 +85,7 @@ namespace Unpasm {
 		}
 
 		// utils_ComputeTriBound...
-		static void _Bound( Vec3 a, Vec3 b, Vec3 c, out Vec3 C, out float R ) {
+		internal static void _Bound( Vec3 a, Vec3 b, Vec3 c, out Vec3 C, out float R ) {
 			Vec3 v12 = _Sub( a, b ), v13 = _Sub( a, c ), v23 = _Sub( b, c ); float d12 = _Dot( v12, v12 ), d13 = _Dot( v13, v13 ), d23 = _Dot( v23, v23 ), d = d12; Vec3 l = v12, o = c, m = b;
 			if( d13 > d ) { d = d13; l = v13; o = b; m = c; }
 			if( d23 > d ) { d = d23; l = v23; o = a; m = c; }

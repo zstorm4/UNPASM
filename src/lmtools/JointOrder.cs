@@ -733,11 +733,13 @@ namespace Unpasm {
 			int[][] E = LightPack.Neighbours( x.T ); Links Lk = new Links( x );
 			foreach( int nVol in x.T.Select( t => t.Vol ).Distinct().OrderBy( v => v ).ToList() ) {
 				if( nOnlyVol >= 0 && nVol != nOnlyVol ) continue;
-				LightPack.Volume Vo = LightPack.Layout( x.T, E, nVol, x.Lumel ); if( Vo.Charts.Count == 0 ) continue;
+				LightPack.Volume Vo = LightPack.Layout( x.T, E, nVol, x.Lumel );
 				var Say = new List<string>(); int W, H; var Off = new Dictionary<RChart, double[]>();
 				List<RChart> C = _Charts( x, nVol, Vo.Lumel, out W, out H, Say, Off );
 				C = _Parted( x, C, Vo.Lumel, W, H, Off );
-				if( C.Any( c => !c.Whole ) || W == 0 ) { Console.WriteLine( "{0} vol {1:00}: retail's charts not read ({2} of {3} off the grid): left", sWorld, nVol, C.Count( c => !c.Whole ), C.Count ); continue; }
+				// (a chart larger than its page is squeezed by pasm, and its offset not read: the volume's lists put right, its charts not asked)
+				bool bRead = W > 0 && C.All( c => c.Whole );
+				if( !bRead ) { Console.WriteLine( "{0} vol {1:00}: retail's charts not read ({2} of {3} off the grid)", sWorld, nVol, C.Count( c => !c.Whole ), C.Count ); C.Clear(); W = Math.Max( W, 16 ); H = Math.Max( H, 16 ); }
 				var Of = new Dictionary<int, RChart>(); foreach( RChart c in C ) foreach( int i in c.Tris ) Of[i] = c;
 				Page Pg = new Page { Top = new int[W], W = W, H = H }; Tally Y = new Tally(); var Lists = All.Where( a => a.Vol == nVol ).ToList();
 				var Firsts = new List<int>(); for( int i = 0; i < x.T.Count; i++ ) if( x.T[i].Vol == nVol && x.T[i].Index == 0 && !x.T[i].Back ) Firsts.Add( i );
@@ -749,7 +751,8 @@ namespace Unpasm {
 					var Wt = System.Diagnostics.Stopwatch.StartNew(); long nT0 = s_nTries; int nMv0 = Y.Moved; m.Run(); if( bSay && Wt.ElapsedMilliseconds > 500 ) Console.WriteLine( "    {0}.{1} {2}: {3} triangles, {4:0.0} s, {5} orders asked, {6} moves, {7} forced", nVol, m.Mtl, am.Layers[0].Texnames[0], nTris, Wt.Elapsed.TotalSeconds, s_nTries - nT0, Y.Moved - nMv0, m.Forced ); m.Say = false; Pg = m.End; Ms.Add( m );
 				}
 				int nSteps = 0, nOff0; foreach( Mat m in Ms ) Lk.Put( m ); nOff0 = Lk.Off( nVol, Of, null );
-				int nOff = _Link( x, nVol, Ms, Lk, Of, bSay, ref nSteps );
+				if( !bRead ) nOff0 = 0;
+				int nOff = !bRead ? 0 : _Link( x, nVol, Ms, Lk, Of, bSay, ref nSteps );
 				if( s_nWalk > 0 ) {
 					foreach( Mat m in Ms.Where( m => m.Forced > 0 ).ToList() ) nOff = _Walk( m, Lk, nVol, Of, s_nWalk, bSay );
 					if( nOff > 0 ) {

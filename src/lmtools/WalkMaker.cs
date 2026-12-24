@@ -81,7 +81,7 @@ namespace Unpasm {
 				for( int x = -1; x < 2; x++ ) for( int y = -1; y < 2; y++ ) for( int z = -1; z < 2; z++ ) if( ByCorner.TryGetValue( _Cell( G2( p.X ) + x, G2( p.Y ) + y, G2( p.Z ) + z ), out g ) ) L.AddRange( g );
 				return L;
 			};
-			int[] anPass = new int[6]; var Cut = new List<Tri>(); int nTurned = 0, nLiteral = 0;
+			int[] anPass = new int[7]; var Cut = new List<Tri>(); int nTurned = 0, nLiteral = 0;
 			// (0: whole, the same material's texture; 1: cut; 2: whole, whatever its texture (an undrawn material's name is not in the master);
 			// 3: cut, wider (pasm's cut moves a corner of a sliver, 0.1 at most seen); 4: cut and undrawn, whatever its texture;
 			// 5: whatever the pieces cover, where each corner is found. pasm left some thin pieces out, and the volume keys say the designers'
@@ -92,7 +92,7 @@ namespace Unpasm {
 				return true;
 			};
 			int nInside = 0;
-			for( int nPass = 0; nPass < 6; nPass++ ) {
+			foreach( int nPass in new[] { 0, 1, 3, 6, 2, 4, 5 } ) {
 				if( nPass == 5 ) foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( !Item.ContainsKey( d ) ) {
 					// (the same triangle the other way round, against its own normals: retail has the object turned inside out since, Research 4's door
 					// frame in volume 36; one turned that lies with its normals was turned by the stripper, and the designers' way round stands)
@@ -109,14 +109,16 @@ namespace Unpasm {
 				bool bTwo = _Two( m ); int nLay = Math.Max( 1, Math.Min( 4, (int)m.LayersUsed ) );
 				foreach( Tri d in In[m] ) {
 					if( Item.ContainsKey( d ) ) continue;
-					if( nPass == 0 || nPass == 2 ) {
+					if( nPass == 0 || nPass == 2 || nPass == 6 ) {
+						// (exactly there first: one 0.003 off may be the large piece of a triangle that reaches just past a cell, Hold 1's seven slivers)
+						double fAt = nPass == 0 ? 0.0002 : 0.01;
 						Tri Best = null; int nBest = 0; double fBest = double.MaxValue;
 						foreach( Tri x in Near( d ) ) {
-							if( (nPass == 0 && x.Tex != d.Tex) || _Zero( x ) ) continue;
+							if( (nPass != 2 && x.Tex != d.Tex) || _Zero( x ) ) continue;
 							for( int k = 0; k < 6; k++ ) {
 								int[] q = LmWalk.Turns[k];
 								if( k > 2 && !bTwo ) break;
-								if( _Far( x.V[q[0]].Pos, d.V[0].Pos ) > 0.01 || _Far( x.V[q[1]].Pos, d.V[1].Pos ) > 0.01 || _Far( x.V[q[2]].Pos, d.V[2].Pos ) > 0.01 ) continue;
+								if( _Far( x.V[q[0]].Pos, d.V[0].Pos ) > fAt || _Far( x.V[q[1]].Pos, d.V[1].Pos ) > fAt || _Far( x.V[q[2]].Pos, d.V[2].Pos ) > fAt ) continue;
 								double e = 0; for( int c = 0; c < 3; c++ ) e += _UV( x.V[q[c]], d.V[c], nLay ) + 10 * _Far( x.V[q[c]].Pos, d.V[c].Pos );
 								if( k > 2 ) e += 0.001;
 								if( ((_Flags( x.M ) ^ _Flags( m )) & 1) != 0 ) e += 100;
@@ -140,7 +142,7 @@ namespace Unpasm {
 						double fBest = double.MaxValue;
 						foreach( Tri x in Cover ) for( int j = 0; j < 3; j++ ) {
 							double e = _Far( x.V[j].Pos, d.V[k].Pos ); if( e > fTol ) continue;
-							bool bBack = _Dot( x.N, d.N ) < 0; e = e * 10 + _UV( x.V[j], d.V[k], nLay ) + (bBack ? 0.001 : 0);
+							bool bBack = _Dot( x.N, d.N ) < 0; e = e * 1000 + _UV( x.V[j], d.V[k], nLay ) + (bBack ? 0.001 : 0);
 							if( e < fBest ) { fBest = e; C[k] = (bBack ? "-" : "") + x.Seg + ":" + x.I[j]; }
 						}
 					}
@@ -160,6 +162,13 @@ namespace Unpasm {
 						nLiteral++;
 					}
 					if( C.Any( x => x == null ) ) continue;
+					// (a corner no piece has just there: the piece was cut a little short of it)
+					if( (_Flags( m ) & 1) == 0 ) for( int k = 0; k < 3; k++ ) {
+						if( C[k].IndexOf( '@' ) >= 0 ) continue;
+						string[] r = C[k].TrimStart( '-' ).Split( ':' ); ApeVert o = d.V[k]; if( _Far( f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )].Pos, o.Pos ) < 0.0002 ) continue;
+						C[k] = C[k].TrimStart( '-' ) + "@" + string.Join( "/", new[] { o.Pos.X, o.Pos.Y, o.Pos.Z, o.Norm.X, o.Norm.Y, o.Norm.Z }.Concat( Enumerable.Range( 0, nLay ).SelectMany( z => new[] { o.U[z], o.V[z] } ) ).Select( z => z.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) );
+						nLiteral++;
+					}
 					// (two corners of a thin one put on one vertex: pasm would leave it out as it loads the source, and the keys count it)
 					if( (_Flags( m ) & 1) == 0 ) {
 						Vec3[] p = C.Select( x => { string[] r = x.TrimStart( '-' ).Split( ':', '@' ); return r.Length > 2 ? new Vec3( 1e9f, 0, 0 ) : f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )].Pos; } ).ToArray();
@@ -260,7 +269,7 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
 				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count );
 			nOwnTris = nOwn;
 			return Out;

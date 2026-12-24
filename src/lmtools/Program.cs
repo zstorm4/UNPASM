@@ -148,6 +148,7 @@ namespace Unpasm {
 				case "vertkinds":	return VertKinds.Run( asArgs );
 				case "volkeys":	return VolKeys.Run( asArgs );
 				case "volfile":	return VolKeys.VolFile( asArgs );
+				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );

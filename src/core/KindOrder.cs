@@ -484,6 +484,7 @@ namespace Unpasm {
 		class _Cut { public List<int[]> Fronts = new List<int[]>(), Rest = new List<int[]>(); }		// (items: list, index; Fronts in the order of the backs that show it, Rest the away list's fronts in order; an edge-on one is in both)
 		// (more than one cut can fit: all of one list fronts and all of the other their backs reads the same either way.  Then the one with the
 		// most fronts where the source has them now, IsFront: its charts were laid from those)
+		public static bool LooseCut = true;
 		static _Cut _CutLists( string[][] Face, string[][] Turn, int nFronts, Func<int, int, bool> IsFront ) {
 			_Cut Best = null; int nBest = -1;
 			var C = new _Cut();
@@ -515,7 +516,7 @@ namespace Unpasm {
 		}
 
 		public static string Direct( ApeFile f, XbWorld w ) {
-			int nLists = 0, nRight = 0, nPut = 0, nTurned = 0, nLeft = 0, nFolded = 0;
+			int nLists = 0, nRight = 0, nPut = 0, nTurned = 0, nLeft = 0, nFolded = 0, nLoose = 0;
 			var Touched = new HashSet<ApeSegment>();
 			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
 				ListIn[] L = g.ToArray(); ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg;
@@ -527,7 +528,11 @@ namespace Unpasm {
 					Face = L.Select( l => l.Want.Select( t => At( l, t, false ) ).ToArray() ).ToArray(); Turn = L.Select( l => l.Want.Select( t => At( l, t, true ) ).ToArray() ).ToArray();
 					var Now = new HashSet<string>();
 					for( int n = 0; n < (bTwo ? nTris : nTris / 2); n++ ) Now.Add( _Wound( sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3]].Pos, sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + 1]].Pos, sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + 2]].Pos ) );
-					Cut = _CutLists( Face, Turn, bTwo ? nTris : nTris / 2, ( j, k ) => { int[] t = L[j].Want[k]; return Now.Contains( _Wound( L[j].Mesh.GetVertex( L[j].C.VB, t[0] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[1] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[2] ).Pos ) ); } );
+					Func<int, int, bool> IsFront = ( j, k ) => { int[] t = L[j].Want[k]; return Now.Contains( _Wound( L[j].Mesh.GetVertex( L[j].C.VB, t[0] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[1] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[2] ).Pos ) ); };
+					Cut = _CutLists( Face, Turn, bTwo ? nTris : nTris / 2, IsFront );
+					// (triangles cut at a cell plane: pasm cut the back on its own, so its pieces can begin with another corner than the fronts' turned over; the
+					// order is the lists' all the same, and only those pieces' first corners stay wrong until the source has the uncut triangle)
+					if( Cut == null && LooseCut ) { Func<string, string> Any = q => { string[] c = q.Split( '|' ); int n = 0; for( int z = 1; z < 3; z++ ) if( string.CompareOrdinal( c[z], c[n] ) < 0 ) n = z; return c[n] + "|" + c[(n + 1) % 3] + "|" + c[(n + 2) % 3]; }; Cut = _CutLists( Face.Select( q => q.Select( Any ).ToArray() ).ToArray(), Turn.Select( q => q.Select( Any ).ToArray() ).ToArray(), bTwo ? nTris : nTris / 2, IsFront ); if( Cut != null ) nLoose += L.Length; }
 					bFold = !bTwo && Cut != null;
 				}
 				if( !bTwo && !bFold && L.All( l => l.Want.Count >= 12 ) ) continue;
@@ -594,7 +599,7 @@ namespace Unpasm {
 				foreach( ApeMaterial m in sg.Materials ) { uint nFirst = (uint)Idx.Count; Idx.AddRange( sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ) ); m.FirstIndex = nFirst; }
 				sg.Indices = Idx;
 			}
-			return string.Format( "lists pasm does not strip: {0}, {1} in retail's order already, {2} put in it ({3} triangles were their backs; {4} materials two-sided again), {5} left", nLists, nRight, nPut, nTurned, nFolded, nLeft );
+			return string.Format( "lists pasm does not strip: {0}, {1} in retail's order already, {2} put in it ({3} triangles were their backs; {4} materials two-sided again; {6} lists with cut pieces from another corner), {5} left", nLists, nRight, nPut, nTurned, nFolded, nLeft, nLoose );
 		}
 
 		// A compiled list's order in the source, as a data file keeps it: "#! listorder <volume>.<compiled material>.<cluster> <refs>", the

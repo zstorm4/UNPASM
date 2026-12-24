@@ -91,7 +91,7 @@ namespace Unpasm {
 		}
 		static bool s_bSay;
 		static int s_nWalk = 20000;
-		static long s_nBare = 300000;
+		static long s_nBare = 4000;
 		static LJ s_Open; static Dictionary<string, int[]> s_Info;
 
 		static Func<Func<int[], int[]>> _Chain( XbMesh Mesh, XbCluster C ) {
@@ -246,7 +246,7 @@ namespace Unpasm {
 				return true;
 			};
 			Func<int[], int[], List<int[]>> Make = ( O, R ) => O.Select( i => new[] { F[i][R[i]], F[i][(R[i] + 1) % 3], F[i][(R[i] + 2) % 3] } ).ToList();
-			long nWhole = (long)N * 100000 + N; var Rng = new Random( nSeed );
+			long nWhole = (long)N * 100000 + N; var Rng = new Random( nSeed ); int[][] Nb = null;
 			for( int nStart = 0; nRuns < nMax && nStart < 400; nStart++ ) {
 				// (a first valid order: those free to come next, drawn; from the compiled order the first time)
 				int[] O = null, R = new int[N];
@@ -262,12 +262,15 @@ namespace Unpasm {
 				}
 				if( O == null ) return null;
 				long nCur = StripOrder.ScoreNow( Make( O, R ) ); nRuns++;
+				// (the faces on an edge of each: where the compiled list and the order's part, the face wanted there and those about it are moved most)
+				if( Nb == null ) Nb = Enumerable.Range( 0, N ).Select( i => Enumerable.Range( 0, N ).Where( j => j != i && F[i].Count( v => F[j].Contains( v ) ) >= 2 ).Concat( new[] { i } ).ToArray() ).ToArray();
 				double fT = 1.5; long nSince = 0; long nTop = nCur; long nMiss = 0;
 				for( long n = 0; nRuns < nMax && nCur < nWhole; n++ ) {
 					int[] O2 = (int[])O.Clone(), R2 = (int[])R.Clone();
-					int nKind = Rng.Next( 10 );
-					if( nKind < 6 ) { int p = Rng.Next( N ), q = nKind < 3 ? Math.Max( 0, Math.Min( N - 1, p + Rng.Next( 13 ) - 6 ) ) : Rng.Next( N ); if( p == q ) continue; int t = O2[p]; if( p < q ) Array.Copy( O, p + 1, O2, p, q - p ); else Array.Copy( O, q, O2, q + 1, p - q ); O2[q] = t; }
-					else if( nKind < 8 ) { int p = Rng.Next( N ), q = Rng.Next( N ); if( p == q ) continue; O2[p] = O[q]; O2[q] = O[p]; }
+					int nKind = Rng.Next( 10 ), nHot = -1;
+					if( Rng.Next( 10 ) < 6 ) { int w = Math.Min( N - 1, (int)(nCur / 100000) + (Rng.Next( 3 ) == 0 ? Rng.Next( 4 ) : 0) ); nHot = Nb[w][Rng.Next( Nb[w].Length )]; if( Rng.Next( 3 ) == 0 ) nHot = Nb[nHot][Rng.Next( Nb[nHot].Length )]; nHot = Array.IndexOf( O, nHot ); }
+					if( nKind < 6 ) { int p = nHot >= 0 ? nHot : Rng.Next( N ), q = nKind < 3 ? Math.Max( 0, Math.Min( N - 1, p + Rng.Next( 13 ) - 6 ) ) : Rng.Next( N ); if( p == q ) continue; int t = O2[p]; if( p < q ) Array.Copy( O, p + 1, O2, p, q - p ); else Array.Copy( O, q, O2, q + 1, p - q ); O2[q] = t; }
+					else if( nKind < 8 ) { int p = nHot >= 0 ? nHot : Rng.Next( N ), q = Rng.Next( N ); if( p == q ) continue; O2[p] = O[q]; O2[q] = O[p]; }
 					else if( nKind == 8 ) { int nLen = 2 + Rng.Next( 6 ); if( nLen >= N ) continue; int p = Rng.Next( N - nLen + 1 ), q = Rng.Next( N - nLen + 1 ); var L = O.ToList(); var B = L.GetRange( p, nLen ); L.RemoveRange( p, nLen ); L.InsertRange( q, B ); O2 = L.ToArray(); }
 					else { int i = Rng.Next( N ); if( anFix[i] >= 0 ) continue; R2[i] = (R2[i] + 1 + Rng.Next( 2 )) % 3; }
 					if( ++nMiss > 200000 ) break;
@@ -303,7 +306,7 @@ namespace Unpasm {
 				var W = System.Diagnostics.Stopwatch.StartNew();
 				List<int[]> P = null; long nRuns = 0; int nPre = 0;
 				if( a.L.C.Strips.Count == 0 ) { P = _SolveBare( a, s_nBare, a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729, out nRuns, out nPre ); s_Open = null; }
-				else try { P = StripOrder.Solve( a.ListFaces, a.StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / a.L.Want.Count ) ), a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729, null, a.L.Mesh.CollTris.Count > 0 ? _Chain( a.L.Mesh, a.L.C ) : null, null ); } catch( Exception e ) { Console.WriteLine( "  {0}: {1}", a.Key, e.Message ); }
+				if( P == null && (a.L.C.Strips.Count > 0 || nPre >= 2) ) try { _Setup( a ); P = StripOrder.Solve( a.ListFaces, a.StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / a.L.Want.Count ) ), a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729, null, a.L.Mesh.CollTris.Count > 0 ? _Chain( a.L.Mesh, a.L.C ) : null, null ); } catch( Exception e ) { Console.WriteLine( "  {0}: {1}", a.Key, e.Message ); }
 				int nNow = P == null ? 15 : _Wrong( a, P, false );
 				Console.WriteLine( "  {0} {1} {2}: {3} triangles, wrong {4} -> {5}, {6:0.0} s{7}", sWorld, a.Key, a.L.M.Tex, a.L.Want.Count, nBad, P == null ? "left" : nNow.ToString(), W.Elapsed.TotalSeconds, nRuns > 0 ? " (no strips: " + nRuns + " runs, " + nPre + " in place)" : "" );
 				if( P != null && nNow == 0 && _Take( a, P ) ) { nGot++; File.AppendAllText( sStore, _Line( a ) + "\n" ); }
@@ -547,6 +550,11 @@ namespace Unpasm {
 				// (whole materials change places only among themselves: the places marked are those of the volume's materials and the others' own)
 				m_Places = S.Select( i => Pos[i] ).OrderBy( p => p ).ToList();
 			}
+			// (lab: a triangle's sharers, each with its place, its retail chart and the edge it has in common, and the links as they stand)
+			public void Tell( int i, Dictionary<int, RChart> Of ) {
+				Func<int, string> Nm = j => { RChart c; Of.TryGetValue( j, out c ); return x.T[j].Vol + "." + x.T[j].Mtl + ":" + x.T[j].Index + (x.T[j].Back ? "b" : "") + "@" + Pos[j] + (c == null ? "" : "=" + c.U + "," + c.V); };
+				Console.WriteLine( "        {0} n({1:0.##},{2:0.##},{3:0.##}): {4}; links {5}", Nm( i ), x.T[i].N[0], x.T[i].N[1], x.T[i].N[2], string.Join( " ", Enumerable.Range( 0, To[i].Length ).OrderBy( q => Ei[i][q] ).ThenBy( q => Pos[To[i][q]] ).Select( q => "e" + Ei[i][q] + " " + Nm( To[i][q] ) ) ), string.Join( " ", E[i].Select( z => z < 0 ? "-" : Nm( z ) ) ) );
+			}
 			// The volume's triangles in charts that are not retail's; Bad gets them...
 			public int Off( int nVol, Dictionary<int, RChart> Of, List<int> Bad ) {
 				var T = x.T; _Near( nVol );
@@ -749,6 +757,7 @@ namespace Unpasm {
 						foreach( Mat m in Ms.Where( m => Bd.Any( i => i >= m.First && i < m.First + m.Tris ) ).ToList() ) { if( nOff == 0 ) break; int z = _Walk( m, Lk, nVol, Of, s_nWalk, bSay ); nOff = Lk.Off( nVol, Of, null ); }
 					}
 				}
+				if( bSay && nOff > 0 ) { var Bd = new List<int>(); Lk.Off( nVol, Of, Bd ); Console.WriteLine( "      left:" ); foreach( int i in Bd.Distinct().Take( 24 ) ) Lk.Tell( i, Of ); }
 				foreach( Mat m in Ms ) { m.Write(); Y.Mats++; Y.Forced += m.Forced; Y.BackForced += m.BackForced; }
 				if( bSay ) Lk.Check( nVol, x.F );
 				if( nOff0 > 0 ) Console.WriteLine( "    triangles in charts not retail's: {0} -> {1} ({2} tried)", nOff0, nOff, nSteps );

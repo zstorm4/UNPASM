@@ -17,6 +17,9 @@
 //   #! walk corners <segment>:<vertex>@x/y/z/nx/ny/nz/u/v...#r/g/b/a ...   corners of that last sort in a table, before the kinds; an item then has =<number>
 //   #! walk alpha <255th>=<alpha> ... <segment>:<vertex>=<alpha> ...   the alphas as the art had them: for every vertex of that value, for one
 //   #! walk rgb <255th>=<colour> ... <segment>:<vertex>=<red>/<green>/<blue> ...   the same for the colours
+//   #! walk order <kind>*<triangles> ...   the order the triangles stood in over the kinds: the artists' file has a material once for every object it is on, so a kind comes in
+//   parts with other kinds' between them (pasm makes one kind of the parts again); a kind's triangles come in the order its line has them.  The links between triangles are found in
+//   this order (ApeToKongFormat.cpp BuildEdgeDataAcrossEntireKong), and the basis vectors follow the links
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
 //////////////////////////////////////////////////////////////////////////////////////
@@ -73,7 +76,7 @@ namespace Unpasm {
 			var Fill = new List<ApeMaterial>(); var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
-				if( a[0] == "alpha" || a[0] == "rgb" ) continue;
+				if( a[0] == "alpha" || a[0] == "rgb" || a[0] == "order" ) continue;
 				if( a[0] == "corners" ) {
 					foreach( string z in a.Skip( 1 ) ) {
 						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( _F ).ToArray(), rgba = h[1].Split( '/' ).Select( _F ).ToArray();
@@ -159,6 +162,16 @@ namespace Unpasm {
 				One.Indices[i] = n;
 			}
 			One.Verts = V;
+			foreach( string s in Lines.Where( x => x.StartsWith( "order " ) ) ) {
+				var Mats = new List<ApeMaterial>(); var Ind = new List<uint>(); var At = new uint[One.Materials.Count];
+				foreach( string z in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) {
+					string[] h = z.Split( '*' ); int k = int.Parse( h[0] ); uint nT = uint.Parse( h[1] ) * 3; ApeMaterial From = One.Materials[k], To = Copy( From );
+					if( At[k] + nT > From.NumIndices ) throw new Exception( "walk order: more triangles than kind " + k + " has" );
+					To.FirstIndex = (uint)Ind.Count; To.NumIndices = nT; for( uint i = 0; i < nT; i++ ) Ind.Add( One.Indices[(int)(From.FirstIndex + At[k] + i)] ); At[k] += nT; Mats.Add( To );
+				}
+				for( int k = 0; k < At.Length; k++ ) if( At[k] != One.Materials[k].NumIndices ) throw new Exception( "walk order: triangles of kind " + k + " left out" );
+				One.Materials = Mats; One.Indices = Ind;
+			}
 			f.Segments.Clear(); f.Segments.Add( One );
 			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces ({4} corners not in the master)", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut, nGiven );
 		}

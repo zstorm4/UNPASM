@@ -474,6 +474,7 @@ namespace Unpasm {
 		// own vertices (a two-sided material's backs after its fronts, corners v1, v0, v2)...
 		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> FromM = new List<Mat>(); public List<bool> Back = new List<bool>(); }
 
+		public static HashSet<ApeMaterial> Both = new HashSet<ApeMaterial>();		// (two-sided materials that hold their backs already: WalkLists)
 		public static List<ListIn> Lists( ApeFile f, XbWorld w ) {
 			var Out = new List<ListIn>();
 			foreach( var g in Materials( f, w ).Where( a => a.Compiled >= 0 ).GroupBy( a => Tuple.Create( a.Vol, a.Compiled ) ) ) {
@@ -488,7 +489,7 @@ namespace Unpasm {
 						h.Add( Tuple.Create( L, t ) );
 					}
 				}
-				foreach( Mat a in g ) for( int nPass = 0; nPass < (a.M.Layers[0].TwoSided != 0 ? 2 : 1); nPass++ ) {
+				foreach( Mat a in g ) for( int nPass = 0; nPass < (a.M.Layers[0].TwoSided != 0 && !Both.Contains( a.M ) ? 2 : 1); nPass++ ) {
 					for( uint n = 0; n + 2 < a.M.NumIndices; n += 3 ) {
 						ApeVert[] v = Enumerable.Range( 0, 3 ).Select( k => a.Sg.Verts[(int)a.Sg.Indices[(int)(a.M.FirstIndex + n) + k]] ).ToArray();
 						if( nPass == 1 ) v = new[] { v[1], v[0], v[2] };

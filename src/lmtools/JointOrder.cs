@@ -1362,7 +1362,7 @@ namespace Unpasm {
 				}
 				if( _Chain3( Seq.Select( q => q[0] ), nC, W, out f ) ) continue; if( f > 0.01f ) { nBox++; continue; }
 				nWas++; bool bDone = false; int nTried = 0, nHits = 0; double fWays = 1; foreach( var q in Seq ) fWays *= q.Count;
-				for( ; nTried < 150000 && fWays > 1 && !bDone; nTried++ ) {
+				for( ; nTried < s_nSegTries && fWays > 1 && !bDone; nTried++ ) {
 					int[] an = Seq.Select( q => q.Count == 1 ? 0 : Rng.Next( q.Count ) ).ToArray(); if( !_Chain3( Seq.Select( ( q, i ) => q[an[i]] ), nC, W, out f ) ) continue;
 					nHits++; var Was = _AltOf( g.SelectMany( m => m.Mine ).Distinct(), g.ToList() );
 					for( int i = 0; i < an.Length; i++ ) if( AltsOf[i] != null ) { foreach( var kv in AltsOf[i][an[i]].L ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } MatOf[i].M = AltsOf[i][an[i]].M[MatOf[i]]; Lk.Put( MatOf[i] ); }
@@ -1373,7 +1373,7 @@ namespace Unpasm {
 			}
 			Console.WriteLine( "{0}: segments' average positions: {1} volumes ({2} with the box's centre), {3} not retail's, {4} put right", sWorld, nAll, nBox, nWas, nPut );
 		}
-		static int s_nAlts = 1;
+		static int s_nAlts = 1, s_nSegTries = 4000000;
 		static void _Sums( World x, List<Mat> All, List<LJ> Ls, Links Lk, string sFile, int nMax, string sWorld, bool bSay ) {
 			var Par = _ParentOf( sFile, Ls ); var Cu = _Cuts( x, Ls, sFile, Par, sWorld, false ); var Rng = new Random( 3 + s_nSums % 1009 ); var ByC = Ls.ToDictionary( a => a.L.C ); int nAll = 0, nBox = 0, nWrong = 0, nPut = 0, nFixed = 0; long nTotal = 0;
 			var OffOf = new Dictionary<int, int>(); foreach( int v in All.Select( m => m.Vol ).Distinct() ) OffOf[v] = Lk.Off( v, All.First( m => m.Vol == v ).Of, null );

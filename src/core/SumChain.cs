@@ -642,7 +642,7 @@ namespace Unpasm {
 			return false;
 		}
 		// (one of them, X or M.  bFree: the materials of X's lists that have others elsewhere not held, but put right by those others after)
-		static bool _ChainOne( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, _SegCtx X, XbMaterial M, bool bFree, int nFrom, int nTo ) {
+		static bool _ChainOne( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, _SegCtx X, XbMaterial M, bool bFree, int nFrom, int nTo, bool bOwed = false ) {
 			string sName = (X != null ? "seg " + X.Seg : "material " + Mesh.Materials.IndexOf( M )) + (bFree ? " (its materials free)" : "");
 			int w = X != null ? 0 : 1;
 			uint[][] aIdx = Ctxs.Select( x => x.Ape.Indices.ToArray() ).ToArray();
@@ -663,7 +663,9 @@ namespace Unpasm {
 			bool bCanFree = X != null && !bFree && X.Redos.Any( q => Mesh.Materials.Any( m => m.Clusters.Contains( q.Cluster ) && m.Clusters.Any( c => c.Seg != X.Seg ) ) );
 			int nNetsWas = ChainNets;
 			for( int nRound = nFrom; nRound < (bCanFree ? Math.Min( 2, nTo ) : nTo) && !bDone; nRound++ ) {
-				if( ChainWork > 0 && s_nChainWork / 1000 > ChainWork ) { _ComboNote( "{0} {1}: no more rounds, {2} million triangles summed", Mesh.Name, sName, s_nChainWork / 1000000 ); break; }
+				// (bOwed: a material let go for a segment that has come right, which is only kept if they all are given again: its first round is begun past the
+				// limit too.  grdzzobby01 in a plain run: segment 23 right at 29 billion, material 0 at 41.9, and material 1, some 5 more, was not begun)
+				if( ChainWork > 0 && s_nChainWork / 1000 > ChainWork && !(bOwed && nRound == 0) ) { _ComboNote( "{0} {1}: no more rounds, {2} million triangles summed", Mesh.Name, sName, s_nChainWork / 1000000 ); break; }
 				uint[][] aNow = Ctxs.Select( x => x.Ape.Indices.ToArray() ).ToArray();
 				Dictionary<XbCluster, List<int[]>> NowFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
 				List<_Link> Chain = new List<_Link>();
@@ -737,7 +739,7 @@ namespace Unpasm {
 				if( Got == null || nBest >= nWas || !Write( Got ) ) break;
 				nWas = nBest;
 			}
-			if( bDone && bFree ) foreach( XbMaterial m in Loose ) if( _MtlOff( Mesh, m ) && !_ChainOne( Mesh, f, Ctxs, null, m, false, 0, ChainRounds ) ) { bDone = false; break; }
+			if( bDone && bFree ) foreach( XbMaterial m in Loose ) if( _MtlOff( Mesh, m ) && !_ChainOne( Mesh, f, Ctxs, null, m, false, 0, ChainRounds, true ) ) { bDone = false; break; }
 			if( bDone && bFree && (Loose.Any( m => _MtlSumRight( Mesh, m, null, null ) != 1 ) || OnSeg.Any( x => _SphereOff( Mesh, x ) ) || _SphereOff( Mesh, X )) ) bDone = false;
 			if( bDone ) { _ComboNote( "{0} {1}: put right by its chain", Mesh.Name, sName ); return true; }
 			PutPos();

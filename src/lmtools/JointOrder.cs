@@ -766,6 +766,27 @@ namespace Unpasm {
 			File.WriteAllBytes( Path.Combine( sOut, sWorld + ".wld" ), x.F.Write() );
 		}
 
+		// The lines that give a base source (no "#! order" lines, "#! kinds direct") the order of a target one: a "#! listorder" for each list and
+		// a "#! listmix" for each material that lie otherwise...
+		static void _Lines( World a, World b, string sFile, string sWorld ) {
+			var Out = new List<string>(); int nL = 0, nM = 0, nNot = 0; var Base = _Work( b ).ToDictionary( l => l.Key );
+			Action<string, IEnumerable<string>> Add = ( sHead, Refs ) => { string s = sHead; foreach( string r in Refs ) { if( s.Length + r.Length > 4000 ) { Out.Add( s ); s = sHead; } s += " " + r; } Out.Add( s ); };
+			foreach( var g in _Work( a ).GroupBy( l => l.Key.Substring( 0, l.Key.LastIndexOf( '.' ) ) ) ) {
+				foreach( LJ l in g ) {
+					LJ o; if( !Base.TryGetValue( l.Key, out o ) || o.P.Count != l.P.Count ) { nNot++; Console.WriteLine( "  {0} {1}: not in the base as it is here", sWorld, l.Key ); continue; }
+					if( l.P.Zip( o.P, ( p, q ) => p.SequenceEqual( q ) ).All( z => z ) ) continue;
+					if( l.L.M.M.Layers[0].TwoSided != 0 ) { nNot++; Console.WriteLine( "  {0} {1}: two-sided, in another order than the base's", sWorld, l.Key ); continue; }
+					string[] s = _Line( l ).Split( new[] { ' ' }, 4 ); Add( "#! listorder " + l.Key, s[3].Split( ' ' ) ); nL++;
+				}
+				if( g.Count() < 2 || g.Any( l => !Base.ContainsKey( l.Key ) ) ) continue;
+				var Now = KindOrder.MixOf( g.Select( l => l.L ).ToList() ); if( Now.SequenceEqual( KindOrder.MixOf( g.Select( l => Base[l.Key].L ).ToList() ) ) ) continue;
+				var R = new List<string>(); for( int i = 0; i < Now.Count; ) { int j = i; while( j < Now.Count && Now[j] == Now[i] ) j++; R.Add( j - i == 1 ? Now[i].ToString() : Now[i] + "x" + (j - i) ); i = j; }
+				Add( "#! listmix " + g.Key, R ); nM++;
+			}
+			File.WriteAllLines( sFile, Out );
+			Console.WriteLine( "{0}: {1} lists and {2} materials' mixtures, {3} lines, {4} characters; {5} lists left out", sWorld, nL, nM, Out.Count, Out.Sum( s => s.Length + 1 ), nNot );
+		}
+
 		public static int Run( string[] asArgs ) {
 			Func<string, int> Opt = s => Array.IndexOf( asArgs, s );
 			bool bAll = Opt( "-v" ) > 0;
@@ -789,6 +810,11 @@ namespace Unpasm {
 				}
 				if( Opt( "-walk" ) > 0 ) s_nWalk = int.Parse( asArgs[Opt( "-walk" ) + 1] );
 				if( Opt( "-bare" ) > 0 ) s_nBare = long.Parse( asArgs[Opt( "-bare" ) + 1] );
+				if( Opt( "-lines" ) > 0 ) {
+					string sBase = Path.Combine( asArgs[Opt( "-lines" ) + 1], sWorld + ".wld" );
+					_Lines( x, _Open( ApeFile.Read( File.ReadAllBytes( sBase ) ), Path.ChangeExtension( sBase, ".aid" ), M, w ), asArgs[Opt( "-lines" ) + 2], sWorld );
+					return 0;
+				}
 				if( Opt( "-solve" ) > 0 ) {
 					_SolveAll( x, asArgs[Opt( "-solve" ) + 1], Opt( "-max" ) > 0 ? int.Parse( asArgs[Opt( "-max" ) + 1] ) : 300, Opt( "-min" ) > 0 ? int.Parse( asArgs[Opt( "-min" ) + 1] ) : 0, Opt( "-try" ) > 0 ? int.Parse( asArgs[Opt( "-try" ) + 1] ) : 0, Opt( "-vol" ) > 0 ? int.Parse( asArgs[Opt( "-vol" ) + 1] ) : -1, sWorld );
 					return 0;

@@ -645,16 +645,45 @@ namespace Unpasm {
 			L.In = In; L.From = Slots.ToList();
 			return true;
 		}
+		// Which list each of a source material's triangles is in (its front, where it is two-sided), in the source's order; the source materials
+		// a compiled one is drawn from one after the other.  Triangles of no list: -1...
+		public static List<int> MixOf( List<ListIn> Ls ) {
+			var Out = new List<int>();
+			foreach( Mat a in Ls.SelectMany( l => l.FromM ).Distinct().OrderBy( a => a.Seg ).ThenBy( a => a.Idx ).ToList() ) {
+				int[] an = Enumerable.Repeat( -1, (int)a.M.NumIndices / 3 ).ToArray();
+				for( int c = 0; c < Ls.Count; c++ ) for( int k = 0; k < Ls[c].In.Count; k++ ) if( Ls[c].FromM[k] == a && !Ls[c].Back[k] ) an[Ls[c].From[k]] = c;
+				Out.AddRange( an );
+			}
+			return Out;
+		}
+		static bool _MixLists( List<ListIn> Ls, List<string> Refs ) {
+			var Want = new List<int>();
+			foreach( string s in Refs ) { int n = s.IndexOf( 'x' ); int c = int.Parse( n < 0 ? s : s.Substring( 0, n ) ), nOf = n < 0 ? 1 : int.Parse( s.Substring( n + 1 ) ); for( int i = 0; i < nOf; i++ ) Want.Add( c ); }
+			List<int> Now = MixOf( Ls );
+			if( Want.Count != Now.Count || !Want.OrderBy( c => c ).SequenceEqual( Now.OrderBy( c => c ) ) ) return false;
+			int nAt = 0;
+			foreach( Mat a in Ls.SelectMany( l => l.FromM ).Distinct().OrderBy( a => a.Seg ).ThenBy( a => a.Idx ).ToList() ) {
+				int nTris = (int)a.M.NumIndices / 3; var Of = new Dictionary<int, Queue<int>>();
+				for( int n = 0; n < nTris; n++ ) { Queue<int> q; if( !Of.TryGetValue( Now[nAt + n], out q ) ) Of[Now[nAt + n]] = q = new Queue<int>(); q.Enqueue( n ); }
+				uint[] Was = a.Sg.Indices.GetRange( (int)a.M.FirstIndex, nTris * 3 ).ToArray(); int[] anTo = new int[nTris];
+				for( int n = 0; n < nTris; n++ ) { Queue<int> q; if( !Of.TryGetValue( Want[nAt + n], out q ) || q.Count == 0 ) return false; anTo[n] = q.Dequeue(); }
+				for( int n = 0; n < nTris; n++ ) for( int c = 0; c < 3; c++ ) a.Sg.Indices[(int)a.M.FirstIndex + n * 3 + c] = Was[anTo[n] * 3 + c];
+				nAt += nTris;
+			}
+			return true;
+		}
 		public static string PutLists( ApeFile f, XbWorld w, List<string> Lines ) {
-			var Want = new Dictionary<string, List<string>>();
+			var Want = new Dictionary<string, List<string>>(); var Mix = new Dictionary<string, List<string>>();
 			foreach( string s in Lines ) {
+				if( s.StartsWith( "mix " ) ) { string[] b = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> g; if( !Mix.TryGetValue( b[1], out g ) ) Mix[b[1]] = g = new List<string>(); g.AddRange( b.Skip( 2 ) ); continue; }
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> h;
 				if( a.Length < 2 ) continue;
 				if( !Want.TryGetValue( a[0], out h ) ) Want[a[0]] = h = new List<string>();
 				h.AddRange( a.Skip( 1 ) );
 			}
 			int nAsked = Want.Count, nPut = 0, nDraw = 0; var Bad = new List<string>();
-			foreach( ListIn L in Lists( f, w ) ) {
+			List<ListIn> All = Lists( f, w );
+			foreach( ListIn L in All ) {
 				string sKey = _ListKey( L ); List<string> h;
 				if( !Want.TryGetValue( sKey, out h ) ) continue;
 				Want.Remove( sKey );
@@ -671,7 +700,11 @@ namespace Unpasm {
 				if( L.Want.Count >= 12 && StripOrder.DrawsAs( P, L.Want.Take( L.C.ListTriCount ).ToList(), L.Want.Skip( L.C.ListTriCount ).ToList() ) ) nDraw++;
 			}
 			Bad.AddRange( Want.Keys );
-			return string.Format( "saved list orders: {0}, {1} put back ({2} the stripper draws as compiled){3}", nAsked, nPut, nDraw, Bad.Count > 0 ? ", NOT right for the source: " + string.Join( " ", Bad ) : "" );
+			// (the lists of a material laid among each other as the line says, each in its own order)
+			int nMix = Mix.Count;
+			foreach( var g in All.GroupBy( l => { string k = _ListKey( l ); return k.Substring( 0, k.LastIndexOf( '.' ) ); } ).ToList() ) { List<string> t; if( Mix.TryGetValue( g.Key, out t ) ) { Mix.Remove( g.Key ); if( !_MixLists( g.ToList(), t ) ) Bad.Add( "mix " + g.Key ); } }
+			Bad.AddRange( Mix.Keys.Select( k => "mix " + k ) );
+			return string.Format( "saved list orders: {0}, {1} put back ({2} the stripper draws as compiled), {4} materials' lists laid among each other{3}", nAsked, nPut, nDraw, Bad.Count > 0 ? ", NOT right for the source: " + string.Join( " ", Bad ) : "", nMix );
 		}
 
 		// The stripped lists the source's order does not give: an order that gives the compiled strips' indices, the vertices' numbers and

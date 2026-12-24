@@ -18,6 +18,36 @@
 // The placed mesh was another shape than the drawn one, and the world is cut along it: the shape is read from the world's
 // own geometry at the placements (StandInCut below), the drawn mesh gives its bones, materials and vertex format.
 // Repair 1's gosr_door2 (its four upper doorways) with gosr_door1.
+//
+//   <placed mesh>,<mesh>,-nohull
+//
+// The drawn mesh's undrawn triangles left out.  In pasm's lightmapper every material of a placed object blocks light, an
+// undrawn one too: GRMRRata_00's collision box round its whole body darkened the floor under Research 1's parked RATs, where
+// retail's has the light between the wheels.
+//
+//   <placed mesh>,<mesh>,-colours
+//
+// Vertices added until pasm makes as many as retail's worlds hold baked colours for in each vertex buffer of a placement (their
+// colour streams): a corner that shares its vertex gets one of its own, the texture place moved a little; no triangle moves.
+// What the missing mesh had there is not known, only how many.  gormpmain1 is in the master with 921 vertices, and Reactor 1's
+// placements hold 947 colours: retail baked an older one.
+//
+//   <placed mesh>,<mesh>,-tris:<n>
+//
+// n triangles added, the biggest cut at their middles on their own planes.  A world's init block keeps three colours of room
+// for every triangle of a placed mesh pasm lights (LightMapGen.cpp 787, KongToWorldInitFile.cpp 221), so the size of retail's
+// block says how many the missing mesh had: n = the block's bytes short / 12 / placements.
+//
+//   <placed mesh>,<mesh>,-box:<half x>:<half y>:<half z>:<centre y>:<texture>
+//
+// A mesh known only by its shadow in retail's lightmaps (gp_plife01, gp_grenade1: pickups the game draws something else for):
+// a closed box, its material see-through with that texture of the master's (pasm lets 1 - the alpha of its top left texel pass
+// at each wall).  Written though no placement holds baked colours.
+//
+//   <placed mesh>,<mesh>,-cast
+//
+// Written though no placement holds baked colours: retail's bake had the mesh as a blocker only (the numbers in its worlds'
+// lightmap names count it).
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -25,6 +55,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 11/19/26 unpasm      Created.
 // 12/23/26 unpasm      -cut: a stand-in shaped by the world's cut at its placements (StandInCut).
+// 12/24/26 unpasm      -nohull, -colours, -box.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -39,13 +70,25 @@ namespace Unpasm {
 		public List<KeyValuePair<string, string>> Attach = new List<KeyValuePair<string, string>>();	// mesh, bone of the base
 		public bool NoLights;
 		public bool Cut;		// (the shape from the world's cut at the placements: StandInCut)
+		public bool NoHull;		// (without the undrawn triangles)
+		public bool Cast;		// (written though no placement holds baked colours)
+		public int Tris;		// (triangles added)
+		public bool Colours;	// (as many vertices as the placements' colour streams)
+		public int[] ColoursOff = { 0, 0 };	// (-colours:n[:m]: pasm was seen to make n (m) more in the buffer than counted here)
+		public double[] Box;	// (half x, half y, half z, centre y: a closed see-through box)
+		public string BoxTexture;
+
+		public bool Plain {		// (the drawn mesh as it is)
+			get { return Attach.Count == 0 && !NoLights && !Cut && !NoHull && !Colours && Tris == 0 && Box == null; }
+		}
 
 		public IEnumerable<string> Meshes {
 			get { return new[] { Base }.Concat( Attach.Select( a => a.Key ) ); }
 		}
 
 		public override string ToString() {
-			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "");
+			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "")
+				+ (NoHull ? ", without its undrawn triangles" : "") + (Box != null ? " (written as a see-through box, its shadow in retail's lightmaps)" : "") + (Tris > 0 ? ", " + Tris + " triangles added" : "") + (Colours ? ", with as many vertices as retail's baked colours" : "");
 		}
 
 		// "<mesh> [<mesh>@<bone>]... [-lights]"...
@@ -56,13 +99,30 @@ namespace Unpasm {
 					r.NoLights = true;
 				} else if( sTok.Equals( "-cut", StringComparison.OrdinalIgnoreCase ) ) {
 					r.Cut = true;
+				} else if( sTok.Equals( "-nohull", StringComparison.OrdinalIgnoreCase ) ) {
+					r.NoHull = true;
+				} else if( sTok.Equals( "-colours", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Colours = true;
+				} else if( sTok.StartsWith( "-tris:", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Tris = int.Parse( sTok.Substring( 6 ) );
+				} else if( sTok.StartsWith( "-colours:", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Colours = true;
+					int[] an = sTok.Split( ':' ).Skip( 1 ).Select( int.Parse ).ToArray();
+					r.ColoursOff = new[] { an[0], an.Length > 1 ? an[1] : 0 };
+				} else if( sTok.StartsWith( "-box:", StringComparison.OrdinalIgnoreCase ) && sTok.Split( ':' ).Length == 6 ) {
+					string[] b = sTok.Split( ':' );
+					r.Box = b.Skip( 1 ).Take( 4 ).Select( x => double.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+					r.BoxTexture = b[5];
+					r.Cast = true;
+				} else if( sTok.Equals( "-cast", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Cast = true;
 				} else if( r.Base == null && !sTok.Contains( "@" ) ) {
 					r.Base = sTok;
 				} else if( sTok.Contains( "@" ) ) {
 					int n = sTok.IndexOf( '@' );
 					r.Attach.Add( new KeyValuePair<string, string>( sTok.Substring( 0, n ), sTok.Substring( n + 1 ) ) );
 				} else if( sTok != "+" ) {
-					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights] [-cut])" );
+					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights] [-cut] [-nohull] [-tris:n] [-colours[:n[:m]]] [-cast] [-box:x:y:z:cy:texture])" );
 				}
 			}
 			if( r.Base == null ) {
@@ -75,8 +135,19 @@ namespace Unpasm {
 	static class StandIn {
 		// The stand-in: the base APE with each attachment merged in (its bones under the attach bone, its vertices moved
 		// into the base's model space), the lights left out when asked...
-		public static ApeFile Build( StandInRecipe r, Func<string, ApeFile> Decompiled, Func<IEnumerable<XbWorld>> Worlds = null ) {
+		public static ApeFile Build( StandInRecipe r, Func<string, ApeFile> Decompiled, Func<IEnumerable<XbWorld>> Worlds = null, Func<string, XbMesh> Compiled = null ) {
 			ApeFile Ape = Decompiled( r.Base );
+			// (how many more vertices pasm made of each mesh than its source's distinct ones, as the master shows)
+			int[] anMore = { 0, 0 };
+			if( r.Colours && Compiled != null && !r.Cut && r.Box == null ) {
+				foreach( string sMesh in r.Meshes ) {
+					int[] an = _Counts( sMesh == r.Base ? Ape : Decompiled( sMesh ) );
+					foreach( XbVB v in Compiled( sMesh ).VBs ) {
+						anMore[v.BytesPerVertex > 36 ? 1 : 0] += v.VtxCount;
+					}
+					anMore[0] -= an[0]; anMore[1] -= an[1];
+				}
+			}
 			if( r.Cut && Worlds != null ) {
 				StandInCut.Shape( Ape, r, Worlds() );
 			}
@@ -86,8 +157,307 @@ namespace Unpasm {
 			if( r.NoLights ) {
 				Ape.Lights.Clear();
 			}
+			if( r.NoHull ) {
+				_DropUndrawn( Ape );
+			}
+			if( r.Box != null ) {
+				_Box( Ape, r );
+			}
+			if( r.Tris > 0 ) {
+				_AddTris( Ape, r.Placed, r.Tris );
+			}
+			if( r.Colours && Worlds != null ) {
+				_ToColours( Ape, r, Worlds(), anMore );
+			}
 			Ape.Name = r.Placed;
 			return Ape;
+		}
+
+		static bool _Undrawn( ApeMaterial m ) {
+			return (m.Flags & 0x1) != 0 || (m.Commands.Flags & 0x1) != 0;		// APE_MAT_FLAGS_NO_DRAW
+		}
+		static bool _TwoSided( ApeMaterial m ) {
+			return m.Layers.Count > 0 && m.Layers[0].TwoSided != 0;
+		}
+
+		static void _DropUndrawn( ApeFile Ape ) {
+			foreach( ApeSegment s in Ape.Segments.Where( s => s.Materials.Any( m => !_Undrawn( m ) ) ) ) {
+				List<uint> Kept = new List<uint>();
+				foreach( ApeMaterial m in s.Materials.Where( m => !_Undrawn( m ) ) ) {
+					uint nFirst = (uint)Kept.Count;
+					Kept.AddRange( s.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ) );
+					m.FirstIndex = nFirst;
+				}
+				s.Indices = Kept;
+				s.Materials.RemoveAll( _Undrawn );
+				_DropUnusedVerts( s );
+			}
+		}
+
+		// The vertices no triangle uses taken out (pasm gives those of a segment a place in the vertex buffer)...
+		static void _DropUnusedVerts( ApeSegment s ) {
+			int[] anNew = Enumerable.Repeat( -1, s.Verts.Count ).ToArray();
+			foreach( uint i in s.Indices ) {
+				anNew[(int)i] = 0;
+			}
+			List<ApeVert> Kept = new List<ApeVert>();
+			for( int i = 0; i < anNew.Length; i++ ) {
+				if( anNew[i] == 0 ) {
+					anNew[i] = Kept.Count;
+					Kept.Add( s.Verts[i] );
+				}
+			}
+			s.Verts = Kept;
+			s.Indices = s.Indices.Select( i => (uint)anNew[(int)i] ).ToList();
+		}
+
+		// One closed box in place of the mesh: the first segment with its first drawn material, made see-through (shader
+		// cBASE, the texture's alpha the mask) and one-sided...
+		static void _Box( ApeFile Ape, StandInRecipe r ) {
+			ApeSegment s = Ape.Segments.First( g => g.Verts.Count > 0 && g.Materials.Any( m => !_Undrawn( m ) ) );
+			ApeMaterial Mtl = s.Materials.First( m => !_Undrawn( m ) );
+			ApeVert Like = s.Verts[(int)s.Indices[(int)Mtl.FirstIndex]];
+			List<ApeVert> Verts = new List<ApeVert>();
+			List<uint> Idx = new List<uint>();
+			double[] h = r.Box;
+			for( int nAxis = 0; nAxis < 3; nAxis++ ) {
+				for( int nSide = -1; nSide <= 1; nSide += 2 ) {
+					int u = (nAxis + 1) % 3, w = (nAxis + 2) % 3;
+					uint n = (uint)Verts.Count;
+					foreach( int[] c in new[] { new[] { -1, -1 }, new[] { 1, -1 }, new[] { 1, 1 }, new[] { -1, 1 } } ) {
+						double[] p = new double[3], d = new double[3];
+						p[nAxis] = nSide * h[nAxis]; p[u] = c[0] * h[u]; p[w] = c[1] * h[w]; d[nAxis] = nSide;
+						// (the texture's top left texel only: what pasm's lightmapper takes for the whole material)
+						ApeVert v = StandInCut._Vert( Like, p[0], p[1] + h[3], p[2], d[0], d[1], d[2], 0, 0 );
+						Verts.Add( v );
+					}
+					Idx.AddRange( nSide < 0 ? new[] { n, n + 1, n + 2, n, n + 2, n + 3 } : new[] { n, n + 2, n + 1, n, n + 3, n + 2 } );
+				}
+			}
+			Mtl = new ApeMaterial();
+			for( int i = 0; i < 4; i++ ) {
+				Mtl.Layers.Add( new ApeLayer() );
+			}
+			Mtl.LayersUsed = 1;
+			Mtl.Layers[0].Textured = 1;
+			Mtl.Layers[0].Texnames[ApeLayer.TEXTURE_DIFFUSE] = r.BoxTexture;
+			Mtl.Commands.ShaderNum = Mtl.Layers[0].Commands.ShaderNum = 1;		// FSHADERS_cBASE
+			Mtl.Commands.Tint = Mtl.Layers[0].Commands.Tint = new Vec3( 1, 1, 1 );
+			Mtl.NumIndices = (uint)Idx.Count;
+			s.Materials = new List<ApeMaterial> { Mtl };
+			s.Verts = Verts;
+			s.Indices = Idx;
+			Ape.Segments = new List<ApeSegment> { s };
+		}
+
+		// The vertex buffer a material's vertices go to: those with a second texture place have their own (44 bytes a vertex, after
+		// the 36 byte ones)...
+		static int _Buffer( ApeMaterial m ) {
+			// (the shaders that lay a second texture over the first by its own texture places: oBASE_LERP_tLAYER...)
+			int n = m.Commands.ShaderNum;		// (Decompile's APE_ numbers)
+			return (n >= 6 && n <= 12) || (n >= 26 && n <= 28) ? 1 : 0;
+		}
+
+		// How many vertices pasm makes of the mesh in each buffer: the materials' distinct ones (an undrawn one's too), a two-sided material's twice...
+		static int[] _Counts( ApeFile Ape ) {
+			int[] an = new int[2];
+			foreach( ApeSegment s in Ape.Segments ) {
+				HashSet<string>[] Seen = { new HashSet<string>(), new HashSet<string>() }, Back = { new HashSet<string>(), new HashSet<string>() };
+				foreach( ApeMaterial m in s.Materials ) {
+					int b = _Buffer( m );
+					for( uint k = m.FirstIndex; k < m.FirstIndex + m.NumIndices; k++ ) {
+						string sKey = _Key( s.Verts[(int)s.Indices[(int)k]], b );
+						Seen[b].Add( sKey );
+						if( _TwoSided( m ) ) Back[b].Add( sKey );
+					}
+				}
+				for( int b = 0; b < 2; b++ ) an[b] += Seen[b].Count + Back[b].Count;
+			}
+			return an;
+		}
+		static string _Key( ApeVert v, int nBuffer ) {
+			var IC = System.Globalization.CultureInfo.InvariantCulture;
+			return string.Join( " ", new[] { v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.R, v.G, v.B, v.A, v.U[0], v.V[0],
+				nBuffer > 0 ? v.U[1] : 0, nBuffer > 0 ? v.V[1] : 0, v.BoneIndex[0], v.Weight[0] }.Select( f => f.ToString( "R", IC ) ) );
+		}
+
+		static void _ToColours( ApeFile Ape, StandInRecipe r, IEnumerable<XbWorld> Worlds, int[] anMore ) {
+			List<int[]> Want = Worlds.SelectMany( w => w.Shapes ).Where( s => s.Type == XbWorld.SHAPE_MESH && s.ColorStreams.Count > 0 && r.Placed.Equals( s.MeshName, StringComparison.OrdinalIgnoreCase ) )
+				.Select( s => Enumerable.Range( 0, 2 ).Select( b => s.ColorStreams.Where( c => c.Key == b ).Sum( c => c.Value.Length ) ).ToArray() ).ToList();
+			if( Want.Count == 0 || Want.Any( a => a[0] != Want[0][0] || a[1] != Want[0][1] ) ) {
+				Console.WriteLine( "unpasm: {0}: its placements hold no colours, or not the same count: no vertices added", r.Placed );
+				return;
+			}
+			Func<int[]> Have = () => _Counts( Ape ).Select( ( n, b ) => n + anMore[b] + r.ColoursOff[b] ).ToArray();
+			int[] anHave = Have();
+			for( int b = 0; b < 2; b++ ) {
+				int nAdd = Want[0][b] - anHave[b];
+				if( nAdd < 0 ) {
+					Console.WriteLine( "unpasm: {0}: {1} vertices in buffer {2}, retail's colours are {3}: none added", r.Placed, anHave[b], b, Want[0][b] );
+					continue;
+				}
+				// (a simple shape has too few corners: each triangle in four, on its own plane)
+				while( nAdd > _Split( Ape, b, nAdd, true ) ) {
+					if( !_Quarter( Ape, b ) ) {
+						throw new Exception( r.Placed + ": no triangles for vertex buffer " + b );
+					}
+					nAdd = Want[0][b] - Have()[b];
+					if( nAdd < 0 ) {
+						throw new Exception( r.Placed + ": too many vertices once its triangles are cut in four" );
+					}
+				}
+				_Split( Ape, b, nAdd, false );
+			}
+			int[] anNow = Have();
+			Console.WriteLine( "unpasm: {0}: {1} + {2} vertices, {3} + {4} once as many as retail's baked colours", r.Placed, anHave[0], anHave[1], anNow[0], anNow[1] );
+		}
+
+		// Corners given a vertex of their own, up to nAdd (bCount: only how many could be).  One vertex each, its texture place
+		// moved by a step no other of the vertex has...
+		static int _Split( ApeFile Ape, int nBuffer, int nAdd, bool bCount ) {
+			int nDone = 0;
+			foreach( ApeSegment s in Ape.Segments ) {
+				Dictionary<string, int> Uses = new Dictionary<string, int>(), Steps = new Dictionary<string, int>();
+				List<ApeMaterial> Mtls = s.Materials.Where( m => !_Undrawn( m ) && _Buffer( m ) == nBuffer ).ToList();
+				foreach( ApeMaterial m in Mtls ) {
+					for( uint k = m.FirstIndex; k < m.FirstIndex + m.NumIndices; k++ ) {
+						string sKey = _Key( s.Verts[(int)s.Indices[(int)k]], nBuffer );
+						int n;
+						Uses.TryGetValue( sKey, out n );
+						// (a two-sided material's stays: its back would be one more)
+						Uses[sKey] = _TwoSided( m ) ? -1000000 : n + 1;
+					}
+				}
+				foreach( ApeMaterial m in Mtls ) {
+					for( uint k = m.FirstIndex; k < m.FirstIndex + m.NumIndices && nDone < nAdd; k++ ) {
+						ApeVert v = s.Verts[(int)s.Indices[(int)k]];
+						string sKey = _Key( v, nBuffer );
+						if( !Uses.ContainsKey( sKey ) || Uses[sKey] < 2 ) {
+							continue;
+						}
+						Uses[sKey]--;
+						nDone++;
+						if( bCount ) {
+							continue;
+						}
+						int nStep;
+						Steps.TryGetValue( sKey, out nStep );
+						Steps[sKey] = ++nStep;
+						ApeVert o = _Copy( v );
+						o.U[0] += nStep / 256f;
+						s.Indices[(int)k] = (uint)s.Verts.Count;
+						s.Verts.Add( o );
+					}
+				}
+			}
+			return nDone;
+		}
+
+		// nAdd more triangles, the shape as it was: the biggest one-sided drawn ones of the first buffer cut in three at their
+		// middle (two more each), the last in two at an edge for an odd number...
+		static void _AddTris( ApeFile Ape, string sPlaced, int nAdd ) {
+			var All = new List<Tuple<double, ApeSegment, uint>>();
+			foreach( ApeSegment s in Ape.Segments ) {
+				foreach( ApeMaterial m in s.Materials.Where( m => !_Undrawn( m ) && !_TwoSided( m ) && _Buffer( m ) == 0 ) ) {
+					for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+						Vec3 a = s.Verts[(int)s.Indices[(int)k]].Pos;
+						Vec3 x = _Cross( _Sub( s.Verts[(int)s.Indices[(int)k + 1]].Pos, a ), _Sub( s.Verts[(int)s.Indices[(int)k + 2]].Pos, a ) );
+						All.Add( Tuple.Create( _Dot( x, x ), s, k ) );
+					}
+				}
+			}
+			int nCuts = (nAdd + 1) / 2;
+			if( All.Count < nCuts ) {
+				// (a simple shape: every one in four first)
+				if( All.Count == 0 || All.Count * 3 > nAdd ) {
+					throw new Exception( sPlaced + ": no way to add " + nAdd + " triangles to its " + All.Count );
+				}
+				_Quarter( Ape, 0 );
+				_AddTris( Ape, sPlaced, nAdd - All.Count * 3 );
+				return;
+			}
+			var Cut = new Dictionary<ApeSegment, Dictionary<uint, bool>>();		// (true: in two)
+			int n = 0;
+			foreach( var t in All.OrderByDescending( t => t.Item1 ).Take( nCuts ) ) {
+				if( !Cut.ContainsKey( t.Item2 ) ) {
+					Cut[t.Item2] = new Dictionary<uint, bool>();
+				}
+				Cut[t.Item2][t.Item3] = ++n == nCuts && nAdd % 2 == 1;
+			}
+			foreach( ApeSegment s in Cut.Keys ) {
+				List<uint> Idx = new List<uint>();
+				foreach( ApeMaterial m in s.Materials ) {
+					uint nFirst = (uint)Idx.Count;
+					for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+						uint a = s.Indices[(int)k], b = s.Indices[(int)k + 1], c = s.Indices[(int)k + 2], v = (uint)s.Verts.Count;
+						bool bTwo;
+						if( !Cut[s].TryGetValue( k, out bTwo ) ) {
+							Idx.AddRange( new[] { a, b, c } );
+							continue;
+						}
+						s.Verts.Add( _Mean( bTwo ? new[] { s.Verts[(int)a], s.Verts[(int)b] } : new[] { s.Verts[(int)a], s.Verts[(int)b], s.Verts[(int)c] } ) );
+						Idx.AddRange( bTwo ? new[] { a, v, c, v, b, c } : new[] { a, b, v, b, c, v, c, a, v } );
+					}
+					m.FirstIndex = nFirst; m.NumIndices = (uint)Idx.Count - nFirst;
+				}
+				s.Indices = Idx;
+			}
+		}
+		static ApeVert _Mean( ApeVert[] v ) {
+			ApeVert o = _Copy( v[0] );
+			o.Pos = new Vec3( v.Average( p => p.Pos.X ), v.Average( p => p.Pos.Y ), v.Average( p => p.Pos.Z ) );
+			o.Norm = _Norm( new Vec3( v.Sum( p => p.Norm.X ), v.Sum( p => p.Norm.Y ), v.Sum( p => p.Norm.Z ) ) );
+			for( int i = 0; i < 4; i++ ) {
+				o.U[i] = v.Average( p => p.U[i] ); o.V[i] = v.Average( p => p.V[i] );
+			}
+			return o;
+		}
+
+		// Each drawn triangle of the buffer's materials cut in four at its edges' middles...
+		static bool _Quarter( ApeFile Ape, int nBuffer ) {
+			bool bAny = false;
+			foreach( ApeSegment s in Ape.Segments ) {
+				List<uint> Idx = new List<uint>();
+				Dictionary<ulong, uint> Mid = new Dictionary<ulong, uint>();
+				Func<uint, uint, uint> Middle = ( a, b ) => {
+					ulong nKey = ((ulong)Math.Min( a, b ) << 32) | Math.Max( a, b );
+					uint n;
+					if( !Mid.TryGetValue( nKey, out n ) ) {
+						ApeVert p = s.Verts[(int)a], q = s.Verts[(int)b], o = _Copy( p );
+						o.Pos = new Vec3( (p.Pos.X + q.Pos.X) / 2, (p.Pos.Y + q.Pos.Y) / 2, (p.Pos.Z + q.Pos.Z) / 2 );
+						o.Norm = _Norm( new Vec3( p.Norm.X + q.Norm.X, p.Norm.Y + q.Norm.Y, p.Norm.Z + q.Norm.Z ) );
+						for( int i = 0; i < 4; i++ ) {
+							o.U[i] = (p.U[i] + q.U[i]) / 2; o.V[i] = (p.V[i] + q.V[i]) / 2;
+						}
+						Mid[nKey] = n = (uint)s.Verts.Count;
+						s.Verts.Add( o );
+					}
+					return n;
+				};
+				foreach( ApeMaterial m in s.Materials ) {
+					uint nFirst = (uint)Idx.Count;
+					bool bCut = !_Undrawn( m ) && _Buffer( m ) == nBuffer;
+					for( uint k = m.FirstIndex; k + 2 < m.FirstIndex + m.NumIndices; k += 3 ) {
+						uint a = s.Indices[(int)k], b = s.Indices[(int)k + 1], c = s.Indices[(int)k + 2];
+						if( !bCut ) {
+							Idx.AddRange( new[] { a, b, c } );
+							continue;
+						}
+						uint ab = Middle( a, b ), bc = Middle( b, c ), ca = Middle( c, a );
+						Idx.AddRange( new[] { a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca } );
+						bAny = true;
+					}
+					m.FirstIndex = nFirst; m.NumIndices = (uint)Idx.Count - nFirst;
+				}
+				s.Indices = Idx;
+			}
+			return bAny;
+		}
+
+		static ApeVert _Copy( ApeVert v ) {
+			ApeVert o = new ApeVert { Pos = v.Pos, Norm = v.Norm, R = v.R, G = v.G, B = v.B, A = v.A, NumWeights = v.NumWeights };
+			Array.Copy( v.U, o.U, 4 ); Array.Copy( v.V, o.V, 4 ); Array.Copy( v.BoneIndex, o.BoneIndex, 4 ); Array.Copy( v.Weight, o.Weight, 4 );
+			return o;
 		}
 
 		static void _Attach( ApeFile Ape, ApeFile Part, string sBone, string sPart ) {

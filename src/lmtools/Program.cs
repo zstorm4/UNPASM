@@ -140,6 +140,7 @@ namespace Unpasm {
 					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
 					return n;
 				}
+				case "standin":		return _StandIn( asArgs );
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
@@ -5321,6 +5322,40 @@ namespace Unpasm {
 			return "\"" + t + new string( '\\', nBs ) + "\"";
 		}
 
+		// standin <mst> <out folder> <mesh>... [-from <folder of .ape>]: the meshes of standins.csv written by themselves, those too
+		// that the master holds (gormpmain1: Reactor 1 was baked with an older one; its stand-in is for that bake only, the mesh the
+		// master gets is `meshes`').  -from: the meshes they are built from read there, not decompiled again...
+		static int _StandIn( string[] asArgs ) {
+			int nFrom = Array.IndexOf( asArgs, "-from" );
+			string sFrom = nFrom > 0 ? asArgs[nFrom + 1] : null;
+			Dictionary<string, StandInRecipe> All = DataFiles.StandIns();
+			Directory.CreateDirectory( asArgs[2] );
+			int nFailed = 0;
+			using( Mst Master = new Mst( asArgs[1] ) ) {
+				List<XbWorld> Worlds = null;
+				foreach( string sMesh in asArgs.Skip( 3 ).Take( (nFrom > 0 ? nFrom : asArgs.Length) - 3 ) ) {
+					StandInRecipe r;
+					if( !All.TryGetValue( sMesh, out r ) ) {
+						Console.WriteLine( "unpasm: {0}: no row in standins.csv", sMesh );
+						nFailed++;
+						continue;
+					}
+					Func<string, ApeFile> Decompiled = sName => {
+						if( sFrom != null ) {
+							return ApeFile.Read( File.ReadAllBytes( Directory.GetFiles( sFrom, sName + ".ape", SearchOption.AllDirectories ).First() ) );
+						}
+						string sNoAid;
+						return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );
+					};
+					ApeFile Ape = StandIn.Build( r, Decompiled, () => (Worlds = Worlds ?? Master.Entries.Where( e => e.Ext == "wld" ).Select( e => XbWorld.Read( Master, e ) ).ToList())
+						.Where( w => w.Shapes.Any( s => sMesh.Equals( s.MeshName, StringComparison.OrdinalIgnoreCase ) ) ), sName => XbMesh.Read( Master, Master.Find( sName + ".ape" ) ) );
+					File.WriteAllBytes( Path.Combine( asArgs[2], sMesh.ToLowerInvariant() + ".ape" ), Ape.Write() );
+					Console.WriteLine( "unpasm: {0} = {1}", sMesh, r );
+				}
+			}
+			return nFailed;
+		}
+
 		// meshes --jobs: n processes of this exe (meshes ... --child <folder> <k>) share out the jobs; their reports printed in
 		// turn and their counts added to this process's; returns how many failed (a mesh no process finished counts)...
 		static int _MeshChildren( string[] asArgs, List<KeyValuePair<string, MstEntry>> Jobs, int n, ref int nWritten, ref int nAids, ref int nStandIns, ref int nInWorld, ref int nShared ) {
@@ -5639,7 +5674,7 @@ namespace Unpasm {
 						Recipe = new StandInRecipe { Placed = sPlaced, Base = sDrawn };
 					}
 					// (only where the master shows the bake had the mesh: a placeholder pasm skipped stays skipped)
-					if( !BakedInRetail.Contains( sPlaced ) ) {
+					if( !BakedInRetail.Contains( sPlaced ) && !Recipe.Cast ) {
 						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the master, drawn as {1}) has no baked lighting in any placement: no stand-in", sPlaced, Recipe );
 						continue;
 					}
@@ -5649,7 +5684,7 @@ namespace Unpasm {
 						continue;
 					}
 					Copies.Add( new KeyValuePair<string, MstEntry>( sPlaced, Master.Find( Recipe.Base + ".ape" ) ) );
-					if( Recipe.Attach.Count > 0 || Recipe.NoLights || Recipe.Cut ) {
+					if( !Recipe.Plain ) {
 						Recipes.Add( Recipe );
 					}
 				}
@@ -5686,7 +5721,7 @@ namespace Unpasm {
 						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
-							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ) );
+							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ), sName => XbMesh.Read( Master, Master.Find( sName + ".ape" ) ) );
 						}
 						// (lmpass.csv: this mesh's mask texture as its own copy, which pasm's lightmapper doesn't find)...
 						foreach( string[] p in LmPass.Where( p => p[0].Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) ) {

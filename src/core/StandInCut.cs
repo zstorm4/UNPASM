@@ -413,7 +413,7 @@ namespace Unpasm {
 		}
 
 		// A vertex as the drawn mesh's (its bone, weights and colour), at this place; the texture laid flat, 8 units a tile...
-		static ApeVert _Vert( ApeVert Like, double x, double y, double z, double nx, double ny, double nz, double u, double v ) {
+		internal static ApeVert _Vert( ApeVert Like, double x, double y, double z, double nx, double ny, double nz, double u, double v ) {
 			ApeVert o = new ApeVert { R = Like.R, G = Like.G, B = Like.B, A = Like.A, NumWeights = Like.NumWeights };
 			Array.Copy( Like.BoneIndex, o.BoneIndex, 4 );
 			Array.Copy( Like.Weight, o.Weight, 4 );

@@ -45,7 +45,7 @@ namespace Unpasm {
 							nAll++; if( bTurn ) nAllExact++;
 							if( !p.Cut ) continue;
 							nPieces++; if( bTurn ) nExact++; else if( Near.Contains( sT + _Turn( _R( q[0] ), _R( q[1] ), _R( q[2] ) ) ) ) { nNear++; Diff.Add( string.Format( "  near: vol {0} {1} {2}", p.Vol, m.Layers[0].Texnames[0], string.Join( " ", q.Select( x => string.Format( "({0:R} {1:R} {2:R})", x.X, x.Y, x.Z ) ) ) ) + (sSay != "" ? "\n    of " + string.Join( " ", t.Select( x => string.Format( "({0:R} {1:R} {2:R})", x.P.X, x.P.Y, x.P.Z ) ) ) + "\n" + sSay : "") ); sSay = ""; }
-							else if( bSay && nSay++ < 12 ) Console.WriteLine( "  no such piece: vol {0} {1} {2}", p.Vol, m.Layers[0].Texnames[0], string.Join( " ", q.Select( x => x.ToString() ) ) );
+							else if( bSay && nSay++ < 12 ) { Console.WriteLine( "  no such piece: vol {0} {1} {2}\n{3}", p.Vol, m.Layers[0].Texnames[0], string.Join( " ", q.Select( x => x.ToString() ) ), sSay ); sSay = ""; }
 							if( Seq.ContainsKey( sT + _P( q[0] ) + _P( q[1] ) + _P( q[2] ) ) ) nFirst++;
 						}
 					}

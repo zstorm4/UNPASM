@@ -450,11 +450,13 @@ namespace Unpasm {
 			for( int i = 0; i < 4; i++ ) {
 				m.Layers.Add( new ApeLayer() );
 			}
+			bool bEnvThird = false;
 			// A two-layer lerp shader on a material of one layer (the art names the shader itself): pasm made one texture
 			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00; in worlds too: Station 1 tess_grat01)...
 			if( OneLayerLerp && (_bObjectMesh || OneLayerWorlds) && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
-				&& Mtl.Layers[2] == null ) {
+				&& (Mtl.Layers[2] == null || (OneLayerWorlds && !_bObjectMesh && sSurface.EndsWith( "_ADD_rbENV" ))) ) {		// (with an environment map: Sneak 2 brz)
 				nLayers = 1;
+				bEnvThird = Mtl.Layers[2] != null;
 				OneLayerLerpCount++;
 			}
 			m.LayersUsed = (uint)nLayers;
@@ -471,6 +473,8 @@ namespace Unpasm {
 				// The environment map as the second layer's diffuse, as most of the art has it (pasm's "legacy" way; the
 				// base layer's reflection slot compiles the same)...
 				m.Layers[1].Texnames[ApeLayer.TEXTURE_DIFFUSE] = _Tex( Mtl.Layers[1] );
+			} else if( bEnvThird ) {
+				Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = _Tex( Mtl.Layers[2] );
 			} else if( nLayers == 2 ) {
 				m.Layers[1].Texnames[ApeLayer.TEXTURE_DIFFUSE] = _Tex( Mtl.Layers[1] );
 				// The lerp-and-reflect shaders have the environment map as a third texture, read from the base

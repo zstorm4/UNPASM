@@ -182,7 +182,7 @@ namespace Unpasm {
 				ApeFile f = Cut( a, M.Read( e ), KindOrder.Both );
 				using( var Tsv = new StreamWriter( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".tsv" ) ) ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base.ToLowerInvariant() ) );
 				if( bWld ) {
-					ApeFile o = ForPack( a, f, sFile );
+					ApeFile o = ForPack( a, f, sFile ); bool bWas = KindOrder.s_bSay; KindOrder.s_bSay = true; Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Forecast( o, w ) ); KindOrder.s_bSay = bWas;
 					File.WriteAllBytes( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".wld" ), o.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".aid" ), true );
 				}
 				// (-v: a list's triangles the source files under another kind, or has not at all)

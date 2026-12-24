@@ -5346,6 +5346,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noannealowed" ) { StripInvert.AnnealOwed = false; continue; }		// (those starts: no hidden face of a strip committed later taken for given)
 				if( asArgs[i] == "--noannealaim" ) { StripInvert.AnnealAim = false; continue; }		// (StripAnneal: what the starts leave not annealed on with the moves for a face waited for)
 				if( asArgs[i] == "--annealaim" && i + 2 < asArgs.Length ) { StripInvert.AnnealAimRuns = int.Parse( asArgs[++i] ); StripInvert.AnnealAimStarts = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--annealstill" && i + 1 < asArgs.Length ) { StripInvert.AnnealStill = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--annealpolish" && i + 1 < asArgs.Length ) { StripInvert.AnnealPolish = int.Parse( asArgs[++i] ); continue; }		// (StripAnneal: ForceClimb's runs on a start's best order; 0: none)
 				if( asArgs[i] == "--forceruns" && i + 1 < asArgs.Length ) { StripInvert.ForceRuns = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the most forced runs a list)
 				if( asArgs[i] == "--widemaxfaces" && i + 1 < asArgs.Length ) { StripInvert.WideMaxFaces = int.Parse( asArgs[++i] ); continue; }		// (StripInvert: the longest list the wide search takes; 1000, was 600)

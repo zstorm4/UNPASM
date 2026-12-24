@@ -566,6 +566,11 @@ namespace Unpasm {
 			}
 			return _Valid( Ord, Rot );
 		}
+		// (a start left before its runs are up, and the aimed starts not begun where all before were left so: more than half of the rounds wrong in its
+		// least wrong order, and none less wrong for so many runs a face.  The list is not one the annealing brings nearer: something asked of it is
+		// not so.  grzazomba00 6615, 24 faces: 4 of 5 rounds wrong, 3 without the collision data, the same from all 14 starts, after 1,000 runs as after
+		// 100,000: two hours.  No other list of the 1,289 meshes ends a start with half its rounds wrong; --annealstill n, 0: never)
+		public static int AnnealStill = 200;
 		string _Anneal( ref int[] OrdIO, ref int[] RotIO, ref Res CurIO, int nSeed ) {
 			Random R = new Random( 7919 * (nSeed + 1) );
 			int[] Ord0 = OrdIO, Rot0 = RotIO;
@@ -577,8 +582,10 @@ namespace Unpasm {
 			int[] GOrd = null, GRot = null;
 			double fGLeast = double.MaxValue;
 			m_bAim = false;
+			int nStill = 0;
 			int nGo = -1, nMore = 0;		// (the start that goes on from the drift's order; one start more for it)
 			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0) + nMore; nStart++ ) {
+				if( nStart == AnnealStarts && nStill == nStart ) return sNote + " [no aimed starts]";
 				if( nStart == AnnealStarts ) {
 					m_bAim = true; _AimInit();
 					R = new Random( 7919 * (nSeed + 1) + 1 );		// (a draw of their own: the same whatever starts came before)
@@ -600,9 +607,10 @@ namespace Unpasm {
 					if( !Rs.Solved && Rs.Bad > Rs.Rounds ) { int[] RotT = Rot; if( _TurnFirst( Ord, ref RotT, ref Rs ) ) Rot = RotT; }
 					if( Rs.Solved ) { OrdIO = Ord; RotIO = Rot; CurIO = Rs; return sNote + " [annealed: right as it starts]"; }
 				}
-				int nTry = 0;
+				int nTry = 0, nLeastAt = 0, nLeastBad = Cur.Bad, nLeastRounds = Cur.Rounds;
 				bool bIntro = true;
 				for( int nRun = 0; nRun < nRuns && nTry < nRuns * 4; nTry++ ) {
+					if( AnnealStill > 0 && nLeastBad * 2 > nLeastRounds && nTry - nLeastAt > (long)AnnealStill * N ) { nStill++; break; }
 					double fT = fHot * FixedMath.Pow( AnnealCold / fHot, (double)nRun / nRuns );
 					if( bIntro ) { _Intro( Ord ); bIntro = false; }
 					int[] New = null, NewRot = new int[N];
@@ -670,7 +678,7 @@ namespace Unpasm {
 					Ord = New; Rot = NewRot;
 					Cur = Rn.E == 0 ? Rn : _Forced( Ord, Rot, true, 1e9 );
 					bIntro = true;
-					if( Cur.E < fLeast ) { fLeast = Cur.E; BOrd = Ord; BRot = Rot; }
+					if( Cur.E < fLeast ) { fLeast = Cur.E; BOrd = Ord; BRot = Rot; nLeastAt = nTry; nLeastBad = Cur.Bad; nLeastRounds = Cur.Rounds; }
 					// (every round right, a hidden face taken for given still left out: that reading may be the wrong one, so the stripper is asked)
 					if( Rn.E == 0 || (m_bAim && Rn.Bad == 0) ) {
 						Res Rs = _Eval( Ord, Rot, true );

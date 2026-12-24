@@ -149,7 +149,7 @@ namespace Unpasm {
 							int nLo, nHi;
 							if( !_DrawChange( Rng, an, a2, out nLo, out nHi ) ) continue;
 							int nD = Far( a2, nLo, nHi ) - Far( an, nLo, nHi );
-							if( nD > 0 && Rng.NextDouble() >= Math.Exp( -nD / fT ) ) continue;
+							if( nD > 0 && Rng.NextDouble() >= FixedMath.Exp( -nD / fT ) ) continue;
 							if( !L.Twice && !_CodedCollOk( L, a2, nLo, nHi ) ) continue;
 							nAsk++;
 							if( L.Twice ? !_ComboLegal( Mesh, L, a2 ) : !_QuickLegal( L, a2 ) ) continue;
@@ -383,7 +383,7 @@ namespace Unpasm {
 				foreach( _S6 q in a ) { afMax[0] = Math.Max( afMax[0], Math.Abs( q.X ) ); afMax[1] = Math.Max( afMax[1], Math.Abs( q.Y ) ); afMax[2] = Math.Max( afMax[2], Math.Abs( q.Z ) ); }
 				b0 = a[K.L.N];
 			}
-			Func<double, double> Ulp = v => { v = Math.Abs( v ); return v < 1e-30 ? 1e-37 : Math.Pow( 2, Math.Floor( Math.Log( v, 2 ) ) - 23 ); };
+			Func<double, double> Ulp = v => { v = Math.Abs( v ); return v < 1e-30 ? 1e-37 : FixedMath.Pow( 2, Math.Floor( FixedMath.Log2( v ) ) - 23 ); };
 			double[] afD = { afWant[0] / (double)fMul - b0.X, afWant[1] / (double)fMul - b0.Y, afWant[2] / (double)fMul - b0.Z };
 			double[] afU = { Ulp( afMax[0] ), Ulp( afMax[1] ), Ulp( afMax[2] ) };		// (about zero a step of the sum's own means nothing: the steps it was summed in)
 			Func<float, float, float, long[]> OffEnd = ( x, y, z ) => new[] { Math.Abs( _FStepsL( (float)(x * fMul), afWant[0] ) ), Math.Abs( _FStepsL( (float)(y * fMul), afWant[1] ) ), Math.Abs( _FStepsL( (float)(z * fMul), afWant[2] ) ) };
@@ -624,7 +624,7 @@ namespace Unpasm {
 				Queue<ApeMaterial> Q = new Queue<ApeMaterial>( O.Where( m => Was.Contains( m ) ) );
 				Put( Was.Select( m => O.Contains( m ) ? Q.Dequeue() : m ).ToList() );
 				if( !Known.Add( Key() ) ) continue;
-				aBy[i < nAlike ? 0 : 1].Add( new KeyValuePair<double, List<ApeMaterial>>( _SegSumSteps( Mesh, X.Seg, X.Ape ).Sum( v => Math.Log( 1 + Math.Abs( (double)v ), 2 ) ), X.Ape.Materials.ToList() ) );
+				aBy[i < nAlike ? 0 : 1].Add( new KeyValuePair<double, List<ApeMaterial>>( _SegSumSteps( Mesh, X.Seg, X.Ape ).Sum( v => FixedMath.Log2( 1 + Math.Abs( (double)v ) ) ), X.Ape.Materials.ToList() ) );
 			}
 			Put( Was );
 			foreach( var kvO in aBy[0].OrderBy( q => q.Key ).Take( aBy[1].Count > 0 ? ChainPlaces * 2 / 3 : ChainPlaces ).Concat( aBy[1].OrderBy( q => q.Key ) ).ToList() ) {

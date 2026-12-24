@@ -1980,7 +1980,7 @@ namespace Unpasm {
 				Res Rn = _Eval( OrdN, RotN, false );
 				nRuns++; nSince++;
 				int sN = _DriftScore( Rn );
-				if( sN >= s || Rnd.NextDouble() < Math.Exp( (sN - s) / s_afDrift[nCycle & 3] ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
+				if( sN >= s || Rnd.NextDouble() < FixedMath.Exp( (sN - s) / s_afDrift[nCycle & 3] ) * 0.5 ) { O = OrdN; R = RotN; s = sN; }
 				if( sN > nBest ) { Was.Add( Tuple.Create( OrdN, RotN, sN ) ); nBest = sN; BestO = OrdN; BestR = RotN; BestRes = Rn; nSince = 0; }
 				if( Rn.Solved ) break;
 				// (long without a gain: back to the furthest)

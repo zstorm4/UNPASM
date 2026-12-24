@@ -209,7 +209,7 @@ namespace Unpasm {
 				int nGot = Score( anT );
 				if( nGot > Best || bWhole ) { Best = nGot; BestOrder = anT.Select( n => (int[])aTurned[n].Clone() ).ToList(); }
 				if( bWhole ) return BestOrder;
-				if( nGot < nNow && Rnd.NextDouble() >= Math.Exp( (nGot - nNow) / fT ) ) continue;
+				if( nGot < nNow && Rnd.NextDouble() >= FixedMath.Exp( (nGot - nNow) / fT ) ) continue;
 				int[] z = an; an = anT; anT = z;
 				nNow = nGot;
 			}

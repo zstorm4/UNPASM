@@ -435,7 +435,7 @@ namespace Unpasm {
 				bool bMtlNow = _SumIs( L, 1, an, afM );
 				Func<int, float[], double> Off = ( w, s ) => {
 					double f = 0;
-					for( int j = 0; j < 3; j++ ) f += Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(s[j] * L.Mul[w]), L.Want[w][j] ) ), 2 );
+					for( int j = 0; j < 3; j++ ) f += FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(s[j] * L.Mul[w]), L.Want[w][j] ) ) );
 					return f;
 				};
 				Func<int[], double> Dist = o => {
@@ -464,7 +464,7 @@ namespace Unpasm {
 					double f = Dist( a2 );
 					// (sums first: a change that takes it further is asked of the stripper by how much further, ever more seldom through
 					// each hundred thousand tries)
-					if( f > fCur && (f > 1e8 || Rng.NextDouble() >= Math.Exp( (fCur - f) / (1.2 - nTry % 100000 / 100000.0) )) ) continue;
+					if( f > fCur && (f > 1e8 || Rng.NextDouble() >= FixedMath.Exp( (fCur - f) / (1.2 - nTry % 100000 / 100000.0) )) ) continue;
 					nAsked++;
 					if( L.Twice ? !_ComboLegal( Mesh, L, a2 ) : !_QuickLegal( L, a2 ) ) continue;
 					nTaken++;
@@ -717,7 +717,7 @@ namespace Unpasm {
 			float[] afT = new float[3];
 			Func<double> Off = () => {
 				double f = 0;
-				for( int j = 0; j < 3; j++ ) f += Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(afT[j] * L.Mul[w]), L.Want[w][j] ) ), 2 );
+				for( int j = 0; j < 3; j++ ) f += FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(afT[j] * L.Mul[w]), L.Want[w][j] ) ) );
 				return f;
 			};
 			int[] an0 = Enumerable.Range( 0, L.N ).Select( t => t * 3 ).ToArray(), an = new int[L.N];
@@ -1056,7 +1056,7 @@ namespace Unpasm {
 								}
 							}
 							int nOff = _PacketsOff( L, anT );
-							if( nOff > nNow && Rnd.NextDouble() >= Math.Exp( (nNow - nOff) / fT ) ) continue;
+							if( nOff > nNow && Rnd.NextDouble() >= FixedMath.Exp( (nNow - nOff) / fT ) ) continue;
 							nAsked++;
 							if( L.Twice ? !StripOrder.Perfect( _Decode( L, anT ) ) : !_QuickLegal( L, anT ) ) continue;
 							nLegal++;

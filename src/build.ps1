@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw "csc failed on unpasm.exe ($LASTEXITCODE)" }
 & $Csc @Flags '/define:LMTOOLS' "/out:$(Join-Path $Dist 'lmtools.exe')" $Core $LmTools
 if ($LASTEXITCODE -ne 0) { throw "csc failed on lmtools.exe ($LASTEXITCODE)" }
 # The searches' own source, as one hash: what lmtools meshes --listcache keeps is for these alone (core\ListCache.cs)...
-$Search = 'NvStrip.cs', 'StripInvert.cs', 'StripAnneal.cs', 'FirstUseClimb.cs', 'SiblingColl.cs', 'StripSim.cs', 'ListCache.cs' | ForEach-Object { (Get-FileHash (Join-Path $Here "core\$_") -Algorithm SHA1).Hash }
+$Search = 'NvStrip.cs', 'StripInvert.cs', 'StripAnneal.cs', 'FirstUseClimb.cs', 'SiblingColl.cs', 'StripSim.cs', 'FixedMath.cs', 'ListCache.cs' | ForEach-Object { (Get-FileHash (Join-Path $Here "core\$_") -Algorithm SHA1).Hash }
 Set-Content -Path (Join-Path $Dist 'searchhash.txt') -Value ($Search -join '-') -Encoding ascii
 $Data = Join-Path $Dist 'Recovered Data'
 if (Test-Path $Data) { Remove-Item -Recurse -Force $Data }

@@ -326,7 +326,7 @@ namespace Unpasm {
 				b = R.Next( 3 ) == 0 ? Array.IndexOf( Ord, W.Smp[R.Next( W.Smp.Length )] ) : W.Starts[R.Next( W.Starts.Length )] + R.Next( 6 );
 			} else {
 				// (the faces in the way stand first in Smp)
-				a = W != null && R.Next( 4 ) != 0 ? Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 3 ))] ) : R.Next( N );
+				a = W != null && R.Next( 4 ) != 0 ? Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * FixedMath.Cube( R.NextDouble() ))] ) : R.Next( N );
 				b = R.Next( N );
 			}
 			if( b >= N || a == b ) return null;
@@ -362,7 +362,7 @@ namespace Unpasm {
 			int[] New = Ord, RotN = Rot;
 			for( int n = Math.Abs( c[2] ); n > 0; n-- ) {
 				_Intro( New );
-				int nG = Array.IndexOf( New, c[0] ), nReach = 3 + (int)(60 * Math.Pow( R.NextDouble(), 2 ));
+				int nG = Array.IndexOf( New, c[0] ), nReach = 3 + (int)(60 * FixedMath.Sq( R.NextDouble() ));
 				List<int> F = new List<int>();
 				if( c[2] > 0 ) { for( int i = nG + 1; i < N && i <= c[1] + nReach; i++ ) if( _IntroN[New[i]] == 0 ) F.Add( i ); }
 				else for( int i = Math.Max( 0, c[1] - nReach ); i < c[1]; i++ ) if( _IntroN[New[i]] == 0 && New[i] != c[0] ) F.Add( i );
@@ -394,7 +394,7 @@ namespace Unpasm {
 			int nKind = R.Next( 3 );		// (0 the edge, 1 the shield, 2 both)
 			if( W.Wait == null || W.Wait.Length == 0 ) nKind = 1;
 			if( nKind != 1 ) {
-				int q = W.Wait[(int)(W.Wait.Length * Math.Pow( R.NextDouble(), 3 ))];
+				int q = W.Wait[(int)(W.Wait.Length * FixedMath.Cube( R.NextDouble() ))];
 				if( m_AimAdj[q].Length == 0 ) return null;
 				int z = m_AimAdj[q][R.Next( m_AimAdj[q].Length )];
 				if( R.Next( 2 ) == 0 ) { int t = q; q = z; z = t; }
@@ -407,7 +407,7 @@ namespace Unpasm {
 			if( nKind != 0 && W.Left != null && W.Left.Length > 0 ) {
 				if( New != Ord ) _Intro( New );
 				int[] RotM = new int[N];
-				int a = Array.IndexOf( New, W.Left[R.Next( W.Left.Length )] ), nAt = Array.IndexOf( New, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 3 ))] ), nSt = -1;
+				int a = Array.IndexOf( New, W.Left[R.Next( W.Left.Length )] ), nAt = Array.IndexOf( New, W.Smp[(int)(W.Smp.Length * FixedMath.Cube( R.NextDouble() ))] ), nSt = -1;
 				foreach( int st in W.Starts ) if( st <= nAt && st > nSt ) nSt = st;
 				if( nSt < 0 ) nSt = nAt;
 				int b = nSt + R.Next( Math.Min( nAt - nSt, 40 ) + 1 );
@@ -603,7 +603,7 @@ namespace Unpasm {
 				int nTry = 0;
 				bool bIntro = true;
 				for( int nRun = 0; nRun < nRuns && nTry < nRuns * 4; nTry++ ) {
-					double fT = fHot * Math.Pow( AnnealCold / fHot, (double)nRun / nRuns );
+					double fT = fHot * FixedMath.Pow( AnnealCold / fHot, (double)nRun / nRuns );
 					if( bIntro ) { _Intro( Ord ); bIntro = false; }
 					int[] New = null, NewRot = new int[N];
 					bool bAimed = m_bAim && (Cur.Wrong.Count > 0 || Cur.Broken != null) && R.NextDouble() < 0.5;
@@ -617,14 +617,14 @@ namespace Unpasm {
 						// out of there)
 						AWrong W = Cur.Wrong[R.Next( Cur.Wrong.Count )];
 						if( W.Good != null && W.Good.Length > 0 && R.NextDouble() < 0.7 ) {
-							int nG = (int)(W.Good.Length * Math.Pow( R.NextDouble(), 2 ));
+							int nG = (int)(W.Good.Length * FixedMath.Sq( R.NextDouble() ));
 							a = Array.IndexOf( Ord, W.Good[nG] );
 							int k = R.Next( W.Smp.Length );
 							int nAt = Array.IndexOf( Ord, W.Smp[k] ), nS = W.Starts[R.Next( W.Starts.Length )];
 							b = R.Next( 3 ) == 0 ? nS : nAt;
 							if( R.Next( 4 ) == 0 ) b += R.Next( -2, 3 );
 						} else {
-							a = Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 2 ))] );
+							a = Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * FixedMath.Sq( R.NextDouble() ))] );
 							b = R.Next( 2 ) == 0 ? R.Next( N ) : a + R.Next( -12, 13 );
 						}
 					} else {
@@ -648,7 +648,7 @@ namespace Unpasm {
 						New = _IntroMove( Ord, a, b, Rot, NewRot );
 					} else {
 						// (a run of faces, as near its new place as the first uses let it)
-						int n = Math.Min( N - a, 2 + (int)(20 * Math.Pow( R.NextDouble(), 2 )) );
+						int n = Math.Min( N - a, 2 + (int)(20 * FixedMath.Sq( R.NextDouble() )) );
 						List<int> L = Ord.ToList();
 						List<int> Run = L.GetRange( a, n );
 						L.RemoveRange( a, n );
@@ -662,7 +662,7 @@ namespace Unpasm {
 					for( int i = 0; i < N && bSame; i++ ) if( New[i] != Ord[i] || NewRot[i] != Rot[i] ) bSame = false;
 					if( bSame ) continue;
 					// (the most it may be wrong by and still be taken, drawn first: the run stops past it)
-					double fMax = Cur.E - fT * Math.Log( 1.0 - R.NextDouble() );
+					double fMax = Cur.E - fT * FixedMath.Log( 1.0 - R.NextDouble() );
 					ARes Rn = _Forced( New, NewRot, false, fMax );
 					nRun++; nRunsAll++;
 					if( Rn.E > fMax ) continue;

@@ -116,7 +116,7 @@ namespace Unpasm {
 		static double _SisterSum( _Sister S, int[] o ) {
 			float x = 0, y = 0, z = 0;
 			for( int i = 0; i < o.Length; i++ ) for( int k = 0; k < 3; k++ ) { int j = o[i] * 9 + (S.First[o[i]] + k) % 3 * 3; x = (float)(x + S.P[j]); y = (float)(y + S.P[j + 1]); z = (float)(z + S.P[j + 2]); }
-			return Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(x * S.Mul), S.Want[0] ) ), 2 ) + Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(y * S.Mul), S.Want[1] ) ), 2 ) + Math.Log( 1 + Math.Abs( (double)_FStepsL( (float)(z * S.Mul), S.Want[2] ) ), 2 );
+			return FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(x * S.Mul), S.Want[0] ) ) ) + FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(y * S.Mul), S.Want[1] ) ) ) + FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(z * S.Mul), S.Want[2] ) ) );
 		}
 		// The order (coded on L.O0) that holds in the list's mesh and all its sisters, and is legal here; null: none...
 		static int[] _SisterOrder( XbMesh Mesh, _CList L ) {
@@ -165,7 +165,7 @@ namespace Unpasm {
 					if( nOff * 5 > fNow + 12 * fT ) continue;
 					double f = nOff * 5;
 					foreach( _Sister s in All ) f += _SisterSum( s, p );
-					if( f > fNow && Rng.NextDouble() >= Math.Exp( (fNow - f) / fT ) ) continue;
+					if( f > fNow && Rng.NextDouble() >= FixedMath.Exp( (fNow - f) / fT ) ) continue;
 					int[] z = o; o = p; p = z;
 					fNow = f; fBest = Math.Min( fBest, f );
 					if( f > 0 ) continue;

@@ -1975,6 +1975,21 @@ namespace Unpasm {
 			Console.WriteLine( "{0}: {1} lists and {2} materials' mixtures, {3} lines, {4} characters; {5} lists left out", sWorld, nL, nM, Out.Count, Out.Sum( s => s.Length + 1 ), nNot );
 		}
 
+		// (lab: lmjoint -fronts <mst> <dir> <world>: the collision triangles of each two-sided material, as its fronts here are wound and the other way)
+		static int _Fronts( string sMst, string sDir, string sWorld ) {
+			using( Mst M = new Mst( sMst ) ) {
+				XbWorld w = XbWorld.Read( M, M.Find( sWorld + ".wld" ) ); ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( sDir, sWorld + ".wld" ) ) );
+				foreach( var g in KindOrder.Lists( f, w ).Where( l => l.M.M.Layers[0].TwoSided != 0 ).GroupBy( l => l.M.Vol + "." + l.M.Compiled ) ) {
+					XbMesh Mesh = g.First().Mesh; var Coll = new Dictionary<string, XbCollTri>(); foreach( XbCollTri t in Mesh.CollTris ) Coll[t.VB + "/" + Decompile._RotKey( t.Idx[0], t.Idx[2], t.Idx[1] )] = t;
+					var Fc = new Dictionary<string, List<XbCollTri>>(); int nFirst = 0, nLater = 0, nApart = 0;
+					foreach( var l in g ) for( int k = 0; k < l.In.Count; k++ ) { XbCollTri t; if( !Coll.TryGetValue( l.C.VB + "/" + Decompile._RotKey( l.In[k][0], l.In[k][1], l.In[k][2] ), out t ) ) continue; string q = l.FromM[k].Idx + "/" + l.From[k]; List<XbCollTri> h; if( !Fc.TryGetValue( q, out h ) ) Fc[q] = h = new List<XbCollTri> { null, null }; h[l.Back[k] ? 1 : 0] = t; }
+					var Bad = new List<string>(); foreach( var kv in Fc ) { XbCollTri a = kv.Value[0], b = kv.Value[1]; if( a == null || b == null || a.Tree != b.Tree || a.Node != b.Node || a.Packet != b.Packet ) nApart++; else if( a.Order < b.Order ) nFirst++; else { nLater++; Bad.Add( kv.Key ); } }
+					int nF = 0, nB = 0, nFc = 0, nBc = 0; foreach( var l in g ) for( int k = 0; k < l.In.Count; k++ ) { bool b = Coll.ContainsKey( l.C.VB + "/" + Decompile._RotKey( l.In[k][0], l.In[k][1], l.In[k][2] ) ); if( l.Back[k] ) { nB++; if( b ) nBc++; } else { nF++; if( b ) nFc++; } }
+					Console.WriteLine( "{0} {1} {2}: fronts {3}, collide {4}; backs {5}, collide {6}; front first in the packet {7}, back first {8}, in two packets {9} {10}", sWorld, g.Key, g.First().M.M.Layers[0].Texnames[0], nF, nFc, nB, nBc, nFirst, nLater, nApart, string.Join( " ", Bad.Take( 12 ) ) );
+				}
+			}
+			return 0;
+		}
 		// (lab: lmjoint -at <.wld> <x,y,z>: the triangles of a source with a corner there)
 		static int _At( string sFile, string sAt ) {
 			float[] q = sAt.Split( ',' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) );
@@ -1983,6 +1998,8 @@ namespace Unpasm {
 		}
 
 		public static int Run( string[] asArgs ) {
+			if( asArgs.Length > 5 && asArgs[1] == "-putfronts" ) { using( Mst M = new Mst( asArgs[2] ) ) foreach( string s in asArgs.Skip( 5 ) ) { ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[3], s + ".wld" ) ) ); Console.WriteLine( "{0}: {1}", s, KindOrder.Fronts( f, XbWorld.Read( M, M.Find( s + ".wld" ) ) ) ); File.WriteAllBytes( Path.Combine( asArgs[4], s + ".wld" ), f.Write() ); } return 0; }
+			if( asArgs.Length > 4 && asArgs[1] == "-fronts" ) return _Fronts( asArgs[2], asArgs[3], asArgs[4] );
 			if( asArgs.Length > 3 && asArgs[1] == "-at" ) return _At( asArgs[2], asArgs[3] );
 			Func<string, int> Opt = s => Array.IndexOf( asArgs, s );
 			bool bAll = Opt( "-v" ) > 0;

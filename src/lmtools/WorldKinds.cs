@@ -100,6 +100,7 @@ namespace Unpasm {
 			int nStrips = Array.IndexOf( asArgs, "-strips" );
 			StreamWriter Tsv = nStrips > 0 ? new StreamWriter( asArgs[nStrips + 1] ) : null;
 			if( nStrips > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nStrips && i != nStrips + 1 ).ToArray();
+			bool bCorners = asArgs.Contains( "-corners" ); asArgs = asArgs.Where( x => x != "-corners" ).ToArray();
 			bool bDirect = asArgs.Contains( "-direct" );
 			asArgs = asArgs.Where( x => x != "-direct" ).ToArray();
 			int nSearch = Array.IndexOf( asArgs, "-search" ), nMax = nSearch > 0 ? int.Parse( asArgs[nSearch + 1] ) : 0;
@@ -132,7 +133,8 @@ namespace Unpasm {
 					}
 					if( sOut != null ) {
 						if( bDirect ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Direct( f, w ) );
-						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w ) );
+						if( bCorners ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Corners( f, w ) ); Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Regroup( f, w ) ); Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Undrawn( f, w ) ); }
+						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w, bCorners ) );
 						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No, LightPack.Scorer( f, Path.ChangeExtension( sFile, ".aid" ), M, w ) ) );
 						File.WriteAllBytes( Path.Combine( sOut, e.Base.ToLowerInvariant() + ".wld" ), f.Write() );
 						continue;

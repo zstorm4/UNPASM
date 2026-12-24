@@ -177,7 +177,7 @@ namespace Unpasm {
 		// ("#! walk": the source's triangles whole and in pasm's own first order, core\Walk.cs; in place of every line that edits or orders pieces)...
 		public List<string> Walk = new List<string>();
 		public void OnlyWalk() {
-			TriEdits.Clear(); Order.Clear(); MtlOrder.Clear(); Backs.Clear(); SnapCells = null; U1Tag = Kinds = KindsDirect = Uncut = false;
+			TriEdits.Clear(); Order.Clear(); MtlOrder.Clear(); Backs.Clear(); SnapCells = null; ListOrder.Clear(); U1Tag = Kinds = KindsDirect = ListCorners = Uncut = false;
 		}
 		public bool Uncut, UncutOneSeg, UncutTopo, UncutV2, UncutV3, UncutSameVol;
 		public List<string> UncutVeto = new List<string>();
@@ -303,6 +303,10 @@ namespace Unpasm {
 			R.Kinds = R.KindsDirect || asLines.Any( x => x.Trim() == "#! kinds" );
 			R.ListCorners = asLines.Any( x => x.Trim() == "#! listcorners" );
 			R.ListOrder = asLines.Where( x => x.StartsWith( "#! listorder " ) ).Select( x => x.Substring( 13 ).Trim() ).ToList();
+			// ("#! listmix <volume>.<compiled material> <list>x<count> ...": how a material's compiled lists lay among each other in the source)
+			R.ListOrder.AddRange( asLines.Where( x => x.StartsWith( "#! listmix " ) ).Select( x => "mix " + x.Substring( 11 ).Trim() ) );
+			// ("#! listflip <volume>.<compiled material>": a two-sided material whose fronts are the faces the source has as its backs)
+			R.ListOrder.AddRange( asLines.Where( x => x.StartsWith( "#! listflip " ) ).Select( x => "flip " + x.Substring( 12 ).Trim() ) );
 			R.Backs = asLines.Where( x => x.StartsWith( "#! backs " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Uncut = asLines.Any( x => x.Trim() == "#! uncut" || x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
 			R.UncutTopo = asLines.Any( x => x.Trim() == "#! uncut topo" );

@@ -697,6 +697,7 @@ namespace Unpasm {
 		}
 
 		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect) && _LastWhole( R ); }
+		public static long ScoreNow( List<int[]> R ) { return _LastScore( R ); }		// (triangles drawn in place from the first on, times 100,000, and those in place)
 		public static bool Whole( List<int[]> R ) { return _LastWhole( R ); }		// (the strips and the list alone)
 		static Func<List<int[]>, bool> _LastWhole;
 #if LMTOOLS

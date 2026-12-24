@@ -472,7 +472,7 @@ namespace Unpasm {
 
 		// A compiled list and what the source gives pasm for it: the source's triangles in their order and corners, as the list's
 		// own vertices (a two-sided material's backs after its fronts, corners v1, v0, v2)...
-		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> FromM = new List<Mat>(); }
+		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> FromM = new List<Mat>(); public List<bool> Back = new List<bool>(); }
 
 		public static List<ListIn> Lists( ApeFile f, XbWorld w ) {
 			var Out = new List<ListIn>();
@@ -498,7 +498,7 @@ namespace Unpasm {
 						int nAt = 0;
 						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + _Off( x.Pos, v[k].Pos ); } ); } ).First();
 						h[nAt].Item1.In.Add( _Turned( h[nAt], v ) );
-						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.FromM.Add( a );
+						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.FromM.Add( a ); h[nAt].Item1.Back.Add( nPass == 1 );
 						h.RemoveAt( nAt );
 					}
 				}
@@ -566,6 +566,7 @@ namespace Unpasm {
 		class _Cut { public List<int[]> Fronts = new List<int[]>(), Rest = new List<int[]>(); }		// (items: list, index; Fronts in the order of the backs that show it, Rest the away list's fronts in order; an edge-on one is in both)
 		// (more than one cut can fit: all of one list fronts and all of the other their backs reads the same either way.  Then the one with the
 		// most fronts where the source has them now, IsFront: its charts were laid from those)
+		public static bool LooseCut = true;
 		static _Cut _CutLists( string[][] Face, string[][] Turn, int nFronts, Func<int, int, bool> IsFront ) {
 			_Cut Best = null; int nBest = -1;
 			var C = new _Cut();
@@ -597,7 +598,7 @@ namespace Unpasm {
 		}
 
 		public static string Direct( ApeFile f, XbWorld w ) {
-			int nLists = 0, nRight = 0, nPut = 0, nTurned = 0, nLeft = 0, nFolded = 0;
+			int nLists = 0, nRight = 0, nPut = 0, nTurned = 0, nLeft = 0, nFolded = 0, nLoose = 0;
 			var Touched = new HashSet<ApeSegment>();
 			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
 				ListIn[] L = g.ToArray(); ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg;
@@ -609,7 +610,11 @@ namespace Unpasm {
 					Face = L.Select( l => l.Want.Select( t => At( l, t, false ) ).ToArray() ).ToArray(); Turn = L.Select( l => l.Want.Select( t => At( l, t, true ) ).ToArray() ).ToArray();
 					var Now = new HashSet<string>();
 					for( int n = 0; n < (bTwo ? nTris : nTris / 2); n++ ) Now.Add( _Wound( sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3]].Pos, sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + 1]].Pos, sg.Verts[(int)sg.Indices[(int)m.FirstIndex + n * 3 + 2]].Pos ) );
-					Cut = _CutLists( Face, Turn, bTwo ? nTris : nTris / 2, ( j, k ) => { int[] t = L[j].Want[k]; return Now.Contains( _Wound( L[j].Mesh.GetVertex( L[j].C.VB, t[0] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[1] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[2] ).Pos ) ); } );
+					Func<int, int, bool> IsFront = ( j, k ) => { int[] t = L[j].Want[k]; return Now.Contains( _Wound( L[j].Mesh.GetVertex( L[j].C.VB, t[0] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[1] ).Pos, L[j].Mesh.GetVertex( L[j].C.VB, t[2] ).Pos ) ); };
+					Cut = _CutLists( Face, Turn, bTwo ? nTris : nTris / 2, IsFront );
+					// (triangles cut at a cell plane: pasm cut the back on its own, so its pieces can begin with another corner than the fronts' turned over; the
+					// order is the lists' all the same, and only those pieces' first corners stay wrong until the source has the uncut triangle)
+					if( Cut == null && LooseCut ) { Func<string, string> Any = q => { string[] c = q.Split( '|' ); int n = 0; for( int z = 1; z < 3; z++ ) if( string.CompareOrdinal( c[z], c[n] ) < 0 ) n = z; return c[n] + "|" + c[(n + 1) % 3] + "|" + c[(n + 2) % 3]; }; Cut = _CutLists( Face.Select( q => q.Select( Any ).ToArray() ).ToArray(), Turn.Select( q => q.Select( Any ).ToArray() ).ToArray(), bTwo ? nTris : nTris / 2, IsFront ); if( Cut != null ) nLoose += L.Length; }
 					bFold = !bTwo && Cut != null;
 				}
 				if( !bTwo && !bFold && L.All( l => l.Want.Count >= 12 ) ) continue;
@@ -676,7 +681,7 @@ namespace Unpasm {
 				foreach( ApeMaterial m in sg.Materials ) { uint nFirst = (uint)Idx.Count; Idx.AddRange( sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ) ); m.FirstIndex = nFirst; }
 				sg.Indices = Idx;
 			}
-			return string.Format( "lists pasm does not strip: {0}, {1} in retail's order already, {2} put in it ({3} triangles were their backs; {4} materials two-sided again), {5} left", nLists, nRight, nPut, nTurned, nFolded, nLeft );
+			return string.Format( "lists pasm does not strip: {0}, {1} in retail's order already, {2} put in it ({3} triangles were their backs; {4} materials two-sided again; {6} lists with cut pieces from another corner), {5} left", nLists, nRight, nPut, nTurned, nFolded, nLeft, nLoose );
 		}
 
 		// A compiled list's order in the source, as a data file keeps it: "#! listorder <volume>.<compiled material>.<cluster> <refs>", the
@@ -722,16 +727,56 @@ namespace Unpasm {
 			L.In = In; L.From = Slots.ToList();
 			return true;
 		}
+		// Which list each of a source material's triangles is in (its front, where it is two-sided), in the source's order; the source materials
+		// a compiled one is drawn from one after the other.  Triangles of no list: -1...
+		public static List<int> MixOf( List<ListIn> Ls ) {
+			var Out = new List<int>();
+			foreach( Mat a in Ls.SelectMany( l => l.FromM ).Distinct().OrderBy( a => a.Seg ).ThenBy( a => a.Idx ).ToList() ) {
+				int[] an = Enumerable.Repeat( -1, (int)a.M.NumIndices / 3 ).ToArray();
+				for( int c = 0; c < Ls.Count; c++ ) for( int k = 0; k < Ls[c].In.Count; k++ ) if( Ls[c].FromM[k] == a && !Ls[c].Back[k] ) an[Ls[c].From[k]] = c;
+				Out.AddRange( an );
+			}
+			return Out;
+		}
+		static bool _MixLists( List<ListIn> Ls, List<string> Refs ) {
+			var Want = new List<int>();
+			foreach( string s in Refs ) { int n = s.IndexOf( 'x' ); int c = int.Parse( n < 0 ? s : s.Substring( 0, n ) ), nOf = n < 0 ? 1 : int.Parse( s.Substring( n + 1 ) ); for( int i = 0; i < nOf; i++ ) Want.Add( c ); }
+			List<int> Now = MixOf( Ls );
+			if( Want.Count != Now.Count || !Want.OrderBy( c => c ).SequenceEqual( Now.OrderBy( c => c ) ) ) return false;
+			int nAt = 0;
+			foreach( Mat a in Ls.SelectMany( l => l.FromM ).Distinct().OrderBy( a => a.Seg ).ThenBy( a => a.Idx ).ToList() ) {
+				int nTris = (int)a.M.NumIndices / 3; var Of = new Dictionary<int, Queue<int>>();
+				for( int n = 0; n < nTris; n++ ) { Queue<int> q; if( !Of.TryGetValue( Now[nAt + n], out q ) ) Of[Now[nAt + n]] = q = new Queue<int>(); q.Enqueue( n ); }
+				uint[] Was = a.Sg.Indices.GetRange( (int)a.M.FirstIndex, nTris * 3 ).ToArray(); int[] anTo = new int[nTris];
+				for( int n = 0; n < nTris; n++ ) { Queue<int> q; if( !Of.TryGetValue( Want[nAt + n], out q ) || q.Count == 0 ) return false; anTo[n] = q.Dequeue(); }
+				for( int n = 0; n < nTris; n++ ) for( int c = 0; c < 3; c++ ) a.Sg.Indices[(int)a.M.FirstIndex + n * 3 + c] = Was[anTo[n] * 3 + c];
+				nAt += nTris;
+			}
+			return true;
+		}
+		// A two-sided material turned over: pasm's back of the new front is the old front (corners v1, v0, v2, the normals the other way)...
+		public static bool Flip( ApeFile f, XbWorld w, string sKey ) {
+			var Ms = Lists( f, w ).Where( l => _ListKey( l ).StartsWith( sKey + "." ) ).SelectMany( l => l.FromM ).Distinct().Where( a => a.M.Layers[0].TwoSided != 0 ).ToList();
+			foreach( Mat a in Ms ) for( int n = 0; n + 2 < a.M.NumIndices; n += 3 ) {
+				int nAt = (int)a.M.FirstIndex + n; uint[] v = { a.Sg.Indices[nAt + 1], a.Sg.Indices[nAt], a.Sg.Indices[nAt + 2] };
+				for( int c = 0; c < 3; c++ ) { BinWriter W = new BinWriter(); a.Sg.Verts[(int)v[c]].Write( W ); ApeVert x = ApeVert.Read( new ApeReader( W.ToArray() ) ); x.Norm = new Vec3( -x.Norm.X, -x.Norm.Y, -x.Norm.Z ); a.Sg.Verts.Add( x ); a.Sg.Indices[nAt + c] = (uint)(a.Sg.Verts.Count - 1); }
+			}
+			return Ms.Count > 0;
+		}
 		public static string PutLists( ApeFile f, XbWorld w, List<string> Lines ) {
-			var Want = new Dictionary<string, List<string>>();
+			var Want = new Dictionary<string, List<string>>(); var Mix = new Dictionary<string, List<string>>(); var Flips = new List<string>();
 			foreach( string s in Lines ) {
+				if( s.StartsWith( "flip " ) ) { Flips.Add( s.Substring( 5 ).Trim() ); continue; }
+				if( s.StartsWith( "mix " ) ) { string[] b = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> g; if( !Mix.TryGetValue( b[1], out g ) ) Mix[b[1]] = g = new List<string>(); g.AddRange( b.Skip( 2 ) ); continue; }
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> h;
 				if( a.Length < 2 ) continue;
 				if( !Want.TryGetValue( a[0], out h ) ) Want[a[0]] = h = new List<string>();
 				h.AddRange( a.Skip( 1 ) );
 			}
 			int nAsked = Want.Count, nPut = 0, nDraw = 0; var Bad = new List<string>();
-			foreach( ListIn L in Lists( f, w ) ) {
+			foreach( string s in Flips ) Flip( f, w, s );
+			List<ListIn> All = Lists( f, w );
+			foreach( ListIn L in All ) {
 				string sKey = _ListKey( L ); List<string> h;
 				if( !Want.TryGetValue( sKey, out h ) ) continue;
 				Want.Remove( sKey );
@@ -748,7 +793,11 @@ namespace Unpasm {
 				if( L.Want.Count >= 12 && StripOrder.DrawsAs( P, L.Want.Take( L.C.ListTriCount ).ToList(), L.Want.Skip( L.C.ListTriCount ).ToList() ) ) nDraw++;
 			}
 			Bad.AddRange( Want.Keys );
-			return string.Format( "saved list orders: {0}, {1} put back ({2} the stripper draws as compiled){3}", nAsked, nPut, nDraw, Bad.Count > 0 ? ", NOT right for the source: " + string.Join( " ", Bad ) : "" );
+			// (the lists of a material laid among each other as the line says, each in its own order)
+			int nMix = Mix.Count;
+			foreach( var g in All.GroupBy( l => { string k = _ListKey( l ); return k.Substring( 0, k.LastIndexOf( '.' ) ); } ).ToList() ) { List<string> t; if( Mix.TryGetValue( g.Key, out t ) ) { Mix.Remove( g.Key ); if( !_MixLists( g.ToList(), t ) ) Bad.Add( "mix " + g.Key ); } }
+			Bad.AddRange( Mix.Keys.Select( k => "mix " + k ) );
+			return string.Format( "saved list orders: {0}, {1} put back ({2} the stripper draws as compiled), {4} materials' lists laid among each other{3}", nAsked, nPut, nDraw, Bad.Count > 0 ? ", NOT right for the source: " + string.Join( " ", Bad ) : "", nMix );
 		}
 
 		// The stripped lists the source's order does not give: an order that gives the compiled strips' indices, the vertices' numbers and

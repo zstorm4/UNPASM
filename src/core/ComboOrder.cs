@@ -1121,6 +1121,8 @@ namespace Unpasm {
 			// (what is left off, for _SiblingPass)
 			_MtlOffLast.Clear(); _SegOffLast = 0;
 			if( !ComboOrder || KeepLightMaps || Mesh.GameCube || Ctxs.Count == 0 ) return;
+			// (by every combination of its lists' local changes, SumChain.cs)
+			if( SumChain && _ChainPass( Mesh, f, Ctxs ) ) _FitSpheresAndLightmapUVs( Mesh, f );
 			_SegOffLast = Ctxs.Count( x => _SphereOff( Mesh, x ) );
 			_MtlOffLast.AddRange( Enumerable.Range( 0, Mesh.Materials.Count ).Where( m => _MtlOff( Mesh, Mesh.Materials[m] ) ) );
 		}
@@ -1156,6 +1158,9 @@ namespace Unpasm {
 			Dictionary<XbCluster, List<int[]>> BestFinal = null;
 			foreach( int[] anPhases in new[] { new[] { 2 }, new[] { 3 }, new[] { 0, 1 }, new[] { 1, 0, 1 } } ) {
 				if( nBest == 0 ) break;
+#if LMTOOLS
+				if( Environment.GetEnvironmentVariable( "UNPASM_CHAINONLY" ) != null ) break;
+#endif
 				if( (anPhases[0] == 3 && (!NoDrawPlaces || SegOff.Count == 0)) || (anPhases[0] == 2 && !PrimOrder) || (anPhases[0] == 1 && (SegOff.Count == 0 || MtlOff.Count == 0)) ) continue;
 				if( _ComboPass( Mesh, f, Ctxs, SegOff, anPhases ) ) {
 					_FitSpheresAndLightmapUVs( Mesh, f );

@@ -732,6 +732,7 @@ namespace Unpasm {
 #endif
 			_CopySeatOrders.Clear();
 			try {
+				_MtlPlaces.Clear(); _MtlAlike.Clear();
 				Prof.In( "segments" );
 				nCollLOD = DecompileSegments( Mesh, f );
 				Prof.Out();
@@ -2084,6 +2085,58 @@ namespace Unpasm {
 			// (SegMtlLodMajor: where the order that gives stands a material before one of a lower LOD, once more with that held)
 			Func<int, int, bool> LodBefore = ( o, u ) => U[o].LODIndex < U[u].LODIndex && U[o].Commands.OrderNum == U[u].Commands.OrderNum
 				&& s_TranslucentShaders.Contains( U[o].Commands.ShaderNum ) == s_TranslucentShaders.Contains( U[u].Commands.ShaderNum );
+			// (every order that holds the same way, for SumChain.cs: of several that may come next the one that stood first is a choice)
+			if( SumChain && Mesh.Segs[s].BoneMtxCount <= 1 ) {
+				List<ApeMaterial> U0 = U.ToList();
+				int[] anUnit = U.Select( m => UnitMtl[m] ).ToArray();
+				_MtlPlaces[Ape] = () => {
+				// (first those where the compiled materials come in one order in every LOD: the LODs' meshes are of one multi-material, and the exporter goes
+				// through it for each.  grmttitan00 segment 18)
+				List<List<int>> All = new List<List<int>>();
+				List<int> At = new List<int>();
+				bool bAlike = true;
+				Func<int, int, bool> LodBefore0 = ( o, u ) => U0[o].LODIndex < U0[u].LODIndex && U0[o].Commands.OrderNum == U0[u].Commands.OrderNum && s_TranslucentShaders.Contains( U0[o].Commands.ShaderNum ) == s_TranslucentShaders.Contains( U0[u].Commands.ShaderNum );
+				int nMost = ChainOrders;
+				// (o before u here: does a LOD placed already have them the other way round?)
+				Func<int, bool> Alike = u => {
+					int nMu = anUnit[u];
+					for( int i = 0; i < At.Count; i++ ) {
+						if( U0[At[i]].LODIndex != U0[u].LODIndex ) continue;
+						int nMo = anUnit[At[i]];
+						for( int j = 0; j < At.Count; j++ ) for( int k = j + 1; k < At.Count; k++ ) if( U0[At[j]].LODIndex == U0[At[k]].LODIndex && U0[At[j]].LODIndex != U0[u].LODIndex && anUnit[At[j]] == nMu && anUnit[At[k]] == nMo ) return false;
+					}
+					return true;
+				};
+				HashSet<long> InN = new HashSet<long>();
+				int nSteps = 0;
+				Action Go = null;
+				Go = () => {
+					if( ++nSteps > 200000 || All.Count >= nMost ) return;
+					if( At.Count == nCount ) { All.Add( At.ToList() ); return; }
+					Dictionary<int, long> Low = new Dictionary<int, long>();
+					List<int> L = Enumerable.Range( 0, nCount ).Where( u => !At.Contains( u ) ).ToList();
+					foreach( int u in L ) foreach( long v in Verts[u] ) { long nLow; if( !InN.Contains( v ) && (!Low.TryGetValue( (int)(v >> 32), out nLow ) || v < nLow) ) Low[(int)(v >> 32)] = v; }
+					foreach( int u in L ) {
+						List<long> Own = Verts[u].Where( v => !InN.Contains( v ) ).ToList();
+						if( Own.Count > 0 && Own.Min() != Low[(int)(Own[0] >> 32)] ) continue;
+						if( L.Any( o => o != u && (Before.Contains( ((long)o << 32) | (uint)u ) || (o < u && anUnit[o] == anUnit[u]) || (abNew[u] && abNew[o] && anUnit[o] < anUnit[u]) || (SegMtlLodMajor && LodBefore0( o, u ))) ) ) continue;
+						if( bAlike && !Alike( u ) ) continue;
+						foreach( long v in Own ) InN.Add( v );
+						At.Add( u );
+						Go();
+						At.RemoveAt( At.Count - 1 );
+						foreach( long v in Own ) InN.Remove( v );
+					}
+				};
+				Go();
+				int nAlike = All.Count;
+				_ComboNote( "{0} seg {1}: materials (compiled, LOD, new, order number, first vertices) {2}; collision before {3}", Mesh.Name, s, string.Join( " ", Enumerable.Range( 0, nCount ).Select( u => u + ":" + anUnit[u] + "/L" + U0[u].LODIndex + (abNew[u] ? "n" : "") + "/o" + U0[u].Commands.OrderNum + "/" + string.Join( "+", Verts[u].GroupBy( v => v >> 32 ).Select( g => g.Key + "." + (g.Min() & 0xffffffff) + ".." + (g.Max() & 0xffffffff) ) ) ) ), string.Join( " ", Before.Select( x => (x >> 32) + "<" + (x & 0xffffffff) ) ) );
+				bAlike = false; nSteps = 0; nMost += ChainOrders / 4;
+				Go();
+				if( nAlike > 0 ) _MtlAlike[Ape] = nAlike;
+				return All.Select( o => o.Select( u => U0[u] ).ToList() ).ToList();
+				};
+			}
 			List<int> Left = null, Order = null, First = null;
 			bool bLod = false;
 			for( int nPass = 0; nPass < 2; nPass++ ) {

@@ -3341,6 +3341,45 @@ namespace Unpasm {
 					}
 					return 0;
 				}
+				case "samelists": {
+					// samelists <raw compiled .ape> <raw compiled .ape>: the materials of one that are the other's, list for list and place for place (Sibling.cs)...
+					XbMesh a = XbMesh.Read( File.ReadAllBytes( asArgs[1] ), uint.MaxValue ), b = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					for( int i = 0; i < a.Materials.Count; i++ ) Console.WriteLine( "material {0} ({1} lists): {2}", i, a.Materials[i].Clusters.Count, string.Join( " ", Enumerable.Range( 0, b.Materials.Count ).Where( j => Decompile.SameLists( a, a.Materials[i], b, b.Materials[j] ) ) ) );
+					for( int i = 0; i < Math.Min( a.Materials.Count, b.Materials.Count ); i++ ) {
+						XbMaterial p = a.Materials[i], q = b.Materials[i];
+						Console.WriteLine( "material {0} averages {1:R} {2:R} {3:R} / {4:R} {5:R} {6:R}", i, p.AveragePos.X, p.AveragePos.Y, p.AveragePos.Z, q.AveragePos.X, q.AveragePos.Y, q.AveragePos.Z );
+						for( int c = 0; c < Math.Min( p.Clusters.Count, q.Clusters.Count ); c++ ) {
+							List<int[]> P = a.Triangles( p.Clusters[c] ), Q = b.Triangles( q.Clusters[c] );
+							Func<XbMesh, int, int[], string> Key = ( m, vb, t ) => string.Join( ";", t.Select( v => { Vec3 u = m.GetVertex( vb, v ).Pos; return u.X.ToString( "R" ) + "," + u.Y.ToString( "R" ) + "," + u.Z.ToString( "R" ); } ).OrderBy( z => z, StringComparer.Ordinal ) );
+							List<string> KP = P.Select( t => Key( a, p.Clusters[c].VB, t ) ).ToList(), KQ = Q.Select( t => Key( b, q.Clusters[c].VB, t ) ).ToList();
+							Console.WriteLine( "  list {0} seg {1}/{2}: {3}L {4}S / {5}L {6}S, faces {7} / {8}, of one's in the other {9}, at the same place {10}", c, p.Clusters[c].Seg, q.Clusters[c].Seg, p.Clusters[c].ListTriCount, p.Clusters[c].StripCount, q.Clusters[c].ListTriCount, q.Clusters[c].StripCount, P.Count, Q.Count, KP.Count( z => KQ.Contains( z ) ), Enumerable.Range( 0, Math.Min( KP.Count, KQ.Count ) ).Count( z => KP[z] == KQ[z] ) );
+						}
+					}
+					return 0;
+				}
+				case "segsplit": {
+					// segsplit <file.ape> <raw compiled .ape> <seg> [n]: the segment's centre where one material's triangles past a place go after a later material (two Kong
+					// materials of one compiled one), every place and split: the nearest n...
+					ApeFile f = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
+					XbMesh m = XbMesh.Read( File.ReadAllBytes( asArgs[2] ), uint.MaxValue );
+					int nSeg = int.Parse( asArgs[3] );
+					ApeSegment Seg = f.Segments[nSeg];
+					Vec3 w = m.Segs[nSeg].Sphere.Pos;
+					List<List<Vec3>> C = new List<List<Vec3>>();
+					foreach( ApeMaterial a in Decompile.KongMtls( Seg ) ) { List<Vec3> L = new List<Vec3>(); Decompile.MtlCorners( Seg, a, L ); C.Add( L ); }
+					Func<float, float, long> St = ( x, y ) => Decompile.FSteps( x, y );
+					List<KeyValuePair<long, string>> Out = new List<KeyValuePair<long, string>>();
+					for( int u = 0; u < C.Count; u++ ) for( int p = u + 1; p < C.Count; p++ ) for( int t = 0; t < C[u].Count; t += 3 ) {
+						List<Vec3> All = new List<Vec3>();
+						for( int k = 0; k < C.Count; k++ ) { All.AddRange( k == u ? C[k].Take( t ) : C[k] ); if( k == p ) All.AddRange( C[u].Skip( t ) ); }
+						Vec3 c = PasmSphere.Average( All );
+						long x = St( c.X, w.X ), y = St( c.Y, w.Y ), z = St( c.Z, w.Z );
+						Out.Add( new KeyValuePair<long, string>( Math.Abs( x ) + Math.Abs( y ) + Math.Abs( z ), string.Format( "material {0} from triangle {1} of {2} after {3}: {4} {5} {6}", u, t / 3, C[u].Count / 3, p, x, y, z ) ) );
+					}
+					Console.WriteLine( "{0} ways", Out.Count );
+					foreach( var q in Out.OrderBy( q => q.Key ).Take( asArgs.Length > 4 ? int.Parse( asArgs[4] ) : 12 ) ) Console.WriteLine( "  " + q.Value );
+					return 0;
+				}
 				case "segrand": {
 					// A segment's sphere centre as pasm sums it (ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris: every corner
 					// in Kong order, materials in turn, a two-sided material's turned copies after its own, times rcp of the count),
@@ -5397,6 +5436,16 @@ namespace Unpasm {
 				if( asArgs[i] == "--nomemoids" ) { StripSim.MemoIds = false; continue; }		// (StripSim: what a run without the faces' ids kept is not let go)...
 				if( asArgs[i] == "--nostripmemo" ) { StripSim.Memo = false; continue; }		// (StripSim: no experiment kept from order to order)...
 				if( asArgs[i] == "--nocomboorder" ) { Decompile.ComboOrder = false; continue; }		// (what is still off after SphereFit not tried by many legal changes at once: ComboOrder.cs)...
+				if( asArgs[i] == "--chainnets" && i + 1 < asArgs.Length ) { Decompile.ChainNets = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainrounds" && i + 1 < asArgs.Length ) { Decompile.ChainRounds = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainstates" && i + 1 < asArgs.Length ) { Decompile.ChainStates = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainplaces" && i + 1 < asArgs.Length ) { Decompile.ChainPlaces = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainfits" && i + 2 < asArgs.Length ) { Decompile.ChainFits = int.Parse( asArgs[++i] ); Decompile.ChainWays = int.Parse( asArgs[++i] ); Decompile.ChainHits = Math.Max( Decompile.ChainHits, Decompile.ChainFits ); continue; }
+				if( asArgs[i] == "--chainhits" && i + 1 < asArgs.Length ) { Decompile.ChainHits = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainwalk" && i + 1 < asArgs.Length ) { Decompile.ChainWalk = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--chainruns" && i + 1 < asArgs.Length ) { Decompile.ChainRuns = int.Parse( asArgs[++i] ); continue; }
+				if( asArgs[i] == "--nosisters" ) { Decompile.Sisters = false; continue; }		// (a list's order not asked of the meshes made from the same model: Sisters.cs)...
+				if( asArgs[i] == "--nosumchain" ) { Decompile.SumChain = false; continue; }		// (a sum still off not looked for among all the combinations of its lists' local changes: SumChain.cs)...
 				if( asArgs[i] == "--nouseorder" ) { UseOrder.On = false; continue; }		// (a list no search solves not tried by the order its vertices' numbers tell: UseOrder.cs)
 				if( asArgs[i] == "--nonodrawplaces" ) { Decompile.NoDrawPlaces = false; continue; }		// (a segment's undrawn material not tried at the other places its leaves' packets allow: PrimOrder.cs)
 				if( asArgs[i] == "--nosiblings" ) { Decompile.Siblings = false; continue; }		// (a material left off not put in the order of its double in another mesh: Sibling.cs)

@@ -291,12 +291,13 @@ namespace Unpasm {
 				Dictionary<ApeMaterial, int> VBOf = new Dictionary<ApeMaterial, int>();
 				foreach( XbMaterial xm in Mesh.Materials ) foreach( XbCluster c in xm.Clusters.Where( c => c.Seg == x.Seg ) ) {
 					ApeMaterial am;
-					if( !MtlOf.TryGetValue( c, out am ) ) { bKnown = false; continue; }
+					if( !MtlOf.TryGetValue( c, out am ) && (am = _MtlByFaces( Mesh, x, c, Was, MtlOf )) == null ) { bKnown = false; continue; }
+					MtlOf[c] = am;
 					VBOf[am] = c.VB;
 					foreach( int[] t in Mesh.Triangles( c ) ) ByFace[c.VB + ":" + _RotKey( t[0], t[1], t[2] )] = am;
 				}
 				List<XbCollTri> Coll = Mesh.CollTris.Where( q => q.Seg == x.Seg ).ToList();
-				if( !bKnown || Coll.Count == 0 ) continue;
+				if( !bKnown || Coll.Count == 0 ) { _ComboNote( "{0} seg {1}: {2}: its undrawn material's place not asked", Mesh.Name, x.Seg, bKnown ? "no collision data" : "lists without a material" ); continue; }
 				Dictionary<XbCollTri, ApeMaterial> Of = new Dictionary<XbCollTri, ApeMaterial>();
 				foreach( XbCollTri q in Coll ) {
 					ApeMaterial am;
@@ -304,7 +305,7 @@ namespace Unpasm {
 					if( !ByFace.TryGetValue( q.VB + ":" + _RotKey( q.Idx[0], q.Idx[2], q.Idx[1] ), out am ) ) { am = U; UndrawnVB.Add( q.VB ); }
 					Of[q] = am;
 				}
-				if( UndrawnVB.Count == 0 ) continue;
+				if( UndrawnVB.Count == 0 ) { _ComboNote( "{0} seg {1}: no collision triangle of its undrawn material", Mesh.Name, x.Seg ); continue; }
 				var Leaves = Coll.GroupBy( q => (q.Tree << 16) | q.Node ).Select( g => g.GroupBy( q => q.Packet ).OrderBy( p => p.Key ).Select( p => p.Select( q => Of[q] ).Distinct().ToArray() ).ToArray() ).ToArray();
 				Func<bool> Holds = () => {
 					List<ApeMaterial> KM = _KongMtls( x.Ape );
@@ -326,9 +327,9 @@ namespace Unpasm {
 				for( int p = 0; p < Was.Count && !bDone; p++ ) {
 					if( p == nWas ) continue;
 					// (not past a material whose vertices are in its buffer)
-					if( Enumerable.Range( Math.Min( p, nWas ), Math.Abs( p - nWas ) + 1 ).Any( k => { int vb; return Was[k] != U && VBOf.TryGetValue( Was[k], out vb ) && UndrawnVB.Contains( vb ); } ) ) continue;
+					if( Enumerable.Range( Math.Min( p, nWas ), Math.Abs( p - nWas ) + 1 ).Any( k => { int vb; return Was[k] != U && VBOf.TryGetValue( Was[k], out vb ) && UndrawnVB.Contains( vb ); } ) ) { _ComboNote( "{0} seg {1}: its undrawn material not to place {2}: a buffer shared", Mesh.Name, x.Seg, p ); continue; }
 					x.Ape.Materials.Remove( U ); x.Ape.Materials.Insert( p, U );
-					if( !Holds() ) { Undo(); continue; }
+					if( !Holds() ) { _ComboNote( "{0} seg {1}: its undrawn material not to place {2}: the packets", Mesh.Name, x.Seg, p ); Undo(); continue; }
 					nTried++;
 					string sSteps = string.Join( " ", _SegSumSteps( Mesh, x.Seg, x.Ape ) );
 					if( _SphereOff( Mesh, x ) && Mesh.Bones.Count > 0 ) SphereFit.Fit( Mesh, _FitSegs );
@@ -339,12 +340,28 @@ namespace Unpasm {
 						bDone = !_SphereOff( Mesh, x );
 					}
 					if( !bDone ) { _ComboSegments( Mesh, f, new List<_SegCtx> { x }, new HashSet<int> { x.Seg }, null ); bDone = !_SphereOff( Mesh, x ); }
+					if( !bDone && SumChain ) bDone = _ChainOne( Mesh, f, Ctxs, x, null, false );
 					_ComboNote( "{0} seg {1}: its undrawn material at place {2} of {3} in place of {4} (sum {5} steps off there): {6}", Mesh.Name, x.Seg, p, Was.Count, nWas, sSteps, bDone ? "right" : "not right" );
 					if( !bDone ) Undo();
 				}
 				if( bDone ) bAny = true;
 			}
 			return bAny;
+		}
+		// (the .ape's material of a list too short to be searched, which the segment's lists for that do not name: by its triangles' places)
+		static ApeMaterial _MtlByFaces( XbMesh Mesh, _SegCtx x, XbCluster c, List<ApeMaterial> Mtls, Dictionary<XbCluster, ApeMaterial> Taken ) {
+			XbSeg Seg = Mesh.Segs[x.Seg];
+			if( Seg.BoneMtxCount > 1 ) return null;
+			bool bBone = Mesh.Bones.Count > 0 && Seg.BoneMtxCount == 1 && Seg.BoneMtxIndex[0] < Mesh.Bones.Count;
+			Func<Vec3, string> S1 = p => (p.X + 0f).ToString( "R" ) + "," + (p.Y + 0f).ToString( "R" ) + "," + (p.Z + 0f).ToString( "R" );
+			Func<IEnumerable<Vec3>, string> Key = P => string.Join( ";", P.Select( S1 ).OrderBy( s => s, StringComparer.Ordinal ) );
+			List<int[]> T = Mesh.Triangles( c );
+			string sWant = Key( T.SelectMany( t => t ).Select( i => _VPos( Mesh, c.VB, i ) ) );
+			foreach( ApeMaterial m in Mtls ) {
+				if( (m.Flags & 0x01) != 0 || (int)m.NumIndices != T.Count * 3 || Taken.ContainsValue( m ) ) continue;
+				if( Key( Enumerable.Range( (int)m.FirstIndex, (int)m.NumIndices ).Select( k => x.Ape.Verts[(int)x.Ape.Indices[k]].Pos ).Select( p => bBone ? _PasmToBone( Mesh.Bones[Seg.BoneMtxIndex[0]].ModelToBone, p ) : p ) ) == sWant ) return m;
+			}
+			return null;
 		}
 		static IEnumerable<int[]> _PrimPerms( int n ) {
 			if( n == 1 ) return new[] { new[] { 0 } };

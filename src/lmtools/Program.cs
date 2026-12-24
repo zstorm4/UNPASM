@@ -4814,7 +4814,7 @@ namespace Unpasm {
 							// agree better without it, Journey 2's "startstop")
 							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK-- ) {
 								if( !Rec.Walk[nK].StartsWith( "#! walk kind " ) || !Rec.Walk[nK + 1].StartsWith( "#! walk tris " ) ) continue;
-								if( Rec.Walk[nK + 1].Split( ' ' ).Skip( 3 ).Any( x => x[0] != 'N' ) ) continue;
+								if( !WalkMaker.BareKinds.Contains( Rec.Walk.Take( nK ).Count( x => x.StartsWith( "#! walk kind " ) ) ) ) continue;
 								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
 								if( KeysOf( Less ) > KeysOf( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
 							}

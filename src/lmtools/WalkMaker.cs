@@ -15,6 +15,7 @@ namespace Unpasm {
 	static class WalkMaker {
 		class Tri { public int Seg, Mtl, At; public ApeMaterial M; public ApeVert[] V; public uint[] I; public bool Used; public double[] N; public double Area; public string Tex; }
 		public static bool s_bSay;
+		public static HashSet<int> BareKinds = new HashSet<int>();		// (the kinds, by their place among the last walk's, of nothing but undrawn triangles the master has no trace of)
 		const double TOL = 0.02;
 
 		static double[] _D( Vec3 a, Vec3 b ) { return new[] { (double)a.X - b.X, (double)a.Y - b.Y, (double)a.Z - b.Z }; }
@@ -190,7 +191,7 @@ namespace Unpasm {
 				}
 			}
 			}
-			int nBare = 0, nSkirt = 0;
+			int nBare = 0, nSkirt = 0, nTint = 0;
 			// the lines...
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
@@ -275,11 +276,27 @@ namespace Unpasm {
 			int nSliver = 0;
 			foreach( Tri d in Cut ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.V.All( v => In3( d, v.Pos, 0.1 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => (x.Tex == d.Tex || (_Flags( x.M ) & 1) != 0) && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
+			BareKinds.Clear(); var Bare = new HashSet<Tri>();
 			// (an undrawn one is in pasm's buffers with its normals, UVs and colours like any other, and the decompile makes it up from the collision's places:
 			// the art's own corners, Droid's terrain skirts)
 			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 ) foreach( Tri d in In[m] ) {
 				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
+				if( Item[d][0] == 'N' ) Bare.Add( d );
 				Item[d] = "P" + string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => h.Seg + ":" + h.I[k] + "@" + _Lit( d.V[k], (int)m.LayersUsed ) ) ); nSkirt++;
+			}
+			// (pasm adds the art's colour to the light it bakes on a vertex radiosity corner, so of two vertices at one place that differ in nothing else it has to be
+			// the right one: Mines 3's white corners among black ones)
+			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 0x81) == 0x80 ) foreach( Tri d in In[m] ) {
+				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
+				string sI = Item[d]; bool bOff = false;
+				for( int k = 0; k < 3 && !bOff; k++ ) {
+					ApeVert o = d.V[k], y = null;
+					if( sI[0] == 'P' ) { string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) continue; string[] r = c.TrimStart( '-' ).Split( ':' ); y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )]; }
+					else y = h.V.OrderBy( v => _Far( v.Pos, o.Pos ) ).First();
+					bOff = Math.Abs( y.R - o.R ) > 0.006 || Math.Abs( y.G - o.G ) > 0.006 || Math.Abs( y.B - o.B ) > 0.006;
+				}
+				if( !bOff ) continue;
+				Item[d] = "P" + string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => h.Seg + ":" + h.I[k] + "@" + _Lit( d.V[k], (int)m.LayersUsed ) ) ); nTint++;
 			}
 			foreach( ApeMaterial m in Made ) {
 				var L = In[m].Where( d => Item.ContainsKey( d ) ).ToList();
@@ -287,6 +304,7 @@ namespace Unpasm {
 				foreach( Tri d in In[m] ) if( !Item.ContainsKey( d ) ) { nMiss++; int n; string k = d.Tex + ((_Flags( m ) & 1) != 0 ? " (undrawn)" : ""); MissTex.TryGetValue( k, out n ); MissTex[k] = n + 1; if( s_bSay ) { var Nr = Near( d ).Where( x => x.V.Any( v => _Far( v.Pos, d.V[0].Pos ) < 0.05 || _Far( v.Pos, d.V[1].Pos ) < 0.05 || _Far( v.Pos, d.V[2].Pos ) < 0.05 ) ).ToList(); Say.AppendFormat( "  missing: {0} flags {1:x} two {2} area {3:F4} edges {4:F3} {5:F3} {6:F3} at {7:F2} {8:F2} {9:F2}, unused pieces at a corner {10}: {11}\n", d.Tex, _Flags( m ), _Two( m ), d.Area, _Far( d.V[0].Pos, d.V[1].Pos ), _Far( d.V[1].Pos, d.V[2].Pos ), _Far( d.V[2].Pos, d.V[0].Pos ), d.V[0].Pos.X, d.V[0].Pos.Y, d.V[0].Pos.Z, Nr.Count, string.Join( " ", Nr.Take( 4 ).Select( x => x.Seg + "." + x.Mtl + "." + x.At + "=" + x.Tex + ":" + x.Area.ToString( "F4" ) ) ) ); } }
 				if( L.Count == 0 ) { nEmpty++; continue; }
 				var Src = L.GroupBy( d => From[d].Seg + "." + From[d].Mtl ).OrderByDescending( g => g.Count() ).First().Key;
+				if( L.All( d => Bare.Contains( d ) ) ) BareKinds.Add( Out.Count( z => z.StartsWith( "#! walk kind " ) ) );
 				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) );
 				var S = new StringBuilder( "#! walk tris" );
 				for( int i = 0; i < L.Count; ) {
@@ -340,8 +358,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint );
 			nOwnTris = nOwn;
 			return Out;
 		}

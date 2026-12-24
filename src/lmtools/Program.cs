@@ -4809,7 +4809,7 @@ namespace Unpasm {
 								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
 								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
-								if( nFront > nEnd ) Rec.Walk = Front;
+								if( nFront > nEnd || (nFront == nEnd && Environment.GetEnvironmentVariable( "WALKFRONT" ) != null) ) Rec.Walk = Front;
 							}
 							// (a kind of nothing but undrawn triangles with no collision has only the designers' word: left out where retail's volume keys
 							// agree better without it, Journey 2's "startstop")

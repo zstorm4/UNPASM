@@ -25,7 +25,7 @@
 //
 // lmbake <retail mst> <world> <lights file> [-rebuilt <mst> <copy>] [-source <wld>] [-bounce [-shots n]
 //   [-mul f]] [-samples n] [-dump <csv>] [-why x y z] [-masks] [-nomasks] [-noedgerule] [-keepadd] [-castnodraw] [-maskbottomleft]
-//   [-masktint] [-compiledcasters] [-keepdups]
+//   [-masktint] [-compiledcasters] [-keepdups] [-masterorder] [-masteredges] [-orderdump <file>]
 // Measured (11/13, the lights pasm baked in the snapshot): this bake against pasm's own, mean RMS of R/G/B:
 // Corrosion's real lights 12.6 (ordinary texels where pasm agrees with retail 3.2; tiny triangles, which
 // pasm fills from neighbouring texels, 28), Journey 6.6 (2.7), Night Sneak 1 4.4 (1.7), we03 3.0 (2.7).
@@ -50,6 +50,8 @@
 // 12/03/26 3DS port    Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
 // 12/11/26 lmtools     Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
 // 12/20/26 lmtools     -dump: the sample's index (k), to join a dump with -ldump rows.
+// 12/24/26 lmtools     -source with PASMRASTER=1 also gives pasm's triangle order (texel owners, edge links); -masterorder,
+//                      -masteredges, -orderdump.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -311,10 +313,21 @@ namespace Unpasm {
 				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime t0 = DateTime.Now;
+				// (-source with PASMRASTER=1: texels owned and edges linked in the source's triangle order, as pasm's; -masterorder:
+				// the master's compiled order, as before 12/24; -masteredges: only the edge links in it)
+				ApeFile Src = Opt( "-source" ) != null ? ApeFile.Read( File.ReadAllBytes( Opt( "-source" ) ) ) : null;
+				LmScene.OrderSource = LmScene.PasmRaster && !asArgs.Contains( "-masterorder" ) ? Src : null;
+				LmScene.MasterEdges = asArgs.Contains( "-masteredges" );
 				LmScene S = LmScene.Build( R, w, Objects, nSamples );
+				if( S.SourceOrderStats != null ) Console.WriteLine( "  " + S.SourceOrderStats );
+				// (-orderdump <file>: each lightmapped triangle in the order its texels were taken, its lightmap, source index and corners)
+				if( Opt( "-orderdump" ) != null ) {
+					File.WriteAllLines( Opt( "-orderdump" ), Enumerable.Range( 0, S.TriData.Count ).Select( t => { int r; return string.Format( IC, "{0}\t{1}\t{2}\t{3}", t, S.TriTex[t].Name,
+						S.TriRank.TryGetValue( t, out r ) ? r : -1, string.Join( ",", S.TriData[t].Take( 9 ).Select( x => x.ToString( "R", IC ) ) ) ); } ) );
+				}
 				// -source <wld>: the source's *nolmblock / *nolmuse occluders out of the shadows, as pasm had them...
-				if( Opt( "-source" ) != null ) {
-					S.Bvh.Off = LightBlock.SourceOff( S, w, ApeFile.Read( File.ReadAllBytes( Opt( "-source" ) ) ) );
+				if( Src != null ) {
+					S.Bvh.Off = LightBlock.SourceOff( S, w, Src );
 					Console.WriteLine( "  {0} occluders not blocking (the source's): {1}", S.Bvh.Off.Count, string.Join( ", ", S.Bvh.Off.Select( g => S.GroupNames[g] ) ) );
 				}
 				if( asArgs.Contains( "-masks" ) ) {

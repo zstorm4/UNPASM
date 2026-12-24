@@ -70,8 +70,14 @@ namespace Unpasm {
 
 		// The kong materials of one .ape segment in pasm's order (equal materials merged, KongDef.cpp AddMatToSeg's order),
 		// each as the .ape materials whose triangles it holds...
-		static bool s_bKongLOD = Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "4";		// (lab, sphemu: pasm's own: alike only at one LOD)
-		public static List<ApeMaterial> KongFlat( ApeSegment s ) { if( Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "3" ) return s.Materials.Select( ( m, i ) => new { m, i, At = s.Materials.FindIndex( z => z.LODIndex == m.LODIndex && LmData._KindKey( z ) == LmData._KindKey( m ) ) } ).OrderBy( q => q.At ).ThenBy( q => q.i ).Select( q => q.m ).ToList(); List<List<ApeMaterial>> K = _KongMtls( s ); return Environment.GetEnvironmentVariable( "UNPASM_SPHKONG" ) == "2" ? s.Materials.Select( m => (int)m.LODIndex ).Distinct().OrderBy( n => n ).SelectMany( n => K.SelectMany( L => L.Where( m => (int)m.LODIndex == n ) ) ).ToList() : K.SelectMany( L => L ).ToList(); }
+#if LMTOOLS
+		// (lab, sphemu with UNPASM_SPHKONG: a segment's materials as pasm holds them for its sums, two alike at one LOD one after the other, by order
+		// number, translucent ones last: for a Max export, whose file has them in the exporter's order)
+		static bool s_bKongLOD;
+		public static List<ApeMaterial> KongFlat( ApeSegment s ) { s_bKongLOD = true; try { return _KongMtls( s ).SelectMany( L => L ).ToList(); } finally { s_bKongLOD = false; } }
+#else
+		const bool s_bKongLOD = false;
+#endif
 		static List<List<ApeMaterial>> _KongMtls( ApeSegment s ) {
 			List<List<ApeMaterial>> L = new List<List<ApeMaterial>>();
 			List<string> Keys = new List<string>();

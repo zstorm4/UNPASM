@@ -90,7 +90,7 @@ namespace Unpasm {
 			public List<int[]> ListFaces { get { return L.Want.Take( L.C.ListTriCount ).ToList(); } }
 			public List<int[]> StripFaces { get { return L.Want.Skip( L.C.ListTriCount ).ToList(); } }
 		}
-		static bool s_bSay;
+		static bool s_bSay, s_bAnneal = false;
 		static int s_nWalk = 20000;
 		static long s_nBare = 4000;
 		static LJ s_Open; static Dictionary<string, int[]> s_Info;
@@ -247,7 +247,8 @@ namespace Unpasm {
 				return true;
 			};
 			Func<int[], int[], List<int[]>> Make = ( O, R ) => O.Select( i => new[] { F[i][R[i]], F[i][(R[i] + 1) % 3], F[i][(R[i] + 2) % 3] } ).ToList();
-			long nWhole = (long)N * 100000 + N; var Rng = new Random( nSeed ); int[][] Nb = null;
+			long nWhole = (long)N * 100000 + N; var Rng = new Random( nSeed ); int[][] Nb = null; int[] Rank = new int[N];
+			{ var By = new Dictionary<string, int>(); for( int k = 0; k < a.P.Count; k++ ) By[Decompile._RotKey( a.P[k][0], a.P[k][1], a.P[k][2] )] = k; for( int i = 0; i < N; i++ ) { int k; Rank[i] = By.TryGetValue( Decompile._RotKey( F[i][0], F[i][1], F[i][2] ), out k ) ? k : N; } }
 			for( int nStart = 0; nRuns < nMax && nStart < 400; nStart++ ) {
 				// (a first valid order: those free to come next, drawn; from the compiled order the first time)
 				int[] O = null, R = new int[N];
@@ -256,7 +257,7 @@ namespace Unpasm {
 					while( Left.Count > 0 ) {
 						var Can = Left.Where( i => (anPk[i] < 0 || !Left.Any( j => j != i && anPk[j] == anPk[i] && anAt[j] < anAt[i] )) && Turn( i, nNext, R[i] ) >= 0 ).ToList();
 						if( Can.Count == 0 ) break;
-						int g = nStart == 0 && nTry == 0 ? Can[0] : Can[Rng.Next( Can.Count )]; R[g] = Turn( g, nNext, R[g] ); for( int c = 0; c < 3; c++ ) if( V[g][c] >= nNext ) nNext = V[g][c] + 1;
+						int g = nStart == 0 && nTry == 0 ? Can[0] : nStart == 1 && nTry == 0 ? Can.OrderBy( i => Rank[i] ).First() : Can[Rng.Next( Can.Count )]; R[g] = Turn( g, nNext, R[g] ); for( int c = 0; c < 3; c++ ) if( V[g][c] >= nNext ) nNext = V[g][c] + 1;
 						Out.Add( g ); Left.Remove( g );
 					}
 					if( Left.Count == 0 ) O = Out.ToArray();
@@ -306,8 +307,15 @@ namespace Unpasm {
 				s_Open = null; _Setup( a );
 				var W = System.Diagnostics.Stopwatch.StartNew();
 				List<int[]> P = null; long nRuns = 0; int nPre = 0;
-				if( a.L.C.Strips.Count == 0 ) { P = _SolveBare( a, s_nBare, a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729, out nRuns, out nPre ); s_Open = null; }
-				if( P == null && (a.L.C.Strips.Count > 0 || nPre >= 2) ) try { _Setup( a ); P = StripOrder.Solve( a.ListFaces, a.StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / a.L.Want.Count ) ), a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729, null, a.L.Mesh.CollTris.Count > 0 ? _Chain( a.L.Mesh, a.L.C ) : null, null ); } catch( Exception e ) { Console.WriteLine( "  {0}: {1}", a.Key, e.Message ); }
+				int nSeed = a.L.Want.Count * 7919 + a.L.C.ListStart + nTry * 104729;
+				if( a.L.C.Strips.Count == 0 ) { P = _SolveBare( a, s_nBare, nSeed, out nRuns, out nPre ); s_Open = null; }
+				if( P == null && (a.L.C.Strips.Count > 0 || nPre >= 2) ) {
+					bool bAnneal = StripInvert.AnnealSearch, bClimb = StripInvert.ForceClimb; StripInvert.AnnealSearch = s_bAnneal; StripInvert.ForceClimb = s_bAnneal;
+					try { _Setup( a ); P = StripOrder.Solve( a.ListFaces, a.StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / a.L.Want.Count ) ), nSeed, null, a.L.Mesh.CollTris.Count > 0 ? _Chain( a.L.Mesh, a.L.C ) : null, null ); } catch( Exception e ) { Console.WriteLine( "  {0}: {1}", a.Key, e.Message ); }
+					StripInvert.AnnealSearch = bAnneal; StripInvert.ForceClimb = bClimb;
+				}
+				s_Open = null;
+				if( P == null && a.L.C.Strips.Count == 0 && nPre >= 2 ) { long n2; P = _SolveBare( a, s_nBare * 15, nSeed + 1, out n2, out nPre ); nRuns += n2; s_Open = null; }
 				int nNow = P == null ? 15 : _Wrong( a, P, false );
 				Console.WriteLine( "  {0} {1} {2}: {3} triangles, wrong {4} -> {5}, {6:0.0} s{7}", sWorld, a.Key, a.L.M.Tex, a.L.Want.Count, nBad, P == null ? "left" : nNow.ToString(), W.Elapsed.TotalSeconds, nRuns > 0 ? " (no strips: " + nRuns + " runs, " + nPre + " in place)" : "" );
 				if( P != null && nNow == 0 && _Take( a, P ) ) { nGot++; File.AppendAllText( sStore, _Line( a ) + "\n" ); }
@@ -851,7 +859,7 @@ namespace Unpasm {
 				string sWorld = asArgs[3]; XbWorld w = XbWorld.Read( M, M.Find( sWorld + ".wld" ) );
 				string sFile = Path.Combine( asArgs[2], sWorld + ".wld" );
 				World x = _Open( ApeFile.Read( File.ReadAllBytes( sFile ) ), Path.ChangeExtension( sFile, ".aid" ), M, w );
-				s_bSay = bAll;
+				s_bSay = bAll; s_bAnneal = Opt( "-anneal" ) > 0; if( Opt( "-ms" ) > 0 ) StripInvert.MaxMs = int.Parse( asArgs[Opt( "-ms" ) + 1] );
 				if( Opt( "-twins" ) > 0 ) {
 					// (lab: a compiled list's triangles and where each one's reverse lies)
 					string[] asK = asArgs[Opt( "-twins" ) + 1].Split( '.' ); var Two = _Work( x ).Where( l => l.Key.StartsWith( asK[0] + "." + asK[1] + "." ) ).ToList();

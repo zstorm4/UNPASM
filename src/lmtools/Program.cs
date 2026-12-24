@@ -154,6 +154,7 @@ namespace Unpasm {
 				case "volfile":	return VolKeys.VolFile( asArgs );
 				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "clipat":	return ClipAt.Run( asArgs );
+				case "clipcoll":	return ClipColl.Run( asArgs );
 				case "clipattr":	return ClipAttr.Run( asArgs );
 				case "clipalpha":	return ClipAlpha.Run( asArgs );
 				case "clipweld":	return ClipWeld.Run( asArgs );

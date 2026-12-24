@@ -232,6 +232,25 @@ namespace Unpasm {
 				}
 				Out.Add( S.ToString() );
 			}
+			// (the alphas: the commonest of the art's for each 255th the master holds, the vertices that had another on their own)
+			var ByByte = new Dictionary<int, Dictionary<float, int>>(); var ByVert = new Dictionary<string, Tuple<int, float>>();
+			foreach( var p in Item ) {
+				if( p.Key == From[p.Key] || (_Flags( p.Key.M ) & 1) != 0 ) continue;
+				Tri d = p.Key, x = From[d]; string[] c = null;
+				if( p.Value[0] == 'P' ) c = p.Value.Substring( 1 ).Split( ',' ).Select( z => z.IndexOf( '@' ) >= 0 ? null : z.TrimStart( '-' ) ).ToArray();
+				else if( p.Value[0] != 'N' ) { int[] q = LmWalk.Turns[LmWalk.LETTERS.IndexOf( p.Value[p.Value.Length - 1] )]; c = q.Select( k => x.Seg + ":" + x.I[k] ).ToArray(); }
+				if( c == null ) continue;
+				for( int k = 0; k < 3; k++ ) {
+					if( c[k] == null || ByVert.ContainsKey( c[k] ) ) continue;
+					string[] r = c[k].Split( ':' ); float fOur = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )].A, fArt = d.V[k].A; int n = LmWalk.Byte( fOur );
+					if( (int)((double)fArt * 255.0) != n ) continue;
+					ByVert[c[k]] = Tuple.Create( n, fArt ); Dictionary<float, int> H; if( !ByByte.TryGetValue( n, out H ) ) ByByte[n] = H = new Dictionary<float, int>(); int h; H.TryGetValue( fArt, out h ); H[fArt] = h + 1;
+				}
+			}
+			var Common = ByByte.ToDictionary( p => p.Key, p => p.Value.OrderByDescending( z => z.Value ).ThenBy( z => z.Key ).First().Key );
+			Func<float, string> R9 = z => z.ToString( "R", System.Globalization.CultureInfo.InvariantCulture );
+			var A1 = Common.Where( p => Math.Abs( p.Value - p.Key / 255f ) > 1e-7 ).OrderBy( p => p.Key ).Select( p => p.Key + "=" + R9( p.Value ) ).ToList();
+			var A2 = ByVert.Where( p => p.Value.Item2 != Common[p.Value.Item1] ).Select( p => p.Key + "=" + R9( p.Value.Item2 ) ).ToList();
 			var Theirs = new List<string>();
 			foreach( var p in OwnKinds ) {
 				Tri x0 = p.Value[0]; Theirs.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", p.Key, _Flags( x0.M ), _Two( x0.M ) ? 1 : 0, x0.M.Commands.OrderNum ) );
@@ -239,6 +258,7 @@ namespace Unpasm {
 				if( s_bSay ) Say.AppendFormat( "  retail's own kind: {0} {1} flags {2:x}, {3} triangles, area {4:F2}\n", p.Key, x0.Tex, _Flags( x0.M ), p.Value.Count, p.Value.Sum( x => x.Area ) );
 			}
 			if( bFirst ) Out.InsertRange( 0, Theirs ); else Out.AddRange( Theirs );
+			if( A1.Count + A2.Count > 0 ) Out.Insert( 0, "#! walk alpha " + string.Join( " ", A1.Concat( A2 ) ) );
 			// (what no designers' triangle took stands after them, in its own materials; where every one of theirs has its place it is left out:
 			// thin pieces of cut ones lying just outside, and retail's volume keys count the source without them, Research 4 by 127 to the triangle)
 			int nLeft = 0, nLeftDrawn = 0, nOut = nMiss == 0 ? P.Count( x => !x.Used ) : 0; double fOut = nMiss == 0 ? P.Where( x => !x.Used ).Sum( x => x.Area ) : 0;
@@ -249,8 +269,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} cut otherwise in retail, {17} retail's own, {18} the other way round", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOther, nOwn, nInside );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} cut otherwise in retail, {17} retail's own, {18} the other way round; alphas {19} values, {20} vertices on their own", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOther, nOwn, nInside, A1.Count, A2.Count );
 			nOwnTris = nOwn;
 			return Out;
 		}

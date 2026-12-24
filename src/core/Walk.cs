@@ -12,6 +12,7 @@
 // pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
 // a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like;
 // or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
+//   #! walk alpha <255th>=<alpha> ... <segment>:<vertex>=<alpha> ...   the alphas as the art had them: for every vertex of that value, for one
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
 //////////////////////////////////////////////////////////////////////////////////////
@@ -26,6 +27,9 @@ namespace Unpasm {
 	static class LmWalk {
 		public static readonly int[][] Turns = { new[] { 0, 1, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 } };
 		public const string LETTERS = "abcxyz";
+
+		// (a decompiled value's 255th; the art's own is cut short exactly, on the x87: 0.4 gives 101)
+		public static int Byte( float f ) { return (int)((double)f * 255.0 + 0.001); }
 
 		public static ApeMaterial Copy( ApeMaterial m ) { BinWriter W = new BinWriter(); m.Write( W ); return ApeMaterial.Read( new ApeReader( W.ToArray() ) ); }
 
@@ -44,9 +48,17 @@ namespace Unpasm {
 				Neg[v] = n = (uint)One.Verts.Count; One.Verts.Add( c );
 				return n;
 			};
+			// (alpha before anything else: pasm's cut lies between the source's floats, and the master holds the corners' whole 255ths, cut short)
+			var Alpha = new Dictionary<int, float>(); int nAlpha = 0;
+			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Alpha[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
+			foreach( ApeVert v in One.Verts ) { float a; if( Alpha.TryGetValue( Byte( v.A ), out a ) ) { v.A = a; nAlpha++; } }
+			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
+				string[] r = p.Split( ':', '=' ); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].A = float.Parse( r[2], CultureInfo.InvariantCulture );
+			}
 			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				if( a[0] == "alpha" ) continue;
 				if( a[0] == "kind" ) {
 					string[] r = a[1].Split( '.' );
 					m = Copy( f.Segments[int.Parse( r[0] )].Materials[int.Parse( r[1] )] );

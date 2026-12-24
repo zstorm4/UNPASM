@@ -11,7 +11,7 @@ namespace Unpasm {
 	static class ClipAttr {
 		static string _P( Vec3 p ) { return FBits.Of( p.X + 0f ).ToString( "x8" ) + FBits.Of( p.Y + 0f ).ToString( "x8" ) + FBits.Of( p.Z + 0f ).ToString( "x8" ); }
 		public static int Run( string[] asArgs ) {
-			var Want = new HashSet<string>( asArgs.Skip( 3 ), StringComparer.OrdinalIgnoreCase );
+			bool bSayAll = asArgs.Contains( "-v" ); var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x != "-v" ), StringComparer.OrdinalIgnoreCase );
 			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
 				string sFile = Path.Combine( asArgs[2], e.Base.ToLowerInvariant() + ".wld" ); if( !File.Exists( sFile ) ) continue;
 				XbWorld w = XbWorld.Read( M, e ); var C = new PasmClip( M.Read( e ) ); PasmClip.AlphaAt = 5; ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) ); var Tri = new Dictionary<string, List<XbMesh.Vertex[]>>();
@@ -35,6 +35,17 @@ namespace Unpasm {
 					}
 				}
 				// (undrawn ones have no triangles to pair with, but their corners are in the volume's buffers)
+				// (how the collision has the corners of an undrawn piece: which of the piece's comes first there, the way round being the other)
+				var First = new int[4]; var InC = new Dictionary<string, Vec3[]>();
+				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbCollTri c in X.CollTris ) { var q = c.Idx.Select( i => X.GetVertex( c.VB, i ).Pos ).ToArray(); InC[v.ID + string.Join( "", q.Select( z => _P( z ) ).OrderBy( z => z, StringComparer.Ordinal ) )] = q; } }
+				foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( ((m.Flags | m.Commands.Flags) & 1) != 0 && m.Commands.NoColl == 0 ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
+					var t = Enumerable.Range( 0, 3 ).Select( k => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + i + k]] ).Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
+					foreach( PasmClip.Piece p in C.Clip( t, PasmClip.FaceNormal( t ) ) ) {
+						Vec3[] q; if( !InC.TryGetValue( p.Vol + string.Join( "", p.V.Select( z => _P( z.P ) ).OrderBy( z => z, StringComparer.Ordinal ) ), out q ) ) { First[3]++; continue; }
+						int r = Array.FindIndex( p.V, z => _P( z.P ) == _P( q[0] ) ); First[r]++; bool bOther = _P( p.V[(r + 1) % 3].P ) == _P( q[2] ); if( !bOther || (bSayAll && r != 0) ) Say.Add( string.Format( "  collision: vol {0} {1} {2} {3}{4}", p.Vol, p.V[0].P, p.V[1].P, p.V[2].P, bOther ? " starts at " + r : " the SAME way round" ) );
+					}
+				}
+				Console.WriteLine( "{0,-12} undrawn pieces in the collision starting at their corner 0, 1, 2: {1} {2} {3}; not there {4}", e.Base, First[0], First[1], First[2], First[3] );
 				int nUn = 0, nUnAt = 0, nUnAll = 0; var At = new Dictionary<string, List<XbMesh.Vertex>>(); var Seen = new HashSet<string>(); var Used = new HashSet<string>(); var Vols = new Dictionary<int, XbMesh>();
 				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; Vols[(int)v.ID] = X; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
 					XbMesh.Vertex y = X.GetVertex( b, i ); string k = v.ID + "|" + _P( y.Pos ); List<XbMesh.Vertex> L; if( !At.TryGetValue( k, out L ) ) At[k] = L = new List<XbMesh.Vertex>(); L.Add( y ); } }

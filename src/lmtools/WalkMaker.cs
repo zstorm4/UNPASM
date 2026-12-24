@@ -194,7 +194,7 @@ namespace Unpasm {
 				}
 			}
 			}
-			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0, nFill = 0, nNoFill = 0; var Head = new Dictionary<ApeMaterial, string>(); var OwnHead = new Dictionary<string, string>();
+			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0; var Turned = new HashSet<ApeVert>(); int nNorm = 0, nCutN = 0, nFill = 0, nNoFill = 0; var Head = new Dictionary<ApeMaterial, string>(); var OwnHead = new Dictionary<string, string>();
 			// the lines...
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
@@ -308,6 +308,8 @@ namespace Unpasm {
 			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => (x.Tex == d.Tex || (_Flags( x.M ) & 1) != 0) && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			// (an undrawn one that collides has all its cut corners in the buffers of its volumes; one that has not was changed after the art's file was kept, Trace's
 			// "clip_vehicle32": the master's own undrawn triangles there that none of theirs covers stand in its place)
+			var CollOrd = new HashSet<string>();		// (the collision's triangles, the corners as pasm's cut had them: 0, 2, 1 there)
+			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbCollTri c in X.CollTris ) CollOrd.Add( v.ID + "|" + string.Join( "|", new[] { 0, 2, 1 }.Select( i => _Bits( "", new[] { X.GetVertex( c.VB, c.Idx[i] ).Pos } ) ) ) ); }
 			int nSwap = 0, nTheirs = 0;
 			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 && m.Commands.NoColl == 0 ) {
 				var Gone = new List<Tri>(); var Vols = new HashSet<int>();
@@ -333,9 +335,19 @@ namespace Unpasm {
 				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
 				if( Item[d][0] == 'N' ) Bare.Add( d );
 				// (its normals as the master has them where those are the art's turned about, City 3's clip_docks)
+				int nWas = nFlip;
 				foreach( ApeVert o in d.V ) {
 					List<Vec3> L; if( !AtPos.TryGetValue( _Bits( "", new[] { o.Pos } ), out L ) ) continue; Func<float, bool> Has = s => L.Any( n => Math.Abs( n.X - s * o.Norm.X ) + Math.Abs( n.Y - s * o.Norm.Y ) + Math.Abs( n.Z - s * o.Norm.Z ) < 1e-5 );
 					if( !Has( 1 ) && Has( -1 ) ) { o.Norm = L.First( n => Math.Abs( n.X + o.Norm.X ) + Math.Abs( n.Y + o.Norm.Y ) + Math.Abs( n.Z + o.Norm.Z ) < 1e-5 ); nFlip++; }
+				}
+				// (retail then has the other side of it: the way round goes with the normals, or pasm throws the face away; from the corner that gives the collision's order)
+				if( nFlip > nWas || Turned.Contains( d.V[0] ) ) {
+					foreach( ApeVert o in d.V ) Turned.Add( o ); ApeVert[] Best = null; int nBest = -1;
+					foreach( int[] q in new[] { new[] { 1, 0, 2 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 } } ) {
+						var V = q.Select( z => d.V[z] ).ToArray(); var t = V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
+						int n = Clip == null ? 0 : Clip.Clip( t, PasmClip.FaceNormal( t ) ).Count( p => CollOrd.Contains( p.Vol + "|" + string.Join( "|", p.V.Select( x => _Bits( "", new[] { x.P } ) ) ) ) ); if( n > nBest ) { nBest = n; Best = V; }
+					}
+					d.V = Best;
 				}
 				Item[d] = "P" + string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => h.Seg + ":" + h.I[k] + "@" + _Lit( d.V[k], (int)m.LayersUsed ) ) ); nSkirt++;
 			}

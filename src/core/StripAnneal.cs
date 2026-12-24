@@ -314,6 +314,68 @@ namespace Unpasm {
 				if( nPass == 1 ) m_AimAdj[id] = A.Distinct().ToArray();
 			}
 		}
+		// (two faces exchanged, every other one left where it is: a face put across the list shifts all it passes by one place, and with
+		// them the faces every reset start between meets.  grdrratad01 list 0: face 49, which brings nothing in, stood at place 659 and
+		// was wanted at the start at 370, 280 faces on; no search took the move, three rounds for dozens.  A face that would do, or one
+		// in the way, and one by a reset start or any)
+		int[] _AimSwap( int[] Ord, int[] Rot, int[] RotOut, AWrong W, Random R ) {
+			_Intro( Ord );
+			int a, b;
+			if( W != null && W.Good != null && W.Good.Length > 0 && R.Next( 2 ) != 0 ) {
+				a = Array.IndexOf( Ord, W.Good[R.Next( W.Good.Length )] );
+				b = R.Next( 3 ) == 0 ? Array.IndexOf( Ord, W.Smp[R.Next( W.Smp.Length )] ) : W.Starts[R.Next( W.Starts.Length )] + R.Next( 6 );
+			} else {
+				// (the faces in the way stand first in Smp)
+				a = W != null && R.Next( 4 ) != 0 ? Array.IndexOf( Ord, W.Smp[(int)(W.Smp.Length * Math.Pow( R.NextDouble(), 3 ))] ) : R.Next( N );
+				b = R.Next( N );
+			}
+			if( b >= N || a == b ) return null;
+			// (a face that brings vertices in: a free one near it instead)
+			for( int n = 0; n < 4 && b < N - 1 && _IntroN[Ord[b]] != 0; n++ ) b++;
+			if( a == b || _IntroN[Ord[a]] != 0 || _IntroN[Ord[b]] != 0 ) return null;
+			int[] New = (int[])Ord.Clone();
+			New[a] = Ord[b]; New[b] = Ord[a];
+			Array.Copy( Rot, RotOut, N );
+			return _Valid( New, RotOut ) ? New : null;
+		}
+		// (a face that would do, a few places before a reset start or behind the face met there: if it brings a vertex in, its place is
+		// the number of faces before it, and no move of its own can change that.  So free faces, those that bring nothing in, are taken
+		// across: from behind the start to before it, one a place, or the other way.  A few at a time only)
+		int[] _AimNudge( int[] Ord, int[] Rot, int[] RotOut, AWrong W, Random R ) {
+			if( W.Good == null || W.Good.Length == 0 || W.Left == null ) return null;
+			int[] anAt = new int[N];
+			for( int i = 0; i < N; i++ ) anAt[Ord[i]] = i;
+			bool[] abLeft = new bool[N];
+			foreach( int id in W.Left ) abLeft[anAt[id]] = true;
+			// (each right face and start with the places it is short of: > 0 it must come later, < 0 those met before it sooner)
+			List<int[]> C = new List<int[]>();
+			foreach( int id in W.Good ) foreach( int st in W.Starts ) {
+				int p = anAt[id];
+				if( p < st && st - p <= 6 ) { C.Add( new[] { id, st, st - p } ); continue; }
+				if( p <= st || p - st > 60 ) continue;
+				int nLast = -1;
+				for( int i = st; i < p; i++ ) if( abLeft[i] ) nLast = i;
+				if( nLast >= 0 && nLast - st < 6 ) C.Add( new[] { id, st, -(nLast - st + 1) } );
+			}
+			if( C.Count == 0 ) return null;
+			int[] c = C[R.Next( C.Count )];
+			int[] New = Ord, RotN = Rot;
+			for( int n = Math.Abs( c[2] ); n > 0; n-- ) {
+				_Intro( New );
+				int nG = Array.IndexOf( New, c[0] ), nReach = 3 + (int)(60 * Math.Pow( R.NextDouble(), 2 ));
+				List<int> F = new List<int>();
+				if( c[2] > 0 ) { for( int i = nG + 1; i < N && i <= c[1] + nReach; i++ ) if( _IntroN[New[i]] == 0 ) F.Add( i ); }
+				else for( int i = Math.Max( 0, c[1] - nReach ); i < c[1]; i++ ) if( _IntroN[New[i]] == 0 && New[i] != c[0] ) F.Add( i );
+				if( F.Count == 0 ) return null;
+				int a = F[R.Next( F.Count )], b = c[2] > 0 ? Math.Max( 0, nG - R.Next( 8 ) ) : Math.Min( N - 1, nG + R.Next( 8 ) );
+				int[] RotM = new int[N];
+				int[] M = _Shift( New, a, b, RotN, RotM );
+				if( M == null ) return null;
+				New = M; RotN = RotM;
+			}
+			Array.Copy( RotN, RotOut, N );
+			return New;
+		}
 		// (a hidden face left out: the later of its edge's two faces put just before the earlier, so the edge is stored the other
 		// way; or either of them to where a reset point looks from)
 		int[] _AimEdge( int[] Ord, int[] Rot, int[] RotOut, int[] O, Random R ) {
@@ -515,7 +577,8 @@ namespace Unpasm {
 			int[] GOrd = null, GRot = null;
 			double fGLeast = double.MaxValue;
 			m_bAim = false;
-			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0); nStart++ ) {
+			int nGo = -1, nMore = 0;		// (the start that goes on from the drift's order; one start more for it)
+			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0) + nMore; nStart++ ) {
 				if( nStart == AnnealStarts ) {
 					m_bAim = true; _AimInit();
 					// (another mesh's packets for the same list held too, and the best order so far built again to have them)
@@ -532,7 +595,7 @@ namespace Unpasm {
 				int nRuns = m_bAim ? AnnealAimRuns : AnnealRuns;
 				// (every other of the aimed starts afresh, the first from the best order so far: what that one is short of can be the order's
 				// own, grdrratad01 list 0 stood three times one face short at rounds 24-26, which gowrratad00's passed from another)
-				bool bFresh = m_bAim && ((nStart - AnnealStarts) & 1) == 1;
+				bool bFresh = m_bAim && nStart != nGo && ((nStart - AnnealStarts) & 1) == 1;
 				double fHot = m_bAim && !bFresh ? AnnealAimHot : AnnealHot;
 				bool bU = bUses && (m_bAim ? bFresh : (nStart & 1) == 0);
 				if( bU ) sNote += " (from the first uses)";
@@ -552,8 +615,9 @@ namespace Unpasm {
 					double fT = fHot * Math.Pow( AnnealCold / fHot, (double)nRun / nRuns );
 					if( bIntro ) { _Intro( Ord ); bIntro = false; }
 					int[] New = null, NewRot = new int[N];
-					bool bAimed = m_bAim && (Cur.Wrong.Count > 0 || Cur.Broken != null) && R.NextDouble() < 0.35;
-					if( bAimed ) { New = Cur.Broken != null && (Cur.Wrong.Count == 0 || R.Next( 2 ) == 0) ? _AimEdge( Ord, Rot, NewRot, Cur.Broken[R.Next( Cur.Broken.Length )], R ) : _AimMove( Ord, Rot, NewRot, Cur.Wrong[R.Next( Cur.Wrong.Count )], R ); bIntro = true; }
+					bool bAimed = m_bAim && (Cur.Wrong.Count > 0 || Cur.Broken != null) && R.NextDouble() < 0.5;
+					if( bAimed && R.Next( 2 ) == 0 ) { New = _AimSwap( Ord, Rot, NewRot, Cur.Wrong.Count > 0 ? Cur.Wrong[R.Next( Cur.Wrong.Count )] : null, R ); bIntro = true; }
+					else if( bAimed ) { New = Cur.Broken != null && (Cur.Wrong.Count == 0 || R.Next( 2 ) == 0) ? _AimEdge( Ord, Rot, NewRot, Cur.Broken[R.Next( Cur.Broken.Length )], R ) : R.Next( 2 ) == 0 ? _AimNudge( Ord, Rot, NewRot, Cur.Wrong[R.Next( Cur.Wrong.Count )], R ) : _AimMove( Ord, Rot, NewRot, Cur.Wrong[R.Next( Cur.Wrong.Count )], R ); bIntro = true; }
 					double q = bAimed ? 1 : R.NextDouble();
 					int a, b;
 					if( bAimed ) a = b = 0;
@@ -662,6 +726,12 @@ namespace Unpasm {
 					DriftTried++;
 					sNote += string.Format( " [drift from {0:0.##}, {1} runs: {2}]", fLeast, nD, bD && ResD.Solved ? "ok" : ResD.Bad + "/" + ResD.Rounds );
 					if( bD && ResD.Solved ) { DriftSolved++; OrdIO = OrdD; RotIO = RotD; CurIO = ResD; return sNote; }
+					// (the aimed starts: every round right in it, the strips in another order: the commits that order needs asked for from here
+					// on, and one more start from it, with the heat of a start)
+					if( m_bAim && !ResD.Solved && ResD.Bad > ResD.Rounds && StripPred == null && _StripOrder( OrdD, RotD ) ) {
+						sNote += " (strips' order asked after the drift)";
+						BOrd = OrdD; BRot = RotD; fGLeast = double.MaxValue; nGo = nStart + 1; nMore = 1;
+					}
 				}
 				Res Rb = _Eval( BOrd, BRot, true );
 #if LMTOOLS

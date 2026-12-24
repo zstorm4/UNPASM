@@ -1630,7 +1630,7 @@ namespace Unpasm {
 		// one asked about, as the passes over a mesh ask again with other sums; --nolistmemo: not)
 		class _None { public string Note; public int[] FOrd, FRot, Counts; }
 		static Dictionary<ulong, _None> _Nones = new Dictionary<ulong, _None>();
-		public static void NoneClear() { _Nones.Clear(); _SibKeep.Clear(); }
+		public static void NoneClear() { _Nones.Clear(); _SibKeep.Clear(); _Stages.Clear(); _Annealed.Clear(); }
 		static ulong _HashOf( ulong h, int[] a ) { if( a == null ) return (h ^ 0x51) * 1099511628211UL; foreach( int v in a ) { h = (h ^ (uint)v) * 0x9E3779B97F4A7C15UL; h ^= h >> 31; } return (h ^ (uint)a.Length) * 1099511628211UL; }
 		public static ulong HashList( ulong h, IEnumerable<int[]> L ) { foreach( int[] a in L ) h = _HashOf( h, a ); return h ^ (h >> 29); }
 		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
@@ -1651,9 +1651,78 @@ namespace Unpasm {
 			int[] an = { Tried, TwinLists, NoOrder, IntroMoves, JointMoves, TwinRelabels, HiddenLearned, DragBad };
 			bool bAsked = false;
 			Func<List<int[]>, bool> GoodC = Good == null ? Good : (O => { bAsked = true; return Good( O ); });
-			List<int[]> R = _SolveAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, GoodC, out bGood, out sNote );
+			ulong nAskWas = s_nAsk;
+			List<int[]> R;
+			s_nAsk = StageMemo ? h | 1 : 0;
+			try { R = _SolveAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, GoodC, out bGood, out sNote ); } finally { s_nAsk = nAskWas; }
 			if( R == null && !bAsked ) _Nones[h] = new _None { Note = sNote, FOrd = FailOrd, FRot = FailRot, Counts = new[] { Tried - an[0], TwinLists - an[1], NoOrder - an[2], IntroMoves - an[3], JointMoves - an[4], TwinRelabels - an[5], HiddenLearned - an[6], DragBad - an[7] } };
 			return R;
+		}
+		// The same a stage at a time (--nostagememo).  The passes over a mesh ask for a list again with another sum, and the searches go to the sum only once
+		// the list is solved: a stage that found nothing and never asked for the sum finds nothing again, and the order the annealing solves the list
+		// with is the same, to look for the sum from.  _Nones knows only the lists every stage leaves (grdzzobby01 1783: the same five minutes three times)...
+		public static bool StageMemo = true;
+		public static int StagesKnown, AnnealsKnown;
+		static ulong s_nAsk;		// (what is asked, Solve's hash; 0: not kept)
+		ulong m_nStage;
+		class _Stage { public string Note; public int[] FOrd, FRot, Counts; public List<int[]> Twins; }
+		static Dictionary<ulong, _Stage> _Stages = new Dictionary<ulong, _Stage>();
+		List<int[]> _SolveStage( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood ) {
+			if( s_nAsk == 0 ) return _Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+			int nMode = (m_bTwin ? 1 : 0) + (m_bWide ? 2 : 0) + (m_bSweepStart ? 4 : 0) + (m_bClimb ? 8 : 0) + (m_bAnneal ? 16 : 0) + (m_bHidOwn ? 32 : 0) + (m_bOld ? 64 : 0) + (m_bDrift ? 128 : 0);
+			m_nStage = _HashOf( s_nAsk, new[] { nMode, nBudget, nSeed } );
+			_Stage x;
+			if( _Stages.TryGetValue( m_nStage, out x ) ) {
+				bGood = false;
+				StagesKnown++;
+				Note = x.Note; _Twins = x.Twins;
+				if( x.FOrd != null ) { FailOrd = x.FOrd; FailRot = x.FRot; }
+				Tried += x.Counts[0]; TwinLists += x.Counts[1]; NoOrder += x.Counts[2]; IntroMoves += x.Counts[3]; JointMoves += x.Counts[4]; TwinRelabels += x.Counts[5]; HiddenLearned += x.Counts[6]; DragBad += x.Counts[7];
+				return null;
+			}
+			int[] an = { Tried, TwinLists, NoOrder, IntroMoves, JointMoves, TwinRelabels, HiddenLearned, DragBad }, FOrd = FailOrd, FRot = FailRot;
+			bool bAsked = false;
+			Func<List<int[]>, bool> GoodC = Good == null ? Good : (O => { bAsked = true; return Good( O ); });
+			FailOrd = null; FailRot = null;
+			List<int[]> R = _Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, GoodC, out bGood );
+			if( R == null && !bAsked ) _Stages[m_nStage] = new _Stage { Note = Note, Twins = _Twins, FOrd = FailOrd, FRot = FailRot, Counts = new[] { Tried - an[0], TwinLists - an[1], NoOrder - an[2], IntroMoves - an[3], JointMoves - an[4], TwinRelabels - an[5], HiddenLearned - an[6], DragBad - an[7] } };
+			if( FailOrd == null ) { FailOrd = FOrd; FailRot = FRot; }
+			return R;
+		}
+		// (what the annealing leaves behind where it solves the list: its order and the ties and hidden faces read on the way, which the search for the sum
+		// goes by.  Copies: _LearnHidden puts faces into them where they stand)
+		class _AnnealKept {
+			public string Note; public int[] Ord, Rot; public Res Cur;
+			public int[][] Pred, PredBase, Owed, Broken, OwedSnap, AimAdj; public List<int[]>[] Hid, HidBase; public List<int>[] StripPred;
+			public ulong HidKey; public int HidDeep, Odd, Hidden, Learned, FullTries, ForceRuns; public bool Aim, Other, Drift, HidOwn;
+		}
+		static Dictionary<ulong, _AnnealKept> _Annealed = new Dictionary<ulong, _AnnealKept>();
+		static List<int[]>[] _HidCopy( List<int[]>[] a ) { return a == null ? null : a.Select( L => L == null ? null : new List<int[]>( L ) ).ToArray(); }
+		static int[][] _PredCopy( int[][] a ) { return a == null ? null : (int[][])a.Clone(); }
+		static List<int>[] _StripPredCopy( List<int>[] a ) { return a == null ? null : a.Select( L => L == null ? null : new List<int>( L ) ).ToArray(); }
+		string _AnnealOnce( ref int[] Ord, ref int[] Rot, ref Res Cur, int nSeed ) {
+			if( m_nStage == 0 ) return _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
+			_AnnealKept k;
+			if( _Annealed.TryGetValue( m_nStage, out k ) ) {
+				AnnealsKnown++;
+				Ord = (int[])k.Ord.Clone(); Rot = (int[])k.Rot.Clone();
+				_AnnealBack( k );
+				_Eval( Ord, Rot, true );		// (the stripper as that run left it)
+				Cur = k.Cur;
+				_AnnealBack( k );
+				return k.Note;
+			}
+			string sNote = _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
+			if( Cur.Solved ) _Annealed[m_nStage] = new _AnnealKept {
+				Note = sNote, Ord = (int[])Ord.Clone(), Rot = (int[])Rot.Clone(), Cur = Cur, Pred = _PredCopy( ListPred ), PredBase = _PredCopy( m_PredBase ), Owed = m_Owed, Broken = m_Broken, OwedSnap = m_OwedSnap, AimAdj = m_AimAdj,
+				Hid = _HidCopy( m_aHid ), HidBase = _HidCopy( m_HidBase ), StripPred = _StripPredCopy( StripPred ), HidKey = m_nHidKey, HidDeep = m_nHidDeep, Odd = ListOdd, Hidden = ListHidden, Learned = m_nLearned, FullTries = m_nFullTries,
+				ForceRuns = m_nForceRuns, Aim = m_bAim, Other = m_bOther, Drift = m_bDrift, HidOwn = m_bHidOwn };
+			return sNote;
+		}
+		void _AnnealBack( _AnnealKept k ) {
+			ListPred = _PredCopy( k.Pred ); m_PredBase = _PredCopy( k.PredBase ); m_Owed = k.Owed; m_Broken = k.Broken; m_OwedSnap = k.OwedSnap; m_AimAdj = k.AimAdj;
+			m_aHid = _HidCopy( k.Hid ); m_HidBase = _HidCopy( k.HidBase ); StripPred = _StripPredCopy( k.StripPred ); m_nHidKey = k.HidKey; m_nHidDeep = k.HidDeep; ListOdd = k.Odd; ListHidden = k.Hidden; m_nLearned = k.Learned; m_nFullTries = k.FullTries;
+			m_nForceRuns = k.ForceRuns; m_bAim = k.Aim; m_bOther = k.Other; m_bDrift = k.Drift; m_bHidOwn = k.HidOwn;
 		}
 		static List<int[]> _SolveAll( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
 			StripInvert s = new StripInvert();
@@ -1665,12 +1734,12 @@ namespace Unpasm {
 			bool bOnlyA = s_bAnnealOnly && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn;
 			if( bOnlyA ) nBudget = 1;
 #endif
-			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+			List<int[]> R = s._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 #if LMTOOLS
 			if( bOnlyA && R == null ) {
 				s = new StripInvert();
 				s.m_bAnneal = s.m_bHidOwn = true;
-				R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+				R = s._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
 				sNote = s.Note;
 				return R;
 			}
@@ -1685,7 +1754,7 @@ namespace Unpasm {
 				TwinLists++;
 				bool bGood3;
 				Prof.In( "invtwin" );
-				List<int[]> R3 = s3._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood3 );
+				List<int[]> R3 = s3._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood3 );
 				Prof.Out( "invtwin" );
 				if( R3 != null ) {
 					s3._TwinUnname( ref LastOrd, ref LastRot );
@@ -1698,7 +1767,7 @@ namespace Unpasm {
 				s2.m_bSweepStart = true;
 				bool bGood2;
 				Prof.In( "invsweep" );
-				List<int[]> R2 = s2._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood2 );
+				List<int[]> R2 = s2._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood2 );
 				Prof.Out( "invsweep" );
 				if( R2 != null ) { R = R2; bGood = bGood2; sNote = s2.Note + " [from a sweep order]"; SweepSolved++; }
 			}
@@ -1711,7 +1780,7 @@ namespace Unpasm {
 					s4.m_bWide = true;
 					s4.m_bSweepStart = nW == 1;
 					bool bGood4;
-					List<int[]> R4 = s4._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood4 );
+					List<int[]> R4 = s4._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood4 );
 					if( R4 != null ) { R = R4; bGood = bGood4; sNote += " [wide" + (nW == 1 ? ", from a sweep order" : "") + ": " + s4.Note + "]"; WideSolved++; }
 					else sNote += " [wide" + (nW == 1 ? ", from a sweep order" : "") + ": " + s4.Note + "]";
 				}
@@ -1726,7 +1795,7 @@ namespace Unpasm {
 					s6.m_bWide = s6.m_bClimb = true;
 					s6.m_bSweepStart = nW == 1;
 					bool bGood6;
-					List<int[]> R6 = s6._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood6 );
+					List<int[]> R6 = s6._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood6 );
 					if( R6 != null ) { R = R6; bGood = bGood6; }
 					sNote += " [climb" + (nW == 1 ? ", from a sweep order" : "") + ": " + s6.Note + "]";
 				}
@@ -1749,7 +1818,7 @@ namespace Unpasm {
 				s5.m_bAnneal = s5.m_bHidOwn = true;
 				bool bGood5;
 				Prof.In( "invanneal" );
-				List<int[]> R5 = s5._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood5 );
+				List<int[]> R5 = s5._SolveStage( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood5 );
 				Prof.Out( "invanneal" );
 				AnnealLists++;
 				sNote += " [annealed: " + s5.Note + "]";
@@ -3130,7 +3199,7 @@ namespace Unpasm {
 			// (the list's own ties, before the searches learn hidden faces: the climb's runs start from them, as the annealing's)
 			int[][] PredFc0 = ListPred;
 			List<int[]>[] HidFc0 = m_aHid == null ? null : m_aHid.Select( L => L == null ? null : new List<int[]>( L ) ).ToArray();
-			if( m_bAnneal && !Cur.Solved ) First += _Anneal( ref Ord, ref Rot, ref Cur, nSeed );
+			if( m_bAnneal && !Cur.Solved ) First += _AnnealOnce( ref Ord, ref Rot, ref Cur, nSeed );
 			if( m_bWide && !Cur.Solved && !s_bForceFirst && !m_bClimb ) {
 				if( _WideBeam( ref Ord, ref Rot, ref Cur, Seen ) ) First += " [furthest first, " + m_nWideRuns + " runs: " + (Cur.Solved ? "ok" : Cur.Bad + "/" + Cur.Rounds) + "]";
 			}

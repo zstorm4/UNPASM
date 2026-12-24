@@ -95,6 +95,8 @@ namespace Unpasm {
 		// the places those items have among the kind's others; kept where more of the world's lists are right with it...
 		public static int Fix( string[] asArgs ) {
 			int nX = Array.IndexOf( asArgs, "-max" ), nMax = nX > 0 ? int.Parse( asArgs[nX + 1] ) : 400; if( nX > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nX && i != nX + 1 ).ToArray();
+			int nF = Array.IndexOf( asArgs, "-from" ); string sFrom = nF > 0 ? asArgs[nF + 1] : null; if( nF > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nF && i != nF + 1 ).ToArray();
+			int nS = Array.IndexOf( asArgs, "-show" ); string sShow = nS > 0 ? asArgs[nS + 1] : null; if( nS > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nS && i != nS + 1 ).ToArray();
 			bool bNoCharts = asArgs.Contains( "-nocharts" ); asArgs = asArgs.Where( x => x != "-nocharts" ).ToArray(); int nT = Array.IndexOf( asArgs, "-tries" ), nTries = nT > 0 ? int.Parse( asArgs[nT + 1] ) : 12; if( nT > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nT && i != nT + 1 ).ToArray();
 			KindOrder.s_bSay = asArgs.Contains( "-v" ); asArgs = asArgs.Where( x => x != "-v" ).ToArray();
 			string sWorld = asArgs[5].ToLowerInvariant(); HashSet<string> Only = asArgs.Length > 6 ? new HashSet<string>( asArgs[6].Split( ',' ) ) : null; Directory.CreateDirectory( asArgs[4] );
@@ -111,6 +113,14 @@ namespace Unpasm {
 				List<ApeMaterial> Mats = f.Segments.SelectMany( s => s.Materials ).ToList(); int nOff = 0; var KindOf = new List<int>();		// (a kind with no triangle left is no material)
 				for( int k = 0; k < Kinds.Count; k++ ) if( Kinds[k].Count > 0 && KindOf.Count < Mats.Count && Kinds[k].Count == Mats[KindOf.Count].NumIndices / 3 ) KindOf.Add( k ); else nOff++;
 				if( KindOf.Count != Mats.Count ) throw new Exception( string.Format( "{0}: the data file's kinds are not the world's materials ({1} of {2} found)", sWorld, KindOf.Count, Mats.Count ) );
+				// (-show <list>,...: each piece of a list: its number in the compiled list, the walk's item it comes from and how many pieces that has)
+				if( sShow != null ) { foreach( KindOrder.ListIn L in KindOrder.Lists( p, w ) ) if( sShow.Split( ',' ).Contains( KindOrder.KeyOf( L ) ) ) { Console.WriteLine( "{0}: {1}", KindOrder.KeyOf( L ), KindOrder.OrderLine( L, L.In )[0] ); var Left = Enumerable.Range( 0, L.Want.Count ).ToList(); for( int k = 0; k < L.In.Count; k++ ) { int n = Left.First( z => Decompile._RotKey( L.Want[z][0], L.Want[z][1], L.Want[z][2] ) == Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ) ); Left.Remove( n ); int[] x = Whence[L.FromM[k].M][L.From[k]]; Console.WriteLine( "  {0}: kind {1} item {2}{3}, {4} pieces: {5}", n, x[0], x[1], x[2] == 1 ? " back" : "", x[3], Kinds[KindOf[x[0]]][x[1]] ); } } return 0; }
+				if( sFrom != null ) {
+					_From( File.ReadAllLines( sFrom ), KindOrder.Lists( p, w ), Whence, Kinds, KindOf );
+					for( int k = 0; k < Kinds.Count; k++ ) if( At[k] >= 0 ) asLines[At[k]] = "#! walk tris " + string.Join( " ", _Runs( Kinds[k] ) );
+					File.WriteAllLines( Path.Combine( asArgs[4], sWorld + ".txt" ), asLines.Where( x => x != null ) );
+					return 0;
+				}
 				var Solved = new Dictionary<string, List<int[]>>(); KindOrder.Found = ( k, P ) => Solved[k] = P;
 				var Before = KindOrder.Lists( p, w ).Where( x => x.In.Count == x.Want.Count && (Only == null || Only.Contains( KindOrder.KeyOf( x ) )) && !KindOrder.Right( x, x.In ) && x.M.M.Layers[0].TwoSided == 0 ).ToList(); string sWldFile = Path.Combine( asArgs[2], sWorld + ".wld" );
 				p = ForPack( f, p, sWldFile ); Func<int, int> Score = bNoCharts ? null : LightPack.Scorer( p, Path.ChangeExtension( sWldFile, ".aid" ), M, w );		// (the segments themselves: what the search puts in a list the layout sees)
@@ -155,6 +165,38 @@ namespace Unpasm {
 			}
 			return 0;
 		}
+		// -from <file>: orders found elsewhere (lmjoint): "#! listorder" lines, and "#! listmix <volume>.<material> <list>x<n> ...", how a material's two lists lie among each
+		// other; the walk's items put so.  A list without an order keeps its own, a material without a mixture the one its triangles have...
+		static void _From( string[] asLines, List<KindOrder.ListIn> Lists, Dictionary<ApeMaterial, List<int[]>> Whence, List<List<string>> Kinds, List<int> KindOf ) {
+			var Order = new Dictionary<string, List<int[]>>(); var Mix = new Dictionary<string, List<int>>(); var ByKey = Lists.GroupBy( x => KindOrder.KeyOf( x ) ).ToDictionary( g => g.Key, g => g.First() );
+			foreach( string x in asLines ) {
+				string[] a = x.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); if( a.Length < 4 || a[0] != "#!" ) continue;
+				if( a[1] == "listorder" ) {
+					KindOrder.ListIn L = ByKey[a[2]]; List<int[]> P; if( !Order.TryGetValue( a[2], out P ) ) Order[a[2]] = P = new List<int[]>();
+					foreach( string y in a.Skip( 3 ) ) {
+						int nDash = y.IndexOf( '-' ), nDot = y.IndexOf( '.' ), n0 = int.Parse( nDash > 0 ? y.Substring( 0, nDash ) : nDot > 0 ? y.Substring( 0, nDot ) : y ), n1 = nDash > 0 ? int.Parse( y.Substring( nDash + 1 ) ) : n0, t = nDot > 0 ? int.Parse( y.Substring( nDot + 1 ) ) : 0;
+						for( int n = n0; ; n += n0 < n1 ? 1 : -1 ) { int[] q = L.Want[n]; P.Add( new[] { q[t], q[(t + 1) % 3], q[(t + 2) % 3] } ); if( n == n1 ) break; }
+					}
+				} else if( a[1] == "listmix" ) Mix[a[2]] = a.Skip( 3 ).SelectMany( y => Enumerable.Repeat( int.Parse( y.Split( 'x' )[0] ), int.Parse( y.Split( 'x' )[1] ) ) ).ToList();
+			}
+			foreach( string sMtl in Order.Keys.Select( k => k.Substring( 0, k.LastIndexOf( '.' ) ) ).Concat( Mix.Keys ).Distinct().ToList() ) {
+				var Mine = ByKey.Where( x => x.Key.StartsWith( sMtl + "." ) ).ToDictionary( x => int.Parse( x.Key.Substring( sMtl.Length + 1 ) ), x => x.Value );
+				Func<KindOrder.ListIn, int, int[]> Src = ( L, k ) => Whence[L.FromM[k].M][L.From[k]];
+				if( Mine.Values.Any( L => L.In.Count != L.Want.Count ) || Mine.Values.SelectMany( L => Enumerable.Range( 0, L.In.Count ).Select( k => Src( L, k ) ) ).Select( x => x[0] * 2 + x[2] ).Distinct().Count() != 1 ) { Console.WriteLine( "  {0}: not whole, two kinds or two-sided: left", sMtl ); continue; }
+				// (each list's faces in their order as source triangles with the corner they start at)
+				var Q = new Dictionary<int, Queue<int[]>>(); int nKind = -1;
+				foreach( var kv in Mine ) {
+					KindOrder.ListIn L = kv.Value; List<int[]> P; if( !Order.TryGetValue( KindOrder.KeyOf( L ), out P ) ) P = L.In; var Used = new HashSet<int>(); Q[kv.Key] = new Queue<int[]>();
+					foreach( int[] t in P ) { int n = Enumerable.Range( 0, L.In.Count ).First( k => !Used.Contains( k ) && Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ) == Decompile._RotKey( t[0], t[1], t[2] ) ); Used.Add( n ); int[] x = Src( L, n ); nKind = x[0]; Q[kv.Key].Enqueue( new[] { x[1], x[3] == 1 ? Array.IndexOf( L.In[n], t[0] ) : 0 } ); }
+				}
+				List<int> M; if( !Mix.TryGetValue( sMtl, out M ) ) M = Mine.SelectMany( x => Enumerable.Range( 0, x.Value.In.Count ).Select( k => new[] { x.Key, Src( x.Value, k )[1] } ) ).OrderBy( x => x[1] ).Select( x => x[0] ).ToList();
+				var All = new List<int[]>(); foreach( int l in M ) { int[] x = Q[l].Dequeue(); if( !All.Any( y => y[0] == x[0] ) ) All.Add( x ); }
+				List<string> K = Kinds[KindOf[nKind]]; int[] Slots = All.Select( x => x[0] ).OrderBy( x => x ).ToArray(); var New = All.Select( x => _Turned( K[x[0]], x[1] ) ).ToList();
+				Console.WriteLine( "  {0}: {1} of {2} items moved or turned", sMtl, Enumerable.Range( 0, New.Count ).Count( k => K[Slots[k]] != New[k] ), New.Count );
+				for( int k = 0; k < New.Count; k++ ) K[Slots[k]] = New[k];
+			}
+		}
+
 		static List<string> _Runs( List<string> L ) {
 			var Out = new List<string>();
 			for( int i = 0; i < L.Count; ) {

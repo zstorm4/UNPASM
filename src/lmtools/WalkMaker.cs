@@ -360,6 +360,9 @@ namespace Unpasm {
 			};
 			// (one of an object retail moved by a hair stands by the master's triangle and must not get the art's places back: Sneak 2's statue base)
 			Func<Tri, Tri, bool> Moved = ( d, h ) => Enumerable.Range( 0, 3 ).Any( k => { ApeVert y = Now( d, h, k ); return y != null && _Far( y.Pos, d.V[k].Pos ) > 0.0002; } );
+			// (has the compiled world the art's own colour at this corner?)
+			var ColAt = new HashSet<string>(); if( w != null ) foreach( XbMesh X in w.Volumes.Where( v => v.WorldGeo >= 0 ).Select( v => w.Meshes[v.WorldGeo] ) ) for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) { XbMesh.Vertex y = X.GetVertex( b, i ); if( (y.ARGB & 0xffffff) != 0 ) ColAt.Add( _Bits( (y.ARGB & 0xffffff).ToString( "x6" ), new[] { y.Pos } ) ); }
+			Func<ApeVert, bool> Greys = o => { uint c = ((uint)(int)((double)o.R * 255.0) << 16) | ((uint)(int)((double)o.G * 255.0) << 8) | (uint)(int)((double)o.B * 255.0); return ColAt.Contains( _Bits( c.ToString( "x6" ), new[] { o.Pos } ) ); };
 			bool bArtAlpha = false; int nCutA = 0;
 			Func<ApeMaterial, Tri, Tri, string> Whole = ( m, d, h ) => {
 				var S = new string[3];
@@ -367,7 +370,7 @@ namespace Unpasm {
 					ApeVert o = Copy( d.V[k] ), y = Now( d, h, k );
 					// (one that is only near is a corner pasm cut, with the cut's alpha and colour: Ruins 1 volume 25)
 					if( y != null && _Far( y.Pos, o.Pos ) < 0.0002 ) {
-						if( (_Flags( m ) & 0x80) == 0 && ((int)((double)o.R * 255.0) != LmWalk.Byte( y.R ) || (int)((double)o.G * 255.0) != LmWalk.Byte( y.G ) || (int)((double)o.B * 255.0) != LmWalk.Byte( y.B )) ) { o.R = y.R; o.G = y.G; o.B = y.B; }
+						if( (_Flags( m ) & 0x80) == 0 && !(y.R == 0 && y.G == 0 && y.B == 0 && Greys( o )) && ((int)((double)o.R * 255.0) != LmWalk.Byte( y.R ) || (int)((double)o.G * 255.0) != LmWalk.Byte( y.G ) || (int)((double)o.B * 255.0) != LmWalk.Byte( y.B )) ) { o.R = y.R; o.G = y.G; o.B = y.B; }
 						if( !bArtAlpha && ((int)((double)o.A * 255.0) & 255) != LmWalk.Byte( y.A ) ) o.A = y.A;
 					}
 					S[k] = h.Seg + ":" + h.I[k] + "@" + _Lit( o, (int)m.LayersUsed );
@@ -397,6 +400,8 @@ namespace Unpasm {
 					ApeVert o = d.V[k], y = null; bool bBack = sI[0] != 'P' && LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2;
 					if( sI[0] == 'P' ) { string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) continue; bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':' ); y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )]; }
 					else y = h.V.OrderBy( v => _Far( v.Pos, o.Pos ) ).First();
+					// (a paint the decompile took for radiosity, and so wrote black: Sneak 1's sign in volume 7)
+					if( !bVr && y.R == 0 && y.G == 0 && y.B == 0 && o.R + o.G + o.B > 0.02 && Greys( o ) ) bOff = true;
 					if( bVr ) bOff = Math.Abs( y.R - o.R ) > 0.006 || Math.Abs( y.G - o.G ) > 0.006 || Math.Abs( y.B - o.B ) > 0.006;
 					// (and the normal, of which a place and UV may have several: the art's, where the master has it there; found by W1 with clipattr)
 					float s = bBack ? -1 : 1; List<Vec3> L; Func<Vec3, Vec3, float, float> Off3 = ( n, a, g ) => Math.Abs( n.X - g * a.X ) + Math.Abs( n.Y - g * a.Y ) + Math.Abs( n.Z - g * a.Z );

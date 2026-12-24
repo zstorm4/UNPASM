@@ -72,17 +72,19 @@ namespace Unpasm {
 				foreach( ApeVert v in d.V ) for( int x = -1; x < 2; x++ ) for( int y = -1; y < 2; y++ ) for( int z = -1; z < 2; z++ ) if( Grid.TryGetValue( _Cell( _G( v.Pos.X ) + x, _G( v.Pos.Y ) + y, _G( v.Pos.Z ) + z ), out g ) ) L.AddRange( g );
 				return L;
 			};
-			int[] anPass = new int[5]; var Cut = new List<Tri>(); int nTurned = 0;
+			int[] anPass = new int[6]; var Cut = new List<Tri>(); int nTurned = 0;
 			// (0: whole, the same material's texture; 1: cut; 2: whole, whatever its texture (an undrawn material's name is not in the master);
-			// 3: cut, wider (pasm's cut moves a corner of a sliver, 0.1 at most seen); 4: cut and undrawn, whatever its texture)
+			// 3: cut, wider (pasm's cut moves a corner of a sliver, 0.1 at most seen); 4: cut and undrawn, whatever its texture;
+			// 5: whatever the pieces cover, where each corner is found. pasm left some thin pieces out, and the volume keys say the designers'
+			// sources are retail's own, triangle for triangle (every key right in all the campaign worlds but Journey 2))
 			Func<Tri, Vec3, double, bool> In3 = ( d, p, tol ) => {
 				if( Math.Abs( _Dot( _D( p, d.V[0].Pos ), d.N ) ) > tol ) return false;
 				for( int k = 0; k < 3; k++ ) { double[] e = _D( d.V[(k + 1) % 3].Pos, d.V[k].Pos ); if( _Dot( _X( e, _D( p, d.V[k].Pos ) ), d.N ) / Math.Max( Math.Sqrt( _Dot( e, e ) ), 1e-9 ) < -tol ) return false; }
 				return true;
 			};
-			for( int nPass = 0; nPass < 5; nPass++ ) foreach( ApeMaterial m in Made ) {
+			for( int nPass = 0; nPass < 6; nPass++ ) foreach( ApeMaterial m in Made ) {
 				if( nPass == 4 && (_Flags( m ) & 1) == 0 ) continue;
-				double fTol = nPass == 3 ? 0.1 : nPass == 4 ? 0.05 : TOL;
+				double fTol = nPass == 5 ? 0.15 : nPass == 3 ? 0.1 : nPass == 4 ? 0.05 : TOL;
 				bool bTwo = _Two( m ); int nLay = Math.Max( 1, Math.Min( 4, (int)m.LayersUsed ) );
 				foreach( Tri d in In[m] ) {
 					if( Item.ContainsKey( d ) ) continue;
@@ -111,7 +113,7 @@ namespace Unpasm {
 					// (one piece a place, for the cover)
 					var Cover = Got.GroupBy( x => string.Join( "|", x.V.Select( v => string.Format( "{0:F2} {1:F2} {2:F2}", v.Pos.X, v.Pos.Y, v.Pos.Z ) ).OrderBy( z => z, StringComparer.Ordinal ) ) )
 						.Select( g => g.OrderBy( x => _Dot( x.N, d.N ) < 0 ? 1 : 0 ).First() ).ToList();
-					if( Cover.Count < (nPass == 3 ? 1 : 2) || Math.Abs( Cover.Sum( x => x.Area ) - d.Area ) > 0.02 * d.Area + (nPass == 3 ? 0.1 : 0.01) ) continue;
+					if( nPass < 5 ) if( Cover.Count < (nPass == 3 ? 1 : 2) || Math.Abs( Cover.Sum( x => x.Area ) - d.Area ) > 0.02 * d.Area + (nPass == 3 ? 0.1 : 0.01) ) continue;
 					string[] C = new string[3];
 					for( int k = 0; k < 3; k++ ) {
 						double fBest = double.MaxValue;
@@ -122,7 +124,7 @@ namespace Unpasm {
 						}
 					}
 					// (a corner pasm cut off as a triangle too thin to keep: the same corner in a neighbour)
-					if( nPass == 3 ) for( int k = 0; k < 3; k++ ) if( C[k] == null || Cover.Count == 1 ) {
+					if( nPass == 3 || nPass == 5 ) for( int k = 0; k < 3; k++ ) if( C[k] == null || Cover.Count < 2 || nPass == 5 ) {
 						double fBest = double.MaxValue;
 						foreach( Tri x in Around( d ).Where( x => x.Tex == d.Tex ) ) for( int j = 0; j < 3; j++ ) {
 							double e = _Far( x.V[j].Pos, d.V[k].Pos ), u = _UV( x.V[j], d.V[k], nLay ), n = _Dot( _D( x.V[j].Norm, d.V[k].Norm ), _D( x.V[j].Norm, d.V[k].Norm ) ); if( e > 0.005 || u > 0.005 || n > 0.01 ) continue;
@@ -131,13 +133,13 @@ namespace Unpasm {
 					}
 					if( C.Any( x => x == null ) ) continue;
 					foreach( Tri x in bTwo ? Got : Cover ) x.Used = true;
-					Item[d] = "P" + string.Join( ",", C ); From[d] = Cover.OrderBy( x => x.Seg ).ThenBy( x => x.Mtl ).ThenBy( x => x.At ).First(); anPass[nPass]++; Cut.Add( d );
+					Item[d] = "P" + string.Join( ",", C ); From[d] = Cover.OrderBy( x => x.Seg ).ThenBy( x => x.Mtl ).ThenBy( x => x.At ).FirstOrDefault() ?? Around( d ).Where( x => x.Tex == d.Tex ).OrderBy( x => _Two( x.M ) == bTwo ? 0 : 1 ).First(); anPass[nPass]++; Cut.Add( d );
 				}
 			}
 			// (a sliver of a cut one that pasm bent out of its plane goes with it)
 			int nSliver = 0;
 			foreach( Tri d in Cut ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.V.All( v => In3( d, v.Pos, 0.1 ) ) ).ToList() ) { x.Used = true; nSliver++; }
-			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.Area < 0.25 && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
+			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => (x.Tex == d.Tex || (_Flags( x.M ) & 1) != 0) && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			// the lines...
 			var Out = new List<string>(); int nMiss = 0, nEmpty = 0; var MissTex = new Dictionary<string, int>();
 			int nBare = 0;
@@ -171,8 +173,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5] );
 			return Out;
 		}
 	}

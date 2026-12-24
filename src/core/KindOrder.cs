@@ -387,6 +387,8 @@ namespace Unpasm {
 		public static string FullKey( ApeMaterial m ) { return _Full( m ); }
 		static string _Full( ApeMaterial m ) { return LmData._KindKey( m ) + m.LODIndex + "|" + string.Join( "|", m.Layers.Take( (int)m.LayersUsed ).Select( l => (l.Texnames[Decompile.LIGHTMAP_SLOT] ?? "").ToLowerInvariant() ) ); }
 
+		public static bool IsTranslucent( ApeMaterial m ) { return s_Translucent.Contains( m.Commands.ShaderNum ); }
+		public static void LinkIn( List<ApeMaterial> Seq, ApeMaterial m ) { _Link( Seq, m ); }
 		// Each segment's materials in the order pasm walks them in its volume (one segment a volume)...
 		public static Dictionary<ApeSegment, List<ApeMaterial>> KongOrder( ApeFile f ) {
 			var First = new Dictionary<string, int>(); var Out = new Dictionary<ApeSegment, List<ApeMaterial>>();

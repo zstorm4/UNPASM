@@ -329,6 +329,8 @@ namespace Unpasm {
 			}
 			R.UncutOneSeg = asLines.Any( x => x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
 			R.Walk = asLines.Where( x => x.StartsWith( "#! walk " ) ).Select( x => x.Substring( 8 ).Trim() ).ToList();
+			// ("#! listbase noorder": the list lines were made over the world without its "#! order" lines, which stay in the file for an unpasm that does not know the list lines)
+			if( asLines.Any( x => x.Trim() == "#! listbase noorder" ) ) { R.Order.Clear(); R.MtlOrder.Clear(); }
 			if( R.Walk.Count > 0 ) R.OnlyWalk();
 			string sNote = asLines.Where( x => x.StartsWith( "#! from " ) ).Select( x => x.Substring( 8 ) ).FirstOrDefault() ?? "";
 			R.Report.Insert( 0, string.Format( IC, "stored answer ({0}): {1} lightmap-only lights ({2} suns, {3} spots), floor {4}/{5}/{6}, sky {7}; {8} world materials *nolmblock, {9} objects *nolmuse",

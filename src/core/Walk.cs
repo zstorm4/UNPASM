@@ -15,6 +15,7 @@
 // or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
 //   #! walk corners <segment>:<vertex>@x/y/z/nx/ny/nz/u/v...#r/g/b/a ...   corners of that last sort in a table, before the kinds; an item then has =<number>
 //   #! walk alpha <255th>=<alpha> ... <segment>:<vertex>=<alpha> ...   the alphas as the art had them: for every vertex of that value, for one
+//   #! walk rgb <255th>=<colour> ... <segment>:<vertex>=<red>/<green>/<blue> ...   the same for the colours
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
 //////////////////////////////////////////////////////////////////////////////////////
@@ -50,6 +51,13 @@ namespace Unpasm {
 				Neg[v] = n = (uint)One.Verts.Count; One.Verts.Add( c );
 				return n;
 			};
+			// (red, green and blue the same way, one table for the three: a 255th that pasm's cut would else bring down by one, Coliseum 2's 30)
+			var Rgb = new Dictionary<int, float>(); Func<float, float> Art = z => { float g; return Rgb.TryGetValue( Byte( z ), out g ) ? g : z; };
+			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Rgb[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
+			if( Rgb.Count > 0 ) foreach( ApeSegment sg in f.Segments ) foreach( ApeVert v in sg.Verts ) { v.R = Art( v.R ); v.G = Art( v.G ); v.B = Art( v.B ); }
+			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
+				string[] h = p.Split( ':', '=' ); float[] g = h[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); ApeVert v = f.Segments[int.Parse( h[0] )].Verts[int.Parse( h[1] )]; v.R = g[0]; v.G = g[1]; v.B = g[2];
+			}
 			// (alpha before anything else: pasm's cut lies between the source's floats, and the master holds the corners' whole 255ths, cut short)
 			var Alpha = new Dictionary<int, float>(); int nAlpha = 0;
 			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Alpha[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
@@ -60,7 +68,7 @@ namespace Unpasm {
 			var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
-				if( a[0] == "alpha" ) continue;
+				if( a[0] == "alpha" || a[0] == "rgb" ) continue;
 				if( a[0] == "corners" ) {
 					foreach( string z in a.Skip( 1 ) ) {
 						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(), rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();

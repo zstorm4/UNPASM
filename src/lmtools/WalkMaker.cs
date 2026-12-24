@@ -339,8 +339,28 @@ namespace Unpasm {
 			}
 			var Common = ByByte.ToDictionary( p => p.Key, p => p.Value.OrderByDescending( z => z.Value ).ThenBy( z => z.Key ).First().Key );
 			Func<float, string> R9 = z => z.ToString( "R", System.Globalization.CultureInfo.InvariantCulture );
-			var A1 = Common.Where( p => Math.Abs( p.Value - p.Key / 255f ) > 1e-7 ).OrderBy( p => p.Key ).Select( p => p.Key + "=" + R9( p.Value ) ).ToList();
+			var A1 = Common.Where( p => p.Value != p.Key / 255f ).OrderBy( p => p.Key ).Select( p => p.Key + "=" + R9( p.Value ) ).ToList();
 			var A2 = ByVert.Where( p => p.Value.Item2 != Common[p.Value.Item1] ).Select( p => p.Key + "=" + R9( p.Value.Item2 ) ).ToList();
+			// (red, green and blue, by one table; a vertex on its own where it takes another)
+			var ByRgb = new Dictionary<int, Dictionary<float, int>>(); var VertRgb = new Dictionary<string, float[]>(); var Ours = new Dictionary<string, float[]>();
+			foreach( var p in Item ) {
+				if( p.Key == From[p.Key] || (_Flags( p.Key.M ) & 1) != 0 ) continue;
+				Tri d = p.Key, x = From[d]; string[] c = null;
+				if( p.Value[0] == 'P' ) c = p.Value.Substring( 1 ).Split( ',' ).Select( z => z.IndexOf( '@' ) >= 0 ? null : z.TrimStart( '-' ) ).ToArray();
+				else if( p.Value[0] != 'N' ) { int[] q = LmWalk.Turns[LmWalk.LETTERS.IndexOf( p.Value[p.Value.Length - 1] )]; c = q.Select( k => x.Seg + ":" + x.I[k] ).ToArray(); }
+				if( c == null ) continue;
+				for( int k = 0; k < 3; k++ ) {
+					if( c[k] == null || VertRgb.ContainsKey( c[k] ) ) continue;
+					string[] r = c[k].Split( ':' ); ApeVert y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )], o = d.V[k]; float[] a = { y.R, y.G, y.B }, b = { o.R, o.G, o.B };
+					// (another 255th than the master's is another colour, not the same one cut short: the master's stays)
+					if( Enumerable.Range( 0, 3 ).Any( j => (int)((double)b[j] * 255.0) != LmWalk.Byte( a[j] ) ) ) continue;
+					VertRgb[c[k]] = b; Ours[c[k]] = a;
+					for( int j = 0; j < 3; j++ ) { Dictionary<float, int> H; int n = LmWalk.Byte( a[j] ), h; if( !ByRgb.TryGetValue( n, out H ) ) ByRgb[n] = H = new Dictionary<float, int>(); H.TryGetValue( b[j], out h ); H[b[j]] = h + 1; }
+				}
+			}
+			var ComRgb = ByRgb.ToDictionary( p => p.Key, p => p.Value.OrderByDescending( z => z.Value ).ThenBy( z => z.Key ).First().Key );
+			var C1 = ComRgb.Where( p => p.Value != p.Key / 255f ).OrderBy( p => p.Key ).Select( p => p.Key + "=" + R9( p.Value ) ).ToList();
+			var C2 = VertRgb.Where( p => Enumerable.Range( 0, 3 ).Any( j => p.Value[j] != ComRgb[LmWalk.Byte( Ours[p.Key][j] )] ) ).Select( p => p.Key + "=" + string.Join( "/", p.Value.Select( R9 ) ) ).ToList();
 			var Theirs = new List<string>();
 			foreach( var p in OwnKinds ) {
 				Tri x0 = p.Value[0]; Theirs.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", p.Key, _Flags( x0.M ), _Two( x0.M ) ? 1 : 0, x0.M.Commands.OrderNum ) );
@@ -354,6 +374,7 @@ namespace Unpasm {
 				int p = c.IndexOf( '@' ), n; if( p < 0 ) return c;
 				string sK = c.Substring( p ); if( !AtT.TryGetValue( sK, out n ) ) { AtT[sK] = n = Table.Count; Table.Add( c ); } return "=" + n; } ) ) ) );
 			if( Table.Count > 0 ) Out.Insert( 0, "#! walk corners " + string.Join( " ", Table ) );
+			if( C1.Count + C2.Count > 0 ) Out.Insert( 0, "#! walk rgb " + string.Join( " ", C1.Concat( C2 ) ) );
 			if( A1.Count + A2.Count > 0 ) Out.Insert( 0, "#! walk alpha " + string.Join( " ", A1.Concat( A2 ) ) );
 			// (what no designers' triangle took stands after them, in its own materials; where every one of theirs has its place it is left out:
 			// thin pieces of cut ones lying just outside, and retail's volume keys count the source without them, Research 4 by 127 to the triangle)
@@ -365,8 +386,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count );
 			nOwnTris = nOwn;
 			return Out;
 		}

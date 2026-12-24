@@ -77,7 +77,7 @@ namespace Unpasm {
 		public int[] ColoursOff = { 0, 0 };	// (-colours:n[:m]: pasm was seen to make n (m) more in the buffer than counted here)
 		public double[] Box;	// (half x, half y, half z, centre y: a closed see-through box)
 		public string BoxTexture;
-		public double[] Solid;	// (sides, radius at the foot, radius at the top, foot, top: a closed opaque body)
+		public double[] Solid;	// (sides, turn in sides, then radius and height from the foot up: a closed opaque turned body)
 
 		public bool Plain {		// (the drawn mesh as it is)
 			get { return Attach.Count == 0 && !NoLights && !Cut && !NoHull && !Colours && Tris == 0 && Box == null && Solid == null; }
@@ -89,7 +89,7 @@ namespace Unpasm {
 
 		public override string ToString() {
 			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "")
-				+ (NoHull ? ", without its undrawn triangles" : "") + (Box != null ? " (written as a see-through box, its shadow in retail's lightmaps)" : "") + (Solid != null ? " (written as a closed opaque body, its shadow in retail's lightmaps)" : "") + (Tris > 0 ? ", " + Tris + " triangles added" : "") + (Colours ? ", with as many vertices as retail's baked colours" : "");
+				+ (NoHull ? ", without its undrawn triangles" : "") + (Box != null ? " (written as a see-through box, its shadow in retail's lightmaps)" : "") + (Solid != null ? " (written as a closed opaque turned body)" : "") + (Tris > 0 ? ", " + Tris + " triangles added" : "") + (Colours ? ", with as many vertices as retail's baked colours" : "");
 		}
 
 		// "<mesh> [<mesh>@<bone>]... [-lights]"...
@@ -115,7 +115,7 @@ namespace Unpasm {
 					r.Box = b.Skip( 1 ).Take( 4 ).Select( x => double.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 					r.BoxTexture = b[5];
 					r.Cast = true;
-				} else if( sTok.StartsWith( "-solid:", StringComparison.OrdinalIgnoreCase ) && sTok.Split( ':' ).Length == 6 ) {
+				} else if( sTok.StartsWith( "-solid:", StringComparison.OrdinalIgnoreCase ) && sTok.Split( ':' ).Length >= 7 && sTok.Split( ':' ).Length % 2 == 1 ) {
 					r.Solid = sTok.Split( ':' ).Skip( 1 ).Select( x => double.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 					r.Cast = true;
 				} else if( sTok.Equals( "-cast", StringComparison.OrdinalIgnoreCase ) ) {
@@ -126,7 +126,7 @@ namespace Unpasm {
 					int n = sTok.IndexOf( '@' );
 					r.Attach.Add( new KeyValuePair<string, string>( sTok.Substring( 0, n ), sTok.Substring( n + 1 ) ) );
 				} else if( sTok != "+" ) {
-					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights] [-cut] [-nohull] [-tris:n] [-colours[:n[:m]]] [-cast] [-box:x:y:z:cy:texture] [-solid:sides:foot radius:top radius:foot:top])" );
+					throw new FormatException( "standins.csv, " + sPlaced + ": what is \"" + sTok + "\"? (<mesh> [<mesh>@<bone>]... [-lights] [-cut] [-nohull] [-tris:n] [-colours[:n[:m]]] [-cast] [-box:x:y:z:cy:texture] [-solid:sides:turn:radius:height:radius:height...])" );
 				}
 			}
 			if( r.Base == null ) {
@@ -257,7 +257,7 @@ namespace Unpasm {
 			Ape.Segments = new List<ApeSegment> { s };
 		}
 
-		// One closed upright body in place of the mesh: the first segment with its first drawn material's texture on the opaque
+		// One closed upright turned body in place of the mesh: the first segment with its first drawn material's texture on the opaque
 		// shader, so that it stops all light in pasm's lightmapper (no mask is looked up on oBASE)...
 		static void _Solid( ApeFile Ape, StandInRecipe r ) {
 			ApeSegment s = Ape.Segments.First( g => g.Verts.Count > 0 && g.Materials.Any( m => !_Undrawn( m ) ) );
@@ -265,24 +265,27 @@ namespace Unpasm {
 			ApeVert Like = s.Verts[(int)s.Indices[(int)Old.FirstIndex]];
 			List<ApeVert> Verts = new List<ApeVert>();
 			List<uint> Idx = new List<uint>();
-			int nSides = (int)r.Solid[0];
-			double r0 = r.Solid[1], r1 = r.Solid[2], y0 = r.Solid[3], y1 = r.Solid[4];
-			Func<int, double> C = i => Math.Cos( 2 * Math.PI * (i % nSides) / nSides ), S = i => Math.Sin( 2 * Math.PI * (i % nSides) / nSides );
-			// (the wall's normals lean by its slope)
-			double l = Math.Sqrt( (y1 - y0) * (y1 - y0) + (r1 - r0) * (r1 - r0) ), nr = (y1 - y0) / l, ny = (r0 - r1) / l;
-			for( int i = 0; i <= nSides; i++ ) {
-				double u = (double)i / nSides;
-				Verts.Add( StandInCut._Vert( Like, r0 * C( i ), y0, r0 * S( i ), nr * C( i ), ny, nr * S( i ), u, 1 ) );
-				Verts.Add( StandInCut._Vert( Like, r1 * C( i ), y1, r1 * S( i ), nr * C( i ), ny, nr * S( i ), u, 0 ) );
-			}
-			for( uint i = 0; i < nSides; i++ ) {
-				Idx.AddRange( new[] { 2 * i, 2 * i + 3, 2 * i + 1, 2 * i, 2 * i + 2, 2 * i + 3 } );
+			int nSides = (int)r.Solid[0], nRings = (r.Solid.Length - 2) / 2;
+			Func<int, double> R = k => r.Solid[2 + 2 * k], Y = k => r.Solid[3 + 2 * k];
+			Func<int, double> C = i => Math.Cos( 2 * Math.PI * (i % nSides + r.Solid[1]) / nSides ), S = i => Math.Sin( 2 * Math.PI * (i % nSides + r.Solid[1]) / nSides );
+			for( int k = 0; k + 1 < nRings; k++ ) {
+				// (each band's corners are its own: its normals lean by its slope)
+				double l = Math.Sqrt( (Y( k + 1 ) - Y( k )) * (Y( k + 1 ) - Y( k )) + (R( k + 1 ) - R( k )) * (R( k + 1 ) - R( k )) ), nr = (Y( k + 1 ) - Y( k )) / l, ny = (R( k ) - R( k + 1 )) / l;
+				uint n = (uint)Verts.Count;
+				for( int i = 0; i <= nSides; i++ ) {
+					for( int j = k; j <= k + 1; j++ ) {
+						Verts.Add( StandInCut._Vert( Like, R( j ) * C( i ), Y( j ), R( j ) * S( i ), nr * C( i ), ny, nr * S( i ), (double)i / nSides, 1 - (double)j / (nRings - 1) ) );
+					}
+				}
+				for( uint i = n; i < n + 2 * nSides; i += 2 ) {
+					Idx.AddRange( new[] { i, i + 3, i + 1, i, i + 2, i + 3 } );
+				}
 			}
 			for( int nEnd = 0; nEnd < 2; nEnd++ ) {
 				uint n = (uint)Verts.Count;
-				double q = nEnd == 0 ? r0 : r1;
+				int k = nEnd == 0 ? 0 : nRings - 1;
 				for( int i = 0; i < nSides; i++ ) {
-					Verts.Add( StandInCut._Vert( Like, q * C( i ), nEnd == 0 ? y0 : y1, q * S( i ), 0, nEnd == 0 ? -1 : 1, 0, .5 + .5 * C( i ), .5 + .5 * S( i ) ) );
+					Verts.Add( StandInCut._Vert( Like, R( k ) * C( i ), Y( k ), R( k ) * S( i ), 0, nEnd == 0 ? -1 : 1, 0, .5 + .5 * C( i ), .5 + .5 * S( i ) ) );
 				}
 				for( uint i = 1; i + 1 < nSides; i++ ) {
 					Idx.AddRange( nEnd == 0 ? new[] { n, n + i + 1, n + i } : new[] { n, n + i, n + i + 1 } );

@@ -577,7 +577,7 @@ namespace Unpasm {
 				}
 				Out.Add( S.ToString() );
 				// (which object of theirs each triangle is of, in runs; one of retail's own goes with the one before it: Walk.Apply shares vertices as their file does)
-				{
+				if( Environment.GetEnvironmentVariable( "WALKSHARE" ) != null ) {		// (off: pasm compiles the same without it, bake p01)
 					var R = new List<int[]>(); int nObj = L.Where( d => d.Obj >= 0 ).Select( d => d.Obj ).FirstOrDefault();
 					foreach( Tri d in L ) { if( d.Obj >= 0 ) nObj = d.Obj; if( R.Count > 0 && R[R.Count - 1][0] == nObj ) R[R.Count - 1][1]++; else R.Add( new[] { nObj, 1 } ); }
 					Out[Out.Count - 2] += " o" + string.Join( ",", R.Select( z => z[0] + "*" + z[1] ) ); Head[m] = Out[Out.Count - 2];

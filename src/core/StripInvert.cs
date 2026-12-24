@@ -3741,7 +3741,7 @@ namespace Unpasm {
 		public static int SweepFound;
 		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;
 		public static long BandWork = 8000000;
-		public static double BandOff = 5, BandDrift = 8;		// (--bandoff, --banddrift; 0: every order tried)
+		public static double BandOff = 5, BandDrift = 6.5;		// (--bandoff, --banddrift; 0: every order tried.  8 let the skies' lists of 96 and 48 faces through at just under 8: 18 and 15 tries in gowh_sky, none found)
 
 		[System.Runtime.InteropServices.StructLayout( System.Runtime.InteropServices.LayoutKind.Explicit )]
 		struct FloatBits {

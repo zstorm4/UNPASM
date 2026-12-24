@@ -967,6 +967,63 @@ namespace Unpasm {
 		// other two the other way round).  An undrawn material's own vertices are those no drawn list before it has; which come before it,
 		// the lists' lowest own vertices in the buffer tell (as Decompile's CollOnlyFirst)...
 		class _Un { public int N; public XbCollTri T; public uint[] I; public int[] V; public long Packet; }
+		// The undrawn materials' triangles with what their volumes ask of their order, for a search that has more to ask: V, each one's collision corners in the
+		// source's turn; Known, the vertices that were in before; Own, those it brings in, in their order...
+		public class UnList { public Mat A; public List<int> N = new List<int>(); public List<int[]> V = new List<int[]>(); public List<long> Packet = new List<long>(); public List<int> Order = new List<int>(); public HashSet<int> Known; public int[] Own; }
+		public static List<UnList> UndrawnLists( ApeFile f, XbWorld w ) {
+			var Out = new List<UnList>();
+			foreach( var g in Materials( f, w ).GroupBy( a => a.Vol ) ) {
+				XbMesh Mesh = w.Meshes[g.Key];
+				if( !g.Any( a => a.Compiled < 0 ) || Mesh.CollTris.Count == 0 ) continue;
+				// (the collision triangles no drawn face takes, by their corners' places in the source's winding)
+				var Drawn = new Dictionary<string, int>(); var InList = new Dictionary<long, List<XbCluster>>();
+				foreach( XbMaterial m in Mesh.Materials ) foreach( XbCluster c in m.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) { string k = c.VB + "/" + Decompile._RotKey( t[0], t[1], t[2] ); int n; Drawn.TryGetValue( k, out n ); Drawn[k] = n + 1; }
+					foreach( int i in Mesh.Triangles( c ).SelectMany( t => t ).Distinct() ) { List<XbCluster> h; long k = ((long)c.VB << 32) | (uint)i; if( !InList.TryGetValue( k, out h ) ) InList[k] = h = new List<XbCluster>(); h.Add( c ); }
+				}
+				var By = new Dictionary<string, Queue<XbCollTri>>();
+				foreach( XbCollTri t in Mesh.CollTris ) {
+					string k = t.VB + "/" + Decompile._RotKey( t.Idx[0], t.Idx[2], t.Idx[1] ); int n;
+					if( Drawn.TryGetValue( k, out n ) && n > 0 ) { Drawn[k] = n - 1; continue; }
+					k = _Wound( Mesh.GetVertex( t.VB, t.Idx[0] ).Pos, Mesh.GetVertex( t.VB, t.Idx[2] ).Pos, Mesh.GetVertex( t.VB, t.Idx[1] ).Pos );
+					Queue<XbCollTri> h; if( !By.TryGetValue( k, out h ) ) By[k] = h = new Queue<XbCollTri>(); h.Enqueue( t );
+				}
+				var Groups = new List<Tuple<Mat, List<_Un>>>(); var UnVerts = new HashSet<long>();
+				foreach( Mat a in g.Where( x => x.Compiled < 0 ) ) {
+					var U = new List<_Un>(); bool bAll = true;
+					for( int n = 0; n < a.M.NumIndices / 3; n++ ) {
+						uint[] i = Enumerable.Range( 0, 3 ).Select( c => a.Sg.Indices[(int)a.M.FirstIndex + n * 3 + c] ).ToArray(); Vec3[] p = i.Select( x => a.Sg.Verts[(int)x].Pos ).ToArray();
+						Queue<XbCollTri> h;
+						if( !By.TryGetValue( _Wound( p[0], p[1], p[2] ), out h ) || h.Count == 0 ) { bAll = false; continue; }
+						XbCollTri t = h.Dequeue(); int[] v = { t.Idx[0], t.Idx[2], t.Idx[1] };
+						int[] an = _Turn( v.Select( x => Mesh.GetVertex( t.VB, x ).Pos ).ToArray(), p, false );
+						U.Add( new _Un { N = n, T = t, I = an.Select( x => i[x] ).ToArray(), V = v, Packet = ((long)t.Tree << 40) | ((long)t.Node << 16) | (uint)t.Packet } );
+						foreach( int x in v ) UnVerts.Add( ((long)t.VB << 32) | (uint)x );
+					}
+					if( U.Count == 0 ) continue;
+					
+					if( !bAll || U.Any( x => x.T.VB != U[0].T.VB ) ) {  if( s_bSay ) Console.WriteLine( "  undrawn {0} material {1}: {2} of {3} triangles found, {4} buffers", a.Sg.Name, a.Idx, U.Count, a.M.NumIndices / 3, U.Select( x => x.T.VB ).Distinct().Count() ); continue; }
+					Groups.Add( Tuple.Create( a, U ) );
+				}
+				var ListLow = new Dictionary<XbCluster, int>();
+				foreach( XbCluster c in Mesh.Materials.SelectMany( m => m.Clusters ) ) {
+					var All = Mesh.Triangles( c ).SelectMany( t => t ).Distinct().ToList(); var Own = All.Where( i => !UnVerts.Contains( ((long)c.VB << 32) | (uint)i ) && InList[((long)c.VB << 32) | (uint)i][0] == c ).ToList();
+					ListLow[c] = Own.Count > 0 ? Own.Min() : All.Min();
+				}
+				// (the undrawn materials by their lowest own vertices too: one before another has brought in what they share)
+				var Low = new Dictionary<Mat, int>();
+				foreach( var G in Groups ) Low[G.Item1] = G.Item2.SelectMany( x => x.V ).Where( i => !InList.ContainsKey( ((long)G.Item2[0].T.VB << 32) | (uint)i ) ).DefaultIfEmpty( int.MaxValue ).Min();
+				foreach( var G in Groups ) {
+					Mat a = G.Item1; List<_Un> U = G.Item2; int nVB = U[0].T.VB, nOwnLow = Low[a];
+					var Known = new HashSet<int>( U.SelectMany( x => x.V ).Distinct().Where( i => { List<XbCluster> h; return nOwnLow == int.MaxValue || (InList.TryGetValue( ((long)nVB << 32) | (uint)i, out h ) && h.Any( c => ListLow[c] < nOwnLow )); } ) );
+					foreach( var H in Groups ) if( H.Item1 != a && H.Item2[0].T.VB == nVB && Low[H.Item1] < nOwnLow ) Known.UnionWith( H.Item2.SelectMany( x => x.V ) );
+					int[] Own = U.SelectMany( x => x.V ).Distinct().Where( i => !Known.Contains( i ) ).OrderBy( i => i ).ToArray();
+					var Before = U.ToDictionary( x => x, x => U.Where( y => y.Packet == x.Packet && y.T.Order < x.T.Order ).ToList() );
+					Out.Add( new UnList { A = a, N = U.Select( x => x.N ).ToList(), V = U.Select( x => x.V ).ToList(), Packet = U.Select( x => x.Packet ).ToList(), Order = U.Select( x => x.T.Order ).ToList(), Known = Known, Own = Own } );
+				}
+			}
+			return Out;
+		}
 		public static string Undrawn( ApeFile f, XbWorld w ) {
 			int nGroups = 0, nRight = 0, nPut = 0, nLeft = 0, nUnfound = 0;
 			foreach( var g in Materials( f, w ).GroupBy( a => a.Vol ) ) {

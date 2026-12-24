@@ -1778,8 +1778,8 @@ namespace Unpasm {
 				}
 				if( _Chain3( Seq.Select( q => q[0] ), nC, W, out f ) ) return 0; if( f > 0.01f ) { nBox++; return 0; }
 				// (and how a material's two lists lie among each other: no average of its own tells, only this one; the cut triangles keep their order, the charts their places)
-				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && AltsOf[i].Count == 1 && !MatOf[i].Two ) { var More = _Others( MatOf[i], AltsOf[i][0], Par, Cu, Lk, OffOf, bTell ? 40 : 6, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
-				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && MatOf[i].Mine.Count > 1 && !MatOf[i].Two ) { var More = _Mixes( MatOf[i], AltsOf[i], Par, Lk, OffOf, bTell ? 60 : 20, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
+				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && AltsOf[i].Count == 1 && !MatOf[i].Two ) { var More = _Others( MatOf[i], AltsOf[i][0], Par, Cu, Lk, OffOf, bTell || nMost > 100000 ? 40 : 6, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
+				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && MatOf[i].Mine.Count > 1 && !MatOf[i].Two ) { var More = _Mixes( MatOf[i], AltsOf[i], Par, Lk, OffOf, bTell || nMost > 100000 ? 60 : 20, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
 				nWas++; var Seen = new[] { new SortedDictionary<long, int>(), new SortedDictionary<long, int>(), new SortedDictionary<long, int>() }; bool bDone = false; int nTried = 0, nHits = 0; double fWays = 1; foreach( var q in Seq ) fWays *= q.Count;
 				fLeast = double.MaxValue; fWaysOf[g.Key] = fWays;
 				if( fWays <= 1 ) { Vec3 V1; _Chain3( Seq.Select( q => q[0] ), nC, W, out f ); V1 = s_vLast; fLeast = Math.Abs( (double)V1.X - W.X ) / UlpOf( W.X ) + Math.Abs( (double)V1.Y - W.Y ) / UlpOf( W.Y ) + Math.Abs( (double)V1.Z - W.Z ) / UlpOf( W.Z ); } nMost = (int)Math.Min( nMost, 4 * fWays + 10 );
@@ -1957,7 +1957,7 @@ namespace Unpasm {
 					nSumOk++; var KeepM = Ms.Select( m => new { m, m.M, m.Forced, m.BackForced, m.End, m.Hot } ).ToList(); bDone = true;
 					foreach( Mat m in Ms ) { int nF = m.Forced + m.BackForced; if( !m.Run() || m.Forced + m.BackForced > nF ) bDone = false; Lk.Put( m ); }
 					if( bDone ) foreach( Mat m in Ms ) if( Lk.Off( m.Vol, m.Of, null ) > OffOf[m.Vol] ) bDone = false;
-					int nC2 = 0; if( bDone ) { string sKind = KindOrder.FullKey( x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl] ); int nC; _Rank( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).SelectMany( m => m.Fronts().Select( L => L.Select( i => m.First + i ).ToList() ) ), Par, null, Rng, out nC ); nC2 = nC; if( nC > 0 ) bDone = _Follow( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).ToList(), g.ToList(), Lk, Par, Cu, OffOf, Rng, ByC ); if( nC > 0 && bDone && bSay ) Console.WriteLine( "      {0}: the lists that share its cut triangles followed", g.Key ); }
+					int nC2 = 0; if( bDone ) { string sKind = KindOrder.FullKey( x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl] ); int nC; _Rank( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).SelectMany( m => m.Fronts().Select( L => L.Select( i => m.First + i ).ToList() ) ), Par, null, Rng, out nC ); nC2 = nC; if( nC > 0 ) bDone = nOff > 0 && Mine.Count == 0 && _Follow( x, All.Where( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) == sKind ).ToList(), g.ToList(), Lk, Par, Cu, OffOf, Rng, ByC ); if( nC > 0 && bDone && bSay ) Console.WriteLine( "      {0}: the lists that share its cut triangles followed", g.Key ); }
 					if( bDone ) Mine.Add( _AltOf( g, Ms ) );
 					// (the lights' links always from what stands; more of them where the segment's sum needs a choice)
 					if( !bDone ) nLost[nC2 > 0 ? 1 : 0]++;
@@ -1971,6 +1971,7 @@ namespace Unpasm {
 			}
 			if( bSay ) foreach( var q in WhyF.OrderByDescending( q => q.Value ).Take( 12 ) ) Console.WriteLine( "      not followed: {0} x{1}", q.Key, q.Value ); WhyF.Clear();
 			Console.WriteLine( "{0}: materials' average positions: {1} materials ({2} with the box's centre), {3} not retail's, {4} put right, {5} with no list free; {6} orders asked", sWorld, nAll, nBox, nWrong, nPut, nFixed, nTotal );
+			{ int nBad = 0; foreach( var g in All.GroupBy( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) ) ) { int nC; _Rank( x, g.Select( m => m.M.Select( n => m.First + n ).ToList() ), Par, null, new Random( 1 ), out nC ); nBad += nC; } if( nBad > 0 ) Console.WriteLine( "{0}: after the materials' averages {1} circles by the volumes", sWorld, nBad ); }
 			// (and other mixtures of a material's lists, which its own average does not feel but the segment's does)
 			if( s_nAlts > 1 ) foreach( Mat m in All ) {
 				if( m.Mine.Count < 2 || !SegWants( m.Vol ) ) continue; string sKey = m.Mine[0].L.M.Vol + "." + m.Mine[0].L.M.Compiled; List<Alt> A; if( !Alts.TryGetValue( sKey, out A ) || A.Count == 0 ) continue; var Mix = new List<Alt>(); string sKind = KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ); var Kin = All.Where( q => KindOrder.FullKey( x.F.Segments[q.Seg].Materials[q.Mtl] ) == sKind ).ToList();

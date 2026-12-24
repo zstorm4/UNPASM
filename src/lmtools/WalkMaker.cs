@@ -373,6 +373,8 @@ namespace Unpasm {
 					// (one that is only near is a corner pasm cut, with the cut's alpha and colour: Ruins 1 volume 25)
 					if( y != null && _Far( y.Pos, o.Pos ) < 0.0002 ) {
 						if( (_Flags( m ) & 0x80) == 0 && !(y.R == 0 && y.G == 0 && y.B == 0 && Greys( o )) && ((int)((double)o.R * 255.0) != LmWalk.Byte( y.R ) || (int)((double)o.G * 255.0) != LmWalk.Byte( y.G ) || (int)((double)o.B * 255.0) != LmWalk.Byte( y.B )) ) { o.R = y.R; o.G = y.G; o.B = y.B; }
+						// (a UV of theirs a few last bits off retail's own: retail's, Sneak 2 volume 38)
+						for( int z = 0; z < (int)m.LayersUsed; z++ ) if( (o.U[z] != y.U[z] || o.V[z] != y.V[z]) && Math.Abs( o.U[z] - y.U[z] ) < 1e-5 && Math.Abs( o.V[z] - y.V[z] ) < 1e-5 ) { if( s_bSay ) Say.AppendFormat( "  UV by retail's: {0} at {1}: {2:R} {3:R} for {4:R} {5:R}\n", d.Tex, o.Pos, y.U[z], y.V[z], o.U[z], o.V[z] ); o.U[z] = y.U[z]; o.V[z] = y.V[z]; }
 						if( !bArtAlpha && ((int)((double)o.A * 255.0) & 255) != LmWalk.Byte( y.A ) && !AlpAt.Contains( _Bits( "" + ((int)((double)o.A * 255.0) & 255), new[] { o.Pos } ) + _Bits( "", new[] { o.Norm } ) ) ) o.A = y.A;
 					}
 					S[k] = h.Seg + ":" + h.I[k] + "@" + _Lit( o, (int)m.LayersUsed );
@@ -514,12 +516,23 @@ namespace Unpasm {
 				Func<Vec3, string> B1 = v => _Bits( "", new[] { v } ); var CFirst = new Dictionary<string, string>(); var CTwice = new HashSet<string>();
 				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbCollTri c in X.CollTris ) {
 					Vec3[] q = c.Idx.Select( i => X.GetVertex( c.VB, i ).Pos ).ToArray(); string k = _Bits( v.ID + "", q ); if( CFirst.ContainsKey( k ) ) CTwice.Add( k ); else CFirst[k] = B1( q[0] ); } }
+				// (front and back of a two-sided face are at the same places: there the compiled lists tell, by a piece alone in its volume, whose polygon of three corners
+				// leaves no fan to choose: Sneak 2 volume 25)
+				Func<int, string, Vec3[], string> Ring = ( nV, sTex, q ) => { string[] a = q.Select( x => B1( x ) ).ToArray(); int m = 0; for( int k = 1; k < 3; k++ ) if( string.CompareOrdinal( a[k], a[m] ) < 0 ) m = k; return nV + "|" + sTex + "|" + a[m] + a[(m + 1) % 3] + a[(m + 2) % 3]; };
+				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbMaterial xm in X.Materials ) foreach( XbCluster c in xm.Clusters ) {
+					List<int[]> T = X.Triangles( c ); for( int i = 0; i < c.ListTriCount; i++ ) { Vec3[] q = T[i].Select( j => X.GetVertex( c.VB, j ).Pos ).ToArray();
+						string k = Ring( v.ID, xm.Layers[0] == null ? "" : (xm.Layers[0].Name ?? "").ToLowerInvariant(), q ); if( CFirst.ContainsKey( k ) ) CTwice.Add( k ); else CFirst[k] = B1( q[0] ); } } }
 				Func<Tri, int, List<KeyValuePair<string, string>>> Pcs = ( d, z ) => {
 					var t = Enumerable.Range( 0, 3 ).Select( k => d.V[(k + z) % 3] ).Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
-					return Clip.Clip( t, PasmClip.FaceNormal( t ) ).Where( p => !p.Cut || Parents.Contains( d ) ).Select( p => new KeyValuePair<string, string>( _Bits( p.Vol + "", p.V.Select( x => x.P ).ToArray() ), B1( p.V[0].P ) ) ).ToList();
+					var Pc = Clip.Clip( t, PasmClip.FaceNormal( t ) ); var Out3 = new List<KeyValuePair<string, string>>();
+					foreach( PasmClip.Piece p in Pc ) {
+						Vec3[] q = p.V.Select( x => x.P ).ToArray(); if( !p.Cut || Parents.Contains( d ) ) { if( d.M.Commands.NoColl == 0 ) Out3.Add( new KeyValuePair<string, string>( _Bits( p.Vol + "", q ), B1( q[0] ) ) ); }
+						if( p.Cut && (_Flags( d.M ) & 1) == 0 && Pc.Count( o => o.Vol == p.Vol ) == 1 ) Out3.Add( new KeyValuePair<string, string>( Ring( p.Vol, d.Tex, q ), B1( q[0] ) ) );
+					}
+					return Out3;
 				};
 				var Times = new Dictionary<string, int>(); var Mine = new List<Tri>();
-				foreach( ApeMaterial m in Made ) if( m.Commands.NoColl == 0 ) foreach( Tri d in Own.ContainsKey( m ) ? In[m].Concat( Own[m] ) : In[m] ) if( Item.ContainsKey( d ) ) { Mine.Add( d ); foreach( var p in Pcs( d, 0 ) ) { int n; Times.TryGetValue( p.Key, out n ); Times[p.Key] = n + 1; } }
+				foreach( ApeMaterial m in Made ) foreach( Tri d in Own.ContainsKey( m ) ? In[m].Concat( Own[m] ) : In[m] ) if( Item.ContainsKey( d ) ) { Mine.Add( d ); foreach( var p in Pcs( d, 0 ) ) { int n; Times.TryGetValue( p.Key, out n ); Times[p.Key] = n + 1; } }
 				foreach( var o in OwnKinds ) if( o.Value[0].M.Commands.NoColl == 0 ) foreach( Tri d in o.Value ) { OwnItem[d] = o.Key + "." + d.At + "a"; Mine.Add( d ); foreach( var p in Pcs( d, 0 ) ) { int n; Times.TryGetValue( p.Key, out n ); Times[p.Key] = n + 1; } }
 				foreach( Tri d in Mine ) {
 					Func<int, int[]> Off = z => { int nBad = 0, nGood = 0; foreach( var p in Pcs( d, z ) ) { string a; int n; if( CTwice.Contains( p.Key ) || !CFirst.TryGetValue( p.Key, out a ) || (Times.TryGetValue( p.Key, out n ) && n > 1) ) continue; if( a != p.Value ) nBad++; else nGood++; } return new[] { nBad, nGood }; };

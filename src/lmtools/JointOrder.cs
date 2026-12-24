@@ -86,7 +86,16 @@ namespace Unpasm {
 
 		// A compiled list under work: its triangles in the source's order as the list's own vertices, each with its place in the source...
 		class LJ {
-			public KindOrder.ListIn L; public string Key; public int Vol; public bool Strip, Right, Solved; public List<int[]> P; public List<int> K, T;
+			public KindOrder.ListIn L; public string Key; public int Vol; public bool Strip, Right, Solved, Mended; public List<int[]> P; public List<int> K, T;
+			// (the parents' pieces in this list, by L.In; how many parents have theirs apart in an order)
+			public List<int[]> Kin; int[] m_At; public int[] KinOf;
+			public int Apart( List<int> Ks ) {
+				if( Kin == null || Kin.Count == 0 ) return 0;
+				if( m_At == null ) m_At = new int[L.In.Count];
+				for( int p = 0; p < Ks.Count; p++ ) m_At[Ks[p]] = p;
+				int n = 0; foreach( int[] g in Kin ) { int lo = int.MaxValue, hi = -1; foreach( int k in g ) { int p = m_At[k]; if( p < lo ) lo = p; if( p > hi ) hi = p; } if( hi - lo != g.Length - 1 ) n++; }
+				return n;
+			}
 			public List<int[]> ListFaces { get { return L.Want.Take( L.C.ListTriCount ).ToList(); } }
 			public List<int[]> StripFaces { get { return L.Want.Skip( L.C.ListTriCount ).ToList(); } }
 		}
@@ -172,6 +181,80 @@ namespace Unpasm {
 				Out.Add( a );
 			}
 			return Out;
+		}
+
+		// The pieces that were one triangle before pasm cut it at the cells (lmtools parents: <corners> TAB <mesh>.<compiled material>.<triangle> ...): the
+		// clipper files a triangle's pieces in a volume one after the other, so in each list they stand together.  By list: the groups, by its triangles...
+		static Dictionary<string, List<int[]>> _Parents( string sFile, List<LJ> All ) {
+			var Out = new Dictionary<string, List<int[]>>(); var By = new Dictionary<string, List<LJ>>();
+			foreach( LJ a in All ) { string k = a.L.M.Vol + "." + a.L.M.Compiled; List<LJ> h; if( !By.TryGetValue( k, out h ) ) By[k] = h = new List<LJ>(); h.Add( a ); }
+			foreach( var h in By.Values ) h.Sort( ( p, q ) => int.Parse( p.Key.Substring( p.Key.LastIndexOf( '.' ) + 1 ) ).CompareTo( int.Parse( q.Key.Substring( q.Key.LastIndexOf( '.' ) + 1 ) ) ) );
+			foreach( string l in File.ReadAllLines( sFile ) ) {
+				var Of = new Dictionary<string, List<int>>();
+				foreach( string s in l.Split( '\t' )[1].Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ) ) {
+					string[] p = s.Split( '.' ); int n = int.Parse( p[2] ); List<LJ> h; if( !By.TryGetValue( p[0] + "." + p[1], out h ) ) continue;
+					foreach( LJ a in h ) { if( n < a.L.Want.Count ) { List<int> g; if( !Of.TryGetValue( a.Key, out g ) ) Of[a.Key] = g = new List<int>(); g.Add( n ); break; } n -= a.L.Want.Count; }
+				}
+				foreach( var kv in Of ) if( kv.Value.Count > 1 ) { List<int[]> L; if( !Out.TryGetValue( kv.Key, out L ) ) Out[kv.Key] = L = new List<int[]>(); L.Add( kv.Value.ToArray() ); }
+			}
+			return Out;
+		}
+		static string s_sParents;
+		// Each list's parents given to it by its own triangles, and a list that has a parent's pieces apart mended: they are brought together while the
+		// list stays as retail has it, first a parent at a time, then by a walk...
+		static void _Kin( List<LJ> All, string sFile, long nMax, bool bSay, ref int nWas, ref int nIs ) {
+			var Pa = _Parents( sFile, All ); var Rng = new Random( 7 );
+			foreach( LJ a in All ) {
+				List<int[]> G; if( !Pa.TryGetValue( a.Key, out G ) ) continue;
+				var By = new Dictionary<string, Queue<int>>(); for( int k = 0; k < a.L.In.Count; k++ ) { string q = Decompile._RotKey( a.L.In[k][0], a.L.In[k][1], a.L.In[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
+				int[] InOf = a.L.Want.Select( t => By[Decompile._RotKey( t[0], t[1], t[2] )].Dequeue() ).ToArray();
+				a.Kin = G.Select( g => g.Select( n => InOf[n] ).ToArray() ).ToList();
+				if( !a.Strip || !a.Right ) continue;
+				int nA = a.Apart( a.K ), nA0 = nA; nWas += nA; if( nA == 0 ) continue;
+				s_Open = null; Rule Ru = new Rule( a, a.L.In.ToArray() ); int N = a.K.Count; long nAsked = 0;
+				Func<List<int>, bool> Take = O => {
+					int n = a.Apart( O ); if( n > nA ) return false;
+					int[] R = new int[N]; for( int z = 0; z < N; z++ ) R[a.K[z]] = Array.IndexOf( a.L.In[a.K[z]], a.P[z][0] );
+					if( !Ru.Valid( O.ToArray(), R ) ) return false;
+					var P = O.Select( k => { int[] t = a.L.In[k]; return new[] { t[R[k]], t[(R[k] + 1) % 3], t[(R[k] + 2) % 3] }; } ).ToList();
+					nAsked++; if( _Wrong( a, P, true ) != 0 ) return false;
+					a.P = P; a.K = O; nA = n; return true;
+				};
+				Func<int[], int[], List<int>> Joined = ( g, Seq ) => { int nAnchor = a.K.IndexOf( g[0] ); var S = new HashSet<int>( Seq ); var O = new List<int>(); for( int p = 0; p < N; p++ ) { if( p == nAnchor ) O.AddRange( Seq ); else if( !S.Contains( a.K[p] ) ) O.Add( a.K[p] ); } return O; };
+				for( int nPass = 0; nPass < 3 && nA > 0; nPass++ ) foreach( int[] g in a.Kin ) {
+					int[] at = g.Select( k => a.K.IndexOf( k ) ).ToArray(); if( at.Max() - at.Min() == g.Length - 1 ) continue;
+					int nB = nA; var Now = g.OrderBy( k => a.K.IndexOf( k ) ).ToArray();
+					foreach( int nAnchor in g ) { foreach( int[] Seq in new[] { Now, g, g.Reverse().ToArray() } ) { var g2 = new[] { nAnchor }; if( Take( Joined( g2, Seq ) ) && nA < nB ) break; } if( nA < nB ) break; }
+				}
+				// (the walk: a face or a parent's pieces moved, never more apart than before)
+				for( long n = 0; n < nMax * 30 && nAsked < nMax && nA > 0; n++ ) {
+					var O = a.K.ToList(); int nKind = Rng.Next( 6 );
+					int[] g = a.Kin[Rng.Next( a.Kin.Count )]; if( Rng.Next( 4 ) > 0 ) { var Ap = a.Kin.Where( q => { int[] at = q.Select( k => a.K.IndexOf( k ) ).ToArray(); return at.Max() - at.Min() != q.Length - 1; } ).ToList(); if( Ap.Count > 0 ) g = Ap[Rng.Next( Ap.Count )]; }
+					if( nKind < 2 ) O = Joined( new[] { g[Rng.Next( g.Length )] }, g.OrderBy( k => Rng.Next() ).ToArray() );
+					else if( nKind < 4 ) { int p = Rng.Next( N ), q = nKind == 2 ? Rng.Next( N ) : Math.Max( 0, Math.Min( N - 1, p + Rng.Next( 9 ) - 4 ) ); int k = O[p]; O.RemoveAt( p ); O.Insert( q, k ); }
+					else if( nKind == 4 ) { int nAt = O.IndexOf( g[0] ), nTo = Math.Max( 0, Math.Min( N - g.Length, nAt + Rng.Next( 21 ) - 10 ) ); var S = O.Where( k => g.Contains( k ) ).ToList(); O.RemoveAll( k => g.Contains( k ) ); O.InsertRange( nTo, S ); }
+					else { int k = g[Rng.Next( g.Length )], p = O.IndexOf( k ), q = Math.Max( 0, Math.Min( N - 1, p + Rng.Next( 21 ) - 10 ) ); O.RemoveAt( p ); O.Insert( q, k ); }
+					Take( O );
+				}
+				nIs += nA; a.Mended = nA < nA0;
+				if( bSay ) Console.WriteLine( "  {0} ({1} triangles): parents apart {2} -> {3}, {4} orders asked", a.Key, N, nA0, nA, nAsked );
+			}
+			s_Open = null;
+		}
+		static void _ParentCheck( World x, string sFile, string sWorld, bool bSay ) {
+			var All = _Work( x ); var Pa = _Parents( sFile, All ); int nFix = 0, nFixOk = 0, nStr = 0, nStrOk = 0, nLs = 0, nLsOk = 0;
+			foreach( LJ a in All ) {
+				List<int[]> G; if( !Pa.TryGetValue( a.Key, out G ) ) continue;
+				s_Open = null; if( a.Strip && _Wrong( a, a.P, true ) != 0 ) continue;
+				var At = new Dictionary<string, List<int>>(); for( int k = 0; k < a.P.Count; k++ ) { string q = Decompile._RotKey( a.P[k][0], a.P[k][1], a.P[k][2] ); List<int> h; if( !At.TryGetValue( q, out h ) ) At[q] = h = new List<int>(); h.Add( k ); }
+				int nBad = 0;
+				foreach( int[] g in G ) {
+					var P = (a.Strip ? g.Select( n => { int[] t = a.L.Want[n]; return At[Decompile._RotKey( t[0], t[1], t[2] )][0]; } ) : g).OrderBy( n => n ).ToList(); bool b = P[P.Count - 1] - P[0] == P.Count - 1;
+					if( a.Strip ) { nStr++; if( b ) nStrOk++; else nBad++; } else { nFix++; if( b ) nFixOk++; else if( bSay ) Console.WriteLine( "  {0} not together in a list as compiled: {1}", a.Key, string.Join( " ", P ) ); }
+				}
+				if( a.Strip ) { nLs++; if( nBad == 0 ) nLsOk++; else if( bSay ) Console.WriteLine( "  {0} ({1} triangles): {2} of {3} parents' pieces apart", a.Key, a.P.Count, nBad, G.Count ); }
+			}
+			Console.WriteLine( "{0}: parents' pieces together: {1} of {2} in lists not stripped, {3} of {4} in stripped ones ({5} of {6} such lists whole)", sWorld, nFixOk, nFix, nStrOk, nStr, nLsOk, nLs );
 		}
 
 		// "#! listorder" lines (KindOrder.cs has them too): the compiled list's triangles in the source's order, "n", "n-m", ".c" from corner c...
@@ -377,6 +460,7 @@ namespace Unpasm {
 			var P = PNew.Select( p => (int[])a.P[p].Clone() ).ToList(); var K = PNew.Select( p => a.K[p] ).ToList();
 			if( nTurnAt >= 0 && nTurn > 0 ) { int[] t = P[nTurnAt]; P[nTurnAt] = new[] { t[nTurn], t[(nTurn + 1) % 3], t[(nTurn + 2) % 3] }; }
 			if( !a.Strip && a.Right ) return false;
+			if( a.Kin != null && a.Apart( K ) > a.Apart( a.K ) ) return false;
 			if( a.Right && _Wrong( a, P, true ) != 0 ) return false;
 			a.P = P; a.K = K; return true;
 		}
@@ -407,7 +491,7 @@ namespace Unpasm {
 				var Before = new List<Tuple<int, int>>();		// (first before second, asked for by the backs)
 				int nBest = int.MaxValue; List<int> MBest = null; Page PgBest = null; int nBestF = 0, nBestB = 0; bool bWish = true;
 				for( int nRound = 0; nRound < 400; nRound++ ) {
-					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0, nMoves = 0; bool bAgain = false; HotNow = new List<int>();
+					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0, nMoves = 0, nAtLast = -1, nHere = 0; bool bAgain = false; HotNow = new List<int>();
 					int[] anAt = new int[Chains.Count]; bool[] abIn = new bool[Tris];
 					var InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++;
 					var Need = new Dictionary<int, List<int>>(); foreach( var b in Before.Concat( Wish ) ) { List<int> l; if( !Need.TryGetValue( b.Item2, out l ) ) Need[b.Item2] = l = new List<int>(); l.Add( b.Item1 ); }
@@ -429,7 +513,8 @@ namespace Unpasm {
 							// (none begins a chart that fits: which would, of this material's)
 							if( s_bSay && ++s_nStuck % 200 == 0 ) Console.WriteLine( "      stuck {0} times: {1}.{2} at {3} of {4}, round {5}, {6} moves", s_nStuck, Vol, Mtl, Mt.Count, Tris, nRound, Y.Moved );
 							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] && _Chart( n, false ) != null && !Now.Begun.Contains( _Chart( n, false ) ) && _Begins( n, false, Now ) ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
-							if( !Two && ++nMoves <= 4 * Tris && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
+							if( nAtLast != Mt.Count ) { nAtLast = Mt.Count; nHere = 0; }
+							if( !Two && ++nMoves <= 4 * Tris && ++nHere <= 6 && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
 							// (left: the chart laid as retail has it, its triangle out of place)
 							if( Say && nForced < 2 ) foreach( int n in Free ) { RChart c = _Chart( n, false ); int u, v; _Place( Now.Top, Now.W, Now.H, c.W, c.H, out u, out v ); Console.WriteLine( "      {0}: its chart {1},{2} {3}x{4} of {5}, the packing now gives {6},{7}; under it {8}", n, c.U, c.V, c.W, c.H, string.Join( " ", c.Tris.Take( 12 ).Select( i => x.T[i].Mtl + ":" + x.T[i].Index ) ), u, v, string.Join( " ", Enumerable.Range( c.U, c.W ).Select( z => Now.Top[z] ).Distinct() ) ); }
 							nForced++; HotNow.AddRange( Free ); foreach( var g in Fit ) HotNow.AddRange( g );
@@ -833,6 +918,11 @@ namespace Unpasm {
 				a.Right = a.Strip ? _Wrong( a, a.P, true ) == 0 : a.P.Zip( a.L.Want, ( p, q ) => p[0] == q[0] && p[1] == q[1] && p[2] == q[2] ).All( b => b );
 			}
 			s_Open = null;
+			if( s_sParents != null ) {
+				int nWas = 0, nIs = 0; _Kin( All, s_sParents, 3000, bSay, ref nWas, ref nIs ); Console.WriteLine( "{0}: parents' pieces apart in the lists: {1} -> {2}", sWorld, nWas, nIs );
+				// (kept for the next time)
+				if( All.Any( a => a.Mended ) ) { foreach( LJ a in All.Where( a => a.Mended ) ) { string l = _Line( a ); Have[a.Key] = l.Split( new[] { ' ' }, 4 )[3]; } File.WriteAllLines( sStore, Have.OrderBy( h => h.Key, StringComparer.Ordinal ).Select( h => "#! listorder " + h.Key + " " + h.Value ) ); }
+			}
 			Console.WriteLine( "{0}: {1} lists, {2} from the store ({3} do not fit); not right: {4} stripped, {5} others", sWorld, All.Count, nPut, nBadLine, All.Count( a => a.Strip && !a.Right ), All.Count( a => !a.Strip && !a.Right ) );
 			int[][] E = LightPack.Neighbours( x.T ); Links Lk = new Links( x );
 			foreach( int nVol in x.T.Select( t => t.Vol ).Distinct().OrderBy( v => v ).ToList() ) {
@@ -932,6 +1022,8 @@ namespace Unpasm {
 				}
 				if( Opt( "-walk" ) > 0 ) s_nWalk = int.Parse( asArgs[Opt( "-walk" ) + 1] );
 				if( Opt( "-bare" ) > 0 ) s_nBare = long.Parse( asArgs[Opt( "-bare" ) + 1] );
+				if( Opt( "-kin" ) > 0 ) s_sParents = asArgs[Opt( "-kin" ) + 1];
+				if( Opt( "-parents" ) > 0 ) { _ParentCheck( x, asArgs[Opt( "-parents" ) + 1], sWorld, bAll ); return 0; }
 				if( Opt( "-lines" ) > 0 ) {
 					string sBase = Path.Combine( asArgs[Opt( "-lines" ) + 1], sWorld + ".wld" );
 					_Lines( x, _Open( ApeFile.Read( File.ReadAllBytes( sBase ) ), Path.ChangeExtension( sBase, ".aid" ), M, w ), asArgs[Opt( "-lines" ) + 2], sWorld );

@@ -1717,11 +1717,13 @@ namespace Unpasm {
 					if( Free.Count > 1 && Rng.Next( 3 ) == 0 ) continue; int[] At = new int[a.K.Count], Nr = new int[a.K.Count]; int nBy = 4 << Rng.Next( 6 ); for( int z = 0; z < a.K.Count; z++ ) { At[a.K[z]] = z; Nr[a.K[z]] = z * 4 + Rng.Next( nBy ); }
 					string s2; s_Open = null; s_bShake = Rng.Next( 4 ) > 0; List<int[]> P = _SolveUnits( a, Par, Cu, 100, Rng.Next(), out s2, k => Nr[k], k => a.T[k] >= 0 && Par.ContainsKey( a.T[k] ) ? At[k] : -1 ); s_bShake = false; s_Open = null; if( P == null ) { b = false; break; } _Take( a, P );
 				}
-				if( !b ) continue; m.Prio = Pr; m.Forced = nF; m.BackForced = nB; if( !m.Run() || m.Forced + m.BackForced > nF + nB || !Cut( m.M ).SequenceEqual( C0 ) ) continue; Alt N = _AltOf( m.Mine, new List<Mat> { m } );
+				if( !b ) continue; m.Prio = Pr; m.Forced = nF; m.BackForced = nB; if( !m.Run() || m.Forced + m.BackForced > nF + nB || !Cut( m.M ).SequenceEqual( C0 ) || !_Whole( m, Par ) ) continue; Alt N = _AltOf( m.Mine, new List<Mat> { m } );
 				if( !Had.Add( string.Join( ",", m.M ) + "/" + string.Join( ",", m.Mine.SelectMany( a => a.P ).Select( t => t[0] ) ) ) ) continue; Lk.Put( m ); if( Lk.Off( m.Vol, m.Of, null ) > OffOf[m.Vol] ) continue; Out.Add( N );
 			}
 			foreach( var kv in A0.L ) if( m.Mine.Contains( kv.Key ) ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } m.M = A0.M[m]; m.Forced = nF; m.BackForced = nB; m.End = E; m.Hot = H; m.Prio = Pr; Lk.Put( m ); return Out;
 		}
+		// (each cut triangle's pieces one after the other, nothing between them)
+		static bool _Whole( Mat m, Dictionary<int, int> Par ) { var Had = new HashSet<int>(); int nLast = -1; foreach( int n in m.M ) { int p; if( !Par.TryGetValue( m.First + n, out p ) ) { nLast = -1; continue; } if( p != nLast && !Had.Add( p ) ) return false; nLast = p; } return true; }
 		static List<Alt> _Mixes( Mat m, List<Alt> From, Dictionary<int, int> Par, Links Lk, Dictionary<int, int> OffOf, int nMost, Random Rng ) {
 			var Out = new List<Alt>(); var Was = _AltOf( m.Mine, new List<Mat> { m } ); int nF = m.Forced, nB = m.BackForced; Page E = m.End; var H = m.Hot; int[] Pr = m.Prio; var Had = new HashSet<string>(); Func<List<int>, List<int>> Cut = M => { var L = new List<int>(); foreach( int n in M ) { int p; if( Par.TryGetValue( m.First + n, out p ) ) L.Add( n ); } return L; };
 			Action<Alt> Set = A => { foreach( var kv in A.L ) if( m.Mine.Contains( kv.Key ) ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } m.M = A.M[m]; };
@@ -1729,7 +1731,7 @@ namespace Unpasm {
 				Alt A = From[Rng.Next( From.Count )]; Set( A ); List<int> M0 = m.M, C0 = Cut( M0 ); int[] At = new int[m.Tris]; for( int z = 0; z < M0.Count; z++ ) At[M0[z]] = z * 8; double fBy = 8 * (1 << Rng.Next( 7 ));
 				// (whole triangles moved, each list's in its order: a push that runs on along the list)
 				foreach( LJ a in m.Mine ) { double fPush = 0; foreach( int k in a.K ) { int n = a.T[k] - m.First; if( n < 0 || n >= m.Tris ) continue; if( Par.ContainsKey( m.First + n ) ) { fPush = 0; continue; } if( Rng.Next( 6 ) == 0 ) fPush = (Rng.NextDouble() - 0.5) * 2 * fBy; At[n] += (int)fPush; } }
-				m.Prio = At; m.Forced = nF; m.BackForced = nB; if( !m.Run() || m.Forced + m.BackForced > nF + nB || !Cut( m.M ).SequenceEqual( C0 ) || !Had.Add( string.Join( ",", m.M ) ) ) continue;
+				m.Prio = At; m.Forced = nF; m.BackForced = nB; if( !m.Run() || m.Forced + m.BackForced > nF + nB || !Cut( m.M ).SequenceEqual( C0 ) || !_Whole( m, Par ) || !Had.Add( string.Join( ",", m.M ) ) ) continue;
 				Lk.Put( m ); if( Lk.Off( m.Vol, m.Of, null ) > OffOf[m.Vol] ) continue; Out.Add( new Alt { L = A.L, M = new Dictionary<Mat, List<int>>( A.M ) } ); Out[Out.Count - 1].M[m] = m.M;
 			}
 			Set( Was ); m.Forced = nF; m.BackForced = nB; m.End = E; m.Hot = H; m.Prio = Pr; Lk.Put( m ); return Out;
@@ -1771,7 +1773,7 @@ namespace Unpasm {
 					else {
 						List<Alt> A = null; if( m.Mine.Count > 0 ) Alts.TryGetValue( m.Mine[0].L.M.Vol + "." + m.Mine[0].L.M.Compiled, out A ); { Func<List<int>, List<int>> Cut = M => M.Where( n => Par.ContainsKey( m.First + n ) ).ToList(); List<int> C0 = Cut( m.M ); var Now = _AltOf( m.Mine, new List<Mat> { m } );
 							// (only those with the cut triangles in the order they have now: another goes with other volumes' orders)
-							A = new List<Alt> { Now }.Concat( A == null ? new List<Alt>() : A.Where( q => q.M.ContainsKey( m ) && Cut( q.M[m] ).SequenceEqual( C0 ) ) ).ToList(); }
+							Func<Alt, bool> Fits = q => { var Kp = m.M; m.M = q.M[m]; bool bW = _Whole( m, Par ); m.M = Kp; return bW; }; A = new List<Alt> { Now }.Concat( A == null ? new List<Alt>() : A.Where( q => q.M.ContainsKey( m ) && Cut( q.M[m] ).SequenceEqual( C0 ) && Fits( q ) ) ).ToList(); }
 						Seq.Add( A.Select( q => _AltCorners( x, m, q ) ).ToList() ); AltsOf.Add( A );
 					}
 					MatOf.Add( m ); nC += Seq[Seq.Count - 1][0].Length / 3;

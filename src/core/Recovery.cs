@@ -150,6 +150,9 @@ namespace Unpasm {
 		// "#! vrtests": the decompiler's two tests on vertex radiosity materials, Decompile.VrTests...)
 		// ("#! turnfold": two-sided world faces kept by their fronts where the compiled order shows them, Decompile.TurnFold...)
 		public string SnapCells;
+		// ("#! viscell <volume> <cell> points x,y,z ... edges a-b[-f0[-f1]] ... faces e,e,...:nx,ny,nz:cx,cy,cz ...": a vis volume whose cells the
+		// compiled world does not settle (pasm cut them, or made a portal of a cut), as its source had them: all its cells, in order)...
+		public Dictionary<int, List<CellGeom>> VisCells = new Dictionary<int, List<CellGeom>>();
 		public bool VrTests, TurnFold;
 		// ("#! fold volNN:MM", "#! nofold" [lm | volNN:MM]: Decompile.ForceFold / NoFoldAll / NoFoldLM / NoFold)...
 		public HashSet<XbMaterial> Fold = new HashSet<XbMaterial>();
@@ -254,7 +257,9 @@ namespace Unpasm {
 				if( nVol < w.Meshes.Count && nMtl < w.Meshes[nVol].Materials.Count ) R.MtlLight[w.Meshes[nVol].Materials[nMtl]] = a.Skip( a.Length - 4 ).Select( x => float.Parse( x, IC ) ).ToArray();
 				R.Report.Add( "area light: " + s.Substring( 8 ) );
 			}
-			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) ).Select( x => x.Substring( 7 ).Trim() ).ToList();
+			// ("#! walkaid": an .aid line that goes with "#! walk" lines (the designers' light budget, summed over whole triangles); of its own name, so that
+			// an unpasm from before them, which leaves the walk lines out, leaves it out too...)
+			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) || x.StartsWith( "#! walkaid " ) ).Select( x => x.Substring( x.IndexOf( ' ', 3 ) + 1 ).Trim() ).ToList();
 			R.TriEdits = asLines.Where( x => x.StartsWith( "#! apetris " ) ).Select( x => x.Substring( 11 ).Trim() ).ToList();
 			R.LightFixes = asLines.Where( x => x.StartsWith( "#! light " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Order = asLines.Where( x => x.StartsWith( "#! order " ) ).SelectMany( x => x.Substring( 9 ).Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ) ).ToList();
@@ -284,6 +289,14 @@ namespace Unpasm {
 			}
 			R.ColorLines = asLines.Where( x => x.StartsWith( "#! colors " ) ).Select( x => x.Substring( 10 ).Trim() ).ToList();
 			R.SnapCells = asLines.Where( x => x == "#! snapcells" || x.StartsWith( "#! snapcells " ) ).Select( x => x.Substring( 12 ).Trim() ).FirstOrDefault();
+			foreach( string s in asLines.Where( x => x.StartsWith( "#! viscell " ) ) ) {
+				string[] a = s.Substring( 11 ).Split( new[] { ' ', '\r' }, StringSplitOptions.RemoveEmptyEntries );
+				int nVol = int.Parse( a[0] );
+				List<CellGeom> L;
+				if( !R.VisCells.TryGetValue( nVol, out L ) ) R.VisCells[nVol] = L = new List<CellGeom>();
+				if( int.Parse( a[1] ) != L.Count ) throw new FormatException( "#! viscell " + a[0] + " " + a[1] + ": cells out of order" );
+				L.Add( DecompileWorld.CellOf( a, 2 ) );
+			}
 			R.VrTests = asLines.Any( x => x.Trim() == "#! vrtests" );
 			R.TurnFold = asLines.Any( x => x.Trim() == "#! turnfold" );
 			R.OrderWind = asLines.Any( x => x.Trim() == "#! orderwind" );
@@ -341,11 +354,12 @@ namespace Unpasm {
 				Decompile.TurnFoldCount = Decompile.TurnFoldTris = 0;
 				Decompile.ExtraMtlLight = Rec != null ? Rec.MtlLight : null;
 				DecompileWorld.NoLMUse = Rec != null ? Rec.NoLMUse : null;
+				DecompileWorld.VisCells = Rec != null && Rec.VisCells.Count > 0 ? Rec.VisCells : null;
 				DecompileWorld.NoBlock = Rec != null ? Rec.NoBlock : null;
 				DecompileWorld.ExtraLights = Rec != null ? Rec.Lights : null;
 				return DecompileWorld.World( w, sWorld );
 			} finally {
-				Decompile.ForceFold = null; Decompile.NoFoldAll = false; Decompile.NoFoldLM = false; Decompile.NoFold = null; Decompile.ExtraMtlFlags = null; Decompile.VertRadOverride = null; Decompile.VrTests = false; Decompile.TurnFold = false; Decompile.ExtraMtlLight = null; DecompileWorld.NoLMUse = null; DecompileWorld.NoBlock = null; DecompileWorld.ExtraLights = null;
+				Decompile.ForceFold = null; Decompile.NoFoldAll = false; Decompile.NoFoldLM = false; Decompile.NoFold = null; Decompile.ExtraMtlFlags = null; Decompile.VertRadOverride = null; Decompile.VrTests = false; Decompile.TurnFold = false; Decompile.ExtraMtlLight = null; DecompileWorld.NoLMUse = null; DecompileWorld.VisCells = null; DecompileWorld.NoBlock = null; DecompileWorld.ExtraLights = null;
 			}
 		}
 

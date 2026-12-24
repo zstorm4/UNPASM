@@ -38,6 +38,9 @@ namespace Unpasm {
 		public List<XbPlane> Planes = new List<XbPlane>();
 	}
 
+	// FVisCellTreeNode_t: the box of the cells under it, the cell it holds itself (0xffff: none)...
+	class XbVisNode { public Vec3 Lo, Hi; public int Parent, Child1, Child2, Cell; }
+
 	class XbVisVolume {
 		public uint Key;		// (CFWorldKey: pasm's count of the source triangles, over everything compiled in that run, when one last touched the volume)
 		public int ID, Flags, PortalCount, CellCount, CellFirst, ActiveSteps, StepDecrement;
@@ -136,6 +139,7 @@ namespace Unpasm {
 		public List<XbVisPortal> Portals = new List<XbVisPortal>();
 		public List<XbVisVolume> Volumes = new List<XbVisVolume>();
 		public List<XbVisCell> Cells = new List<XbVisCell>();
+		public List<XbVisNode> Nodes = new List<XbVisNode>();
 		public List<XbLight> Lights = new List<XbLight>();
 		public Vec3 Ambient;
 		public float AmbientIntensity, FogStart, FogEnd;
@@ -259,6 +263,13 @@ namespace Unpasm {
 					c.Planes.Add( Plane );
 				}
 				Cells.Add( c );
+			}
+
+			int nNodes = Bin.U16( a, 10 ), nNodeArray = (int)Bin.U32( a, 12 );
+			for( int i = 0; i < nNodes; i++ ) {
+				int n = nNodeArray + i * 32;
+				_Check( a, n, 32, "cell tree node" );
+				Nodes.Add( new XbVisNode { Lo = Vec3.Read( a, n ), Hi = Vec3.Read( a, n + 12 ), Parent = Bin.U16( a, n + 24 ), Child1 = Bin.U16( a, n + 26 ), Child2 = Bin.U16( a, n + 28 ), Cell = Bin.U16( a, n + 30 ) } );
 			}
 
 			for( int i = 0; i < nLights; i++ ) {

@@ -59,7 +59,7 @@ namespace Unpasm {
 			public ApeFile Ape;
 			public string InstanceLighting;
 			public List<string> Warnings = new List<string>();
-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4;
+			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4, PortalRects, CellsFit, CellsFitted, CellsFitLeft, VolsFit, VolsFitLeft, CellsGiven;
 		}
 
 		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
@@ -72,6 +72,45 @@ namespace Unpasm {
 		public static bool PortalOrder = true, FacePoints = true;
 		// FaceNormals (--nofacenormals): a cell face's normal the floats pasm's own unitizing turns into the compiled plane's (_NormalBefore).
 		public static bool FaceNormals = true;
+		// CellFit (--nocellfit): a cell's corners moved by float steps until pasm's arithmetic gives the compiled cell sphere, the box of
+		// its cell tree node and its volume's sphere (PasmVis.Fit); off, the corners stay where three planes meet.
+		public static bool CellFit = true;
+		// (volumes whose cells a data file gives, "#! viscell": written as they are)...
+		public static Dictionary<int, List<CellGeom>> VisCells;
+
+		// A "#! viscell" line's cell, from its word n on...
+		public static CellGeom CellOf( string[] a, int n ) {
+			CellGeom g = new CellGeom();
+			Func<string, Vec3> V = s => {
+				// ("-0" kept: the .NET Framework reads it as 0, and pasm writes a plane's normal negated)
+				float[] f = s.Split( ',' ).Select( x => x == "-0" ? -0.0f : float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+				return new Vec3( f[0], f[1], f[2] );
+			};
+			string sPart = "";
+			for( ; n < a.Length; n++ ) {
+				if( a[n] == "points" || a[n] == "edges" || a[n] == "faces" ) { sPart = a[n]; continue; }
+				if( sPart == "points" ) g.Pts.Add( V( a[n] ) );
+				else if( sPart == "edges" ) {
+					int[] e = a[n].Split( '-' ).Select( int.Parse ).ToArray();
+					g.Edges.Add( new[] { e[0], e[1], e.Length - 2, e.Length > 2 ? e[2] : 0, e.Length > 3 ? e[3] : 0 } );
+				} else if( sPart == "faces" ) {
+					string[] p = a[n].Split( ':' );
+					int[] anEdges = p[0].Split( ',' ).Select( int.Parse ).ToArray();
+					// (its corners round: each edge's end that the next edge has not yet named)
+					List<int> Ring = new List<int> { g.Edges[anEdges[0]][0], g.Edges[anEdges[0]][1] };
+					for( int nAt = Ring[1]; Ring.Count < anEdges.Length; Ring.Add( nAt ) ) {
+						int k = Array.FindIndex( anEdges, x => (g.Edges[x][0] == nAt && !Ring.Contains( g.Edges[x][1] )) || (g.Edges[x][1] == nAt && !Ring.Contains( g.Edges[x][0] )) );
+						if( k < 0 ) throw new FormatException( "#! viscell: a face's edges do not go round" );
+						nAt = g.Edges[anEdges[k]][0] == nAt ? g.Edges[anEdges[k]][1] : g.Edges[anEdges[k]][0];
+					}
+					g.Faces.Add( Ring.ToArray() ); g.FaceEdges.Add( anEdges ); g.Normals.Add( V( p[1] ) ); g.Centroids.Add( V( p[2] ) );
+				} else throw new FormatException( "#! viscell: " + a[n] );
+			}
+			return g;
+		}
+		// PortalRects (--noportalrects): the longest edge of a face that has not four corners, of which pasm made a portal, written
+		// the way the compiled portal runs (_PortalFaces' second part).
+		public static bool PortalRects = true;
 
 		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
 		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
@@ -300,8 +339,12 @@ namespace Unpasm {
 			// Vis volumes (not pasm's slop volume 0) and the portals pasm didn't make...
 			List<XbVisCell>[] aCells = new List<XbVisCell>[w.Volumes.Count];
 			List<CellGeom>[] aGeoms = new List<CellGeom>[w.Volumes.Count];
+			bool[] abAsCompiled = new bool[w.Volumes.Count];		// (the volume's cells are the compiled ones, one for one)
 			for( int v = 1; v < w.Volumes.Count; v++ ) {
 				XbVisVolume Volume = w.Volumes[v];
+				if( VisCells != null && VisCells.ContainsKey( v ) ) {
+					continue;		// (its geometry stays null through the steps below, which leave such a volume alone)
+				}
 				// (cells pasm cut in two where they crossed another volume's cell, put back together: written as two,
 				// pasm auto-portals the face between them and finds both sides in this volume.  _MergeSplitCells)
 				int nMerged;
@@ -310,11 +353,23 @@ namespace Unpasm {
 				r.CellsMerged += nMerged;
 				// (every pair as pasm tests them on load: one it refuses is moved a few thousandths, _SettleCells)...
 				aCells[v] = Cells;
+				int nMovedBefore = r.CellsMoved;
 				aGeoms[v] = _SettleCells( Cells, v, r );
+				abAsCompiled[v] = nMerged == 0 && r.CellsMoved == nMovedBefore && Cells.Count == Volume.CellCount;
 			}
 			// (the faces pasm makes its own portals of: their corners and edge order from the compiled portals, _PortalFaces)
+			HashSet<long> Held = new HashSet<long>();
 			if( PortalOrder ) {
-				_PortalFaces( w, aGeoms, r );
+				_PortalFaces( w, aGeoms, r, Held );
+			}
+			// (the corners that give pasm's spheres and cell tree boxes: _FitCells)
+			if( CellFit && w.Nodes.Count > 0 ) {
+				_FitCells( w, aGeoms, abAsCompiled, Held, r );
+			}
+			for( int v = 1; VisCells != null && v < w.Volumes.Count; v++ ) {
+				if( aGeoms[v] != null ) continue;
+				aGeoms[v] = VisCells[v]; r.CellsGiven += aGeoms[v].Count;
+				aCells[v] = aGeoms[v].Select( g => { XbVisCell c = new XbVisCell(); c.Volume = v; bool bBox; c.Sphere = PasmVis.CellSphere( g.Pts, out bBox ); return c; } ).ToList();
 			}
 			for( int v = 1; v < w.Volumes.Count; v++ ) {
 				XbVisVolume Volume = w.Volumes[v];
@@ -667,13 +722,12 @@ namespace Unpasm {
 		// v1, v2 as Max had them, ProcessNode.cpp 968).  Here each such portal is laid on the four-cornered faces of its
 		// two volumes' cells that it covers: the face's corners take the portal's floats (the cell rebuilt from its planes
 		// has them a few float steps off), its edges start at the portal's first two corners, in the portal's order...
-		static void _PortalFaces( XbWorld w, List<CellGeom>[] aGeoms, Result r ) {
+		static void _PortalFaces( XbWorld w, List<CellGeom>[] aGeoms, Result r, HashSet<long> Set ) {
 			const double EPS = 0.02;
 			int nAuto = 0, nClash = 0;
 			HashSet<XbVisPortal> Placed = new HashSet<XbVisPortal>();
 			// (first on the faces of each portal's lower volume, whose face pasm takes where both volumes' cover it; then the
 			// portals left, on the other volume's: the smaller face, which is not the whole of the lower one's)
-			HashSet<long> Set = new HashSet<long>();
 			for( int nPass = 0; nPass < 2; nPass++ ) {
 				foreach( XbVisPortal Portal in w.Portals ) {
 					if( !_IsAutoPortal( w, Portal ) || Portal.VertCount != 4 || Placed.Contains( Portal ) ) {
@@ -683,11 +737,14 @@ namespace Unpasm {
 					bool bAny = false;
 					int nLow = Math.Min( Portal.Volume[0], Portal.Volume[1] );
 					foreach( int v in Portal.Volume.Distinct() ) {
-						if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null || (v == nLow) != (nPass == 0) ) {
+						// (a volume the data file gives has its portals' corners already: only asked whether one of its faces is the portal's)
+						bool bGiven = VisCells != null && VisCells.ContainsKey( v );
+						if( v < 1 || v >= aGeoms.Length || (aGeoms[v] == null && !bGiven) || (v == nLow) != (nPass == 0) ) {
 							continue;
 						}
-						for( int c = 0; c < aGeoms[v].Count; c++ ) {
-							CellGeom g = aGeoms[v][c];
+						List<CellGeom> Geoms = bGiven ? VisCells[v] : aGeoms[v];
+						for( int c = 0; c < Geoms.Count; c++ ) {
+							CellGeom g = Geoms[c];
 							for( int f = 0; f < g.Faces.Count; f++ ) {
 								int[] anFace = g.Faces[f];
 								if( anFace.Length != 4 ) {
@@ -712,6 +769,7 @@ namespace Unpasm {
 									continue;
 								}
 								bAny = true;
+								if( bGiven ) continue;
 								long nCell = (long)v << 40 | (long)c << 20;
 								for( int i = 0; i < 4; i++ ) {
 									if( Set.Add( nCell | (uint)anFace[anAt[i]] ) ) {
@@ -743,6 +801,230 @@ namespace Unpasm {
 				}
 			}
 			r.PortalFaces = Placed.Count; r.PortalFaceClashes = nClash; r.PortalsAuto4 = nAuto;
+			// A portal pasm made of a face that has not four corners is the face's rectangle along its longest edge
+			// (CPortalData_Portal::Create: up = the edge's first point less its second, corner 0 then corner 1 along up): which
+			// way that edge runs says at which corner the portal starts.  The portals left (Comm 1's two on five-cornered faces,
+			// City 1's and City 2's on a triangle) are laid on the faces they box, and the longest edge of each is written the way
+			// the compiled portal runs.  Its floats still come out of pasm's own matrix arithmetic, a step or two off...
+			if( !PortalRects ) {
+				return;
+			}
+			foreach( XbVisPortal Portal in w.Portals ) {
+				if( !_IsAutoPortal( w, Portal ) || Portal.VertCount != 4 || Placed.Contains( Portal ) ) {
+					continue;
+				}
+				Vec3 Up = _Sub( Portal.Verts[1], Portal.Verts[0] ), Right = _Sub( Portal.Verts[3], Portal.Verts[0] );
+				double fUp = _Len( Up ), fRight = _Len( Right );
+				if( fUp < EPS || fRight < EPS ) {
+					continue;
+				}
+				bool bAny = false;
+				foreach( int v in Portal.Volume.Distinct() ) {
+					if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null ) {
+						continue;
+					}
+					for( int c = 0; c < aGeoms[v].Count; c++ ) {
+						CellGeom g = aGeoms[v][c];
+						for( int f = 0; f < g.Faces.Count; f++ ) {
+							int[] anFace = g.Faces[f];
+							if( anFace.Length == 4 || Math.Abs( Math.Abs( _Dot( g.Normals[f], Portal.Normal ) ) - 1 ) > 1e-3 ) {
+								continue;
+							}
+							// (the face's corners in the portal's plane, and their spans along up and right the portal's sides)
+							double fLoU = double.MaxValue, fHiU = double.MinValue, fLoR = double.MaxValue, fHiR = double.MinValue, fOff = 0;
+							foreach( int i in anFace ) {
+								Vec3 d = _Sub( g.Pts[i], Portal.Verts[0] );
+								double u = _Dot( d, Up ) / fUp, x = _Dot( d, Right ) / fRight;
+								fLoU = Math.Min( fLoU, u ); fHiU = Math.Max( fHiU, u ); fLoR = Math.Min( fLoR, x ); fHiR = Math.Max( fHiR, x );
+								fOff = Math.Max( fOff, Math.Abs( _Dot( d, Portal.Normal ) ) );
+							}
+							if( fOff > EPS || Math.Abs( fLoU ) > EPS || Math.Abs( fHiU - fUp ) > EPS || Math.Abs( fLoR ) > EPS || Math.Abs( fHiR - fRight ) > EPS ) {
+								continue;
+							}
+							// (GetLongestEdge: the first of the longest)
+							int nLongest = -1; double fLongest = 0;
+							foreach( int e in g.FaceEdges[f] ) {
+								double fLen = _Len( _Sub( g.Pts[g.Edges[e][0]], g.Pts[g.Edges[e][1]] ) );
+								if( fLen > fLongest ) { fLongest = fLen; nLongest = e; }
+							}
+							if( nLongest < 0 ) {
+								continue;
+							}
+							int[] anEdge = g.Edges[nLongest];
+							double fAlong = _Dot( _Sub( g.Pts[anEdge[0]], g.Pts[anEdge[1]] ), Up ) / fUp;
+							if( Math.Abs( Math.Abs( fAlong ) - fLongest ) > EPS ) {
+								continue;			// (the longest edge is not the portal's up: not this face's rectangle)
+							}
+							bAny = true;
+							if( fAlong < 0 ) {
+								if( Set.Contains( (long)v << 40 | (long)c << 20 | 1L << 19 | (uint)nLongest ) ) {
+									r.PortalFaceClashes++;		// (the first edge of a four-cornered portal face, which runs the other way)
+								} else {
+									int n = anEdge[0]; anEdge[0] = anEdge[1]; anEdge[1] = n;
+								}
+							}
+						}
+					}
+				}
+				if( bAny ) r.PortalRects++;
+			}
+		}
+
+		// The cells' corners that pasm's arithmetic turns into the compiled spheres and boxes (PasmVis.cs).  pasm computes a
+		// cell's sphere, its box in the cell tree and its volume's sphere from the corner points; rebuilt where three planes
+		// meet they are a few float steps off, and so is everything made of them.  Each cell of a volume whose cells are the
+		// compiled ones gets its target: the compiled cell sphere; the sides of its box that the cell tree tells (the node
+		// that holds the cell has the box of the cell and of the node's children: a side the children do not reach is the
+		// cell's own, the others it may not pass); and, for the cell with the volume's furthest corner, the volume's radius
+		// (its centre is the cells' centres averaged, checked first).  Corners held by a portal (Held) stay...
+		static void _FitCells( XbWorld w, List<CellGeom>[] aGeoms, bool[] abAsCompiled, HashSet<long> Held, Result r ) {
+			XbVisNode[] aNodeOf = new XbVisNode[w.Cells.Count];
+			foreach( XbVisNode n in w.Nodes ) {
+				if( n.Cell < aNodeOf.Length ) aNodeOf[n.Cell] = n;
+			}
+			for( int v = 1; v < w.Volumes.Count; v++ ) {
+				if( !abAsCompiled[v] || aGeoms[v] == null || aGeoms[v].Count == 0 ) {
+					continue;
+				}
+				XbVisVolume Volume = w.Volumes[v];
+				int nCells = aGeoms[v].Count;
+				PasmVis.Target[] aT = new PasmVis.Target[nCells];
+				bool[][] aabHeld = new bool[nCells][];
+				bool[] abFit = new bool[nCells], abNear = new bool[nCells];
+				for( int c = 0; c < nCells; c++ ) {
+					XbVisCell Cell = w.Cells[Volume.CellFirst + c];
+					PasmVis.Target t = aT[c] = new PasmVis.Target();
+					t.Sphere = Cell.Sphere;
+					XbVisNode n = aNodeOf[Volume.CellFirst + c];
+					if( n != null ) {
+						for( int a = 0; a < 3; a++ ) {
+							// (a side of the node's box the children stop short of is this cell's)
+							// (a side at zero has the sign of the last cell that reaches it, PasmVis.Box: where that is not the
+							// children's, the side is this cell's as well)
+							bool bLo = true, bHi = true;
+							foreach( int nChild in new[] { n.Child1, n.Child2 } ) {
+								if( nChild >= w.Nodes.Count ) continue;
+								if( _Axis( w.Nodes[nChild].Lo, a ) <= _Axis( n.Lo, a ) ) bLo = false;
+								if( _Axis( w.Nodes[nChild].Hi, a ) >= _Axis( n.Hi, a ) ) bHi = false;
+							}
+							if( !bLo && _Axis( n.Lo, a ) == 0 && _ZeroSide( w, aNodeOf, n, a, false, false ) != FBits.Of( _Axis( n.Lo, a ) ) ) bLo = true;
+							if( !bHi && _Axis( n.Hi, a ) == 0 && _ZeroSide( w, aNodeOf, n, a, true, false ) != FBits.Of( _Axis( n.Hi, a ) ) ) bHi = true;
+							// (and a side the rebuilt cell has within a few float steps of the node's: the cell's wall is the wall of
+							// the cell that gives the node its side, the same plane in the source; City 2's vol07 and vol12 hold the
+							// same box, and pasm files both on one side of a node only if their boxes' centres are equal)
+							Vec3 lo, hi;
+							PasmVis.Box( aGeoms[v][c].Pts, out lo, out hi );
+							t.Lo[a] = _Axis( n.Lo, a ); t.Hi[a] = _Axis( n.Hi, a );
+							t.BoundLo[a] = !bLo; t.BoundHi[a] = !bHi;
+							if( !bLo && PasmVis.Steps( _Axis( lo, a ), _Axis( n.Lo, a ) ) <= NEAR_SIDE ) { bLo = true; abNear[c] = true; }
+							if( !bHi && PasmVis.Steps( _Axis( hi, a ), _Axis( n.Hi, a ) ) <= NEAR_SIDE ) { bHi = true; abNear[c] = true; }
+							t.HasLo[a] = bLo; t.HasHi[a] = bHi;
+						}
+					}
+					aabHeld[c] = Enumerable.Range( 0, aGeoms[v][c].Pts.Count ).Select( i => Held.Contains( (long)v << 40 | (long)c << 20 | (uint)i ) ).ToArray();
+				}
+				// (the volume's sphere: with one cell it is that cell's centre and furthest corner, asked with the cell's own)
+				Vec3 VolC = PasmVis.VolCentre( Enumerable.Range( 0, nCells ).Select( c => w.Cells[Volume.CellFirst + c].Sphere ) );
+				bool bVol = _SameBits( VolC, Volume.Sphere.Pos );
+				if( bVol && nCells == 1 ) {
+					aT[0].HasVol = true; aT[0].VolC = VolC; aT[0].VolR = Volume.Sphere.Radius;
+				}
+				for( int c = 0; c < nCells; c++ ) {
+					r.CellsFit++;
+					long nBefore = PasmVis.Cost( aGeoms[v][c].Pts, aT[c] );
+					abFit[c] = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c );
+					if( !abFit[c] && abNear[c] ) {
+						// (the near sides are then not the node's: only held under them)
+						for( int a = 0; a < 3; a++ ) {
+							if( aT[c].BoundLo[a] ) aT[c].HasLo[a] = false;
+							if( aT[c].BoundHi[a] ) aT[c].HasHi[a] = false;
+						}
+						abFit[c] = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c );
+					}
+					if( !abFit[c] && aT[c].HasVol ) {
+						// (without the volume's radius then: the cell's own sphere and box at least)
+						aT[c].HasVol = false;
+						abFit[c] = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c );
+						bVol = false;
+					}
+					if( !abFit[c] ) r.CellsFitLeft++; else if( nBefore != 0 ) r.CellsFitted++;
+#if LMTOOLS
+					if( Environment.GetEnvironmentVariable( "UNPASM_CELLDIAG" ) == "1" && !abFit[c] ) Console.Error.WriteLine( "cellfit: vol{0:D2}_cell{1} left ({2} corners, {3} held, {4} steps off)", v, c, aGeoms[v][c].Pts.Count, aabHeld[c].Count( b => b ), nBefore );
+#endif
+				}
+				r.VolsFit++;
+				if( bVol && nCells > 1 ) {
+					// (the cell whose corner is furthest from the volume's centre gives the radius: where it is not the compiled
+					// one, each cell in turn, furthest first, with the others' as they are)
+					float[] afMag2 = Enumerable.Range( 0, nCells ).Select( c => PasmVis.Furthest2( aGeoms[v][c].Pts, VolC, 0 ) ).ToArray();
+					bVol = FBits.Of( PasmVis.AcuSqrt( afMag2.Max() ) ) == FBits.Of( Volume.Sphere.Radius );
+					foreach( int c in Enumerable.Range( 0, nCells ).OrderByDescending( c => afMag2[c] ).Take( 4 ) ) {
+						if( bVol || !abFit[c] ) break;
+						aT[c].HasVol = true; aT[c].VolC = VolC; aT[c].VolR = Volume.Sphere.Radius;
+						aT[c].OtherMag2 = Enumerable.Range( 0, nCells ).Where( x => x != c ).Select( x => afMag2[x] ).DefaultIfEmpty( 0 ).Max();
+						bVol = _FitCell( aGeoms[v], c, aabHeld[c], aT[c], v * 64 + c + 7919 );
+						aT[c].HasVol = false;
+					}
+				}
+				if( !bVol ) r.VolsFitLeft++;
+			}
+		}
+
+		static float _Axis( Vec3 p, int a ) { return a == 0 ? p.X : a == 1 ? p.Y : p.Z; }
+		const int NEAR_SIDE = 4;
+
+		// The bits (0 or -0) of a node's box side at zero as its children alone give it: the side of the child whose last cell
+		// reaching it comes later in the cell array (a node's box is taken over its cells in their order, the later of two equal
+		// sides kept).  A cell held by a node reaches the side where no child does; bOwn: with the node's own cell counted
+		// where the node's sign is not its children's.  _LastZero: that cell's index, -1 none...
+		static int _LastZero( XbWorld w, XbVisNode n, int a, bool bHi, out int nBits ) {
+			int nLast = -1;
+			nBits = 0;
+			foreach( int nChild in new[] { n.Child1, n.Child2 } ) {
+				if( nChild >= w.Nodes.Count ) continue;
+				XbVisNode c = w.Nodes[nChild];
+				if( _Axis( bHi ? c.Hi : c.Lo, a ) != 0 ) continue;
+				int nChildBits, nCell = _LastZero( w, c, a, bHi, out nChildBits );
+				if( nCell > nLast ) { nLast = nCell; nBits = FBits.Of( _Axis( bHi ? c.Hi : c.Lo, a ) ); }
+			}
+			int nNode = FBits.Of( _Axis( bHi ? n.Hi : n.Lo, a ) );
+			if( n.Cell < w.Cells.Count && (nLast < 0 || nBits != nNode) ) { nLast = Math.Max( nLast, n.Cell ); nBits = nNode; }
+			return nLast;
+		}
+		static int _ZeroSide( XbWorld w, XbVisNode[] aNodeOf, XbVisNode n, int a, bool bHi, bool bOwn ) {
+			int nLast = -1, nBits = 0;
+			foreach( int nChild in new[] { n.Child1, n.Child2 } ) {
+				if( nChild >= w.Nodes.Count ) continue;
+				XbVisNode c = w.Nodes[nChild];
+				if( _Axis( bHi ? c.Hi : c.Lo, a ) != 0 ) continue;
+				int nChildBits, nCell = _LastZero( w, c, a, bHi, out nChildBits );
+				if( nCell > nLast ) { nLast = nCell; nBits = FBits.Of( _Axis( bHi ? c.Hi : c.Lo, a ) ); }
+			}
+			return nBits;
+		}
+
+		// One cell's corners fitted; kept only if pasm still takes the cell with the volume's others (PasmCells.Intersect, as
+		// _SettleCells left them)...
+		static bool _FitCell( List<CellGeom> Geoms, int c, bool[] abHeld, PasmVis.Target t, int nSeed ) {
+			CellGeom g = Geoms[c];
+			List<Vec3> Was = new List<Vec3>( g.Pts );
+			bool[] abWas = (bool[])abHeld.Clone();
+			int[] anOrder = new int[g.Pts.Count];
+			if( !PasmVis.Fit( g.Pts, abHeld, t, nSeed, anOrder ) ) {
+				return false;
+			}
+			for( int x = 0; x < Geoms.Count; x++ ) {
+				if( x != c && PasmCells.Intersect( Geoms[Math.Min( x, c )], Geoms[Math.Max( x, c )] ) < 0 ) {
+					for( int i = 0; i < Was.Count; i++ ) { g.Pts[i] = Was[i]; abHeld[i] = abWas[i]; }
+					return false;
+				}
+			}
+			// (the corners in their new order: the edges and faces name them by their new places)
+			int[] anNew = new int[anOrder.Length];
+			for( int i = 0; i < anOrder.Length; i++ ) anNew[anOrder[i]] = i;
+			foreach( int[] e in g.Edges ) { e[0] = anNew[e[0]]; e[1] = anNew[e[1]]; }
+			foreach( int[] f in g.Faces ) for( int i = 0; i < f.Length; i++ ) f[i] = anNew[f[i]];
+			return true;
 		}
 
 		// ApeVisPortal_t (124 bytes)...

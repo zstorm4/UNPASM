@@ -148,7 +148,12 @@ namespace Unpasm {
 				case "listtris":	return ListTris.Run( asArgs );
 				case "wldkeys":	return WorldKeys.Run( asArgs );
 				case "parents":	return ParentFinder.Run( asArgs );
+				case "vertkinds":	return VertKinds.Run( asArgs );
+				case "volkeys":	return VolKeys.Run( asArgs );
+				case "volfile":	return VolKeys.VolFile( asArgs );
 				case "clipcheck":	return ClipCheck.Run( asArgs );
+				case "clipattr":	return ClipAttr.Run( asArgs );
+				case "clipalpha":	return ClipAlpha.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -4746,6 +4751,8 @@ namespace Unpasm {
 			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
 			if( Wanted.Remove( "--nofacenormals" ) ) DecompileWorld.FaceNormals = false;	// (a cell face's normal the compiled plane's as it is: pasm unitizes it once more)
 			if( Wanted.Remove( "--nofacepoints" ) ) DecompileWorld.FacePoints = false;		// (a cell face's point the average of its rebuilt corners, not the compiled plane's)
+			if( Wanted.Remove( "--nocellfit" ) ) DecompileWorld.CellFit = false;			// (a cell's corners where three planes meet, not moved to give pasm's spheres and boxes)
+			if( Wanted.Remove( "--noportalrects" ) ) DecompileWorld.PortalRects = false;	// (the longest edge of a face pasm boxes into a portal as unpasm's own order has it)
 			using( Mst Master = new Mst( asArgs[1] ) ) {
 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) ) ) {
@@ -4798,10 +4805,10 @@ namespace Unpasm {
 							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
 							var Say = new System.Text.StringBuilder();
 							int nOwn; ApeFile fDes = ApeFile.Read( File.ReadAllBytes( sDes ) );
-							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn );
+							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 							Func<List<string>, int> KeysOf = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
 							if( nOwn > 0 ) {
-								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn );
+								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
 								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
 								if( nFront > nEnd ) Rec.Walk = Front;
@@ -4810,7 +4817,7 @@ namespace Unpasm {
 							// agree better without it, Journey 2's "startstop")
 							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK-- ) {
 								if( !Rec.Walk[nK].StartsWith( "#! walk kind " ) || !Rec.Walk[nK + 1].StartsWith( "#! walk tris " ) ) continue;
-								if( Rec.Walk[nK + 1].Split( ' ' ).Skip( 3 ).Any( x => x[0] != 'N' ) ) continue;
+								if( !WalkMaker.BareKinds.Contains( Rec.Walk.Take( nK ).Count( x => x.StartsWith( "#! walk kind " ) ) ) ) continue;
 								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
 								if( KeysOf( Less ) > KeysOf( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
 							}
@@ -4930,7 +4937,8 @@ namespace Unpasm {
 						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
 							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
-							DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "" );
+							(DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1}{2})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "", r.PortalRects > 0 ? ", " + r.PortalRects + " more on the faces they box" : "" ) : "")
+								+ (r.CellsFit > 0 ? string.Format( "; cell corners: {0} of {1} cells give pasm's sphere and box ({2} after their corners were moved), {3} of {4} volumes' spheres", r.CellsFit - r.CellsFitLeft, r.CellsFit, r.CellsFitted, r.VolsFit - r.VolsFitLeft, r.VolsFit ) : "") + (r.CellsGiven > 0 ? string.Format( "; {0} cells as the data file has them", r.CellsGiven ) : "") );
 						nWritten++;
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

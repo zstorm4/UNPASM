@@ -144,9 +144,10 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// (a true square root here, not rsqrtss: its eleven bits would leave straight edges bent)
 		static bool _Straight( Vec3 a, Vec3 b, Vec3 c, float fTol ) {
 			Vec3 u = _Sub( b, a ), v = _Sub( c, b ); float m = _Dot( u, u ), n = _Dot( v, v ); if( m <= 0.0001f || n <= 0.0001f ) return false;
-			float s = (float)(1.0 / Math.Sqrt( m )), t = (float)(1.0 / Math.Sqrt( n ));		// (a true square root here, not rsqrtss: its eleven bits would leave straight edges bent) u = new Vec3( u.X * s, u.Y * s, u.Z * s ); v = new Vec3( v.X * t, v.Y * t, v.Z * t );
+			float s = (float)(1.0 / Math.Sqrt( m )), t = (float)(1.0 / Math.Sqrt( n )); u = new Vec3( u.X * s, u.Y * s, u.Z * s ); v = new Vec3( v.X * t, v.Y * t, v.Z * t );
 			return (double)v.X * u.X + (double)v.Y * u.Y + (double)v.Z * u.Z > fTol;
 		}
 		bool _Removable( int v, Vec3 p, List<int> Vols ) {

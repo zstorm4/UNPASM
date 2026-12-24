@@ -183,9 +183,9 @@ namespace Unpasm {
 						r.Ape.DropFlatMaterials();
 						// (and, only where the data file says so ("#! kinds" [direct]), the materials as pasm's one kong segment had them,
 						// last of all: KindOrder.cs.  The budget stays the one of the source before it: the same triangles in another order)...
-						if( Rec != null && Rec.Kinds ) {
+						if( Rec != null && (Rec.Kinds || Rec.ListCorners || Rec.ListOrder.Count > 0) ) {
 							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
-							foreach( string sKinds in KindOrder.Step( r.Ape, w, Rec.KindsDirect ) ) r.Warnings.Insert( 0, sKinds );
+							foreach( string sKinds in KindOrder.Step( r.Ape, w, Rec.Kinds, Rec.KindsDirect, Rec.ListCorners, Rec.ListOrder ) ) r.Warnings.Insert( 0, sKinds );
 						}
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's

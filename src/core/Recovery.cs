@@ -165,6 +165,8 @@ namespace Unpasm {
 		// ("#! kinds" / "#! kinds direct": the materials merged world-wide in the one order the compiled volumes agree on, and with
 		// direct the lists pasm does not strip put in their compiled order: KindOrder.Step; opt-in, the last edit made)...
 		public bool Kinds, KindsDirect;
+		public bool ListCorners;				// ("#! listcorners": KindOrder.Corners)
+		public List<string> ListOrder;			// ("#! listorder": the source orders of single compiled lists: KindOrder.PutLists)
 		// ("#! backs <segment> <material> <t>[.<r>],...": a two-sided material's backs written out as one-sided triangles of its own, after
 		// its fronts, in the order given, each front t's (v1, v0, v2) turned r corners on; LmData.WriteBacks; opt-in, worker 4 12/08)...
 		public List<string> Backs = new List<string>();
@@ -283,6 +285,8 @@ namespace Unpasm {
 			R.U1Tag = asLines.Any( x => x.Trim() == "#! u1tag" );
 			R.KindsDirect = asLines.Any( x => x.Trim() == "#! kinds direct" );
 			R.Kinds = R.KindsDirect || asLines.Any( x => x.Trim() == "#! kinds" );
+			R.ListCorners = asLines.Any( x => x.Trim() == "#! listcorners" );
+			R.ListOrder = asLines.Where( x => x.StartsWith( "#! listorder " ) ).Select( x => x.Substring( 13 ).Trim() ).ToList();
 			R.Backs = asLines.Where( x => x.StartsWith( "#! backs " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Uncut = asLines.Any( x => x.Trim() == "#! uncut" || x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
 			R.UncutTopo = asLines.Any( x => x.Trim() == "#! uncut topo" );

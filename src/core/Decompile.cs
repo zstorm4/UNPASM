@@ -3383,7 +3383,7 @@ namespace Unpasm {
 
 		// (an order of a list against the collision data: each face's collision triangle in turn, its first corner, and the order
 		// within each packet; as mesh-a3-mtlnear's _CollOrderOk...)
-		static bool _SegCollOrderOk( XbMesh Mesh, XbCluster Cl, List<int[]> N ) {
+		public static bool _SegCollOrderOk( XbMesh Mesh, XbCluster Cl, List<int[]> N ) {
 			_CollFaces C = _CollOf( Mesh, Cl );
 			int nStamp = ++C.Stamp;
 			foreach( int[] f in N ) {
@@ -4530,7 +4530,7 @@ namespace Unpasm {
 			return P;
 		}
 		// (do an order's strips and list come out index for index, its faces in their collision packets' order)
-		static bool _ListRight( XbMesh Mesh, XbCluster Cluster, List<int[]> P, List<int[]> VBTris ) {
+		public static bool _ListRight( XbMesh Mesh, XbCluster Cluster, List<int[]> P, List<int[]> VBTris ) {
 			if( !_SegCollOrderOk( Mesh, Cluster, P ) ) return false;
 			ushort[] anIB = Mesh.IBs[Cluster.IB];
 			List<int[]> T = Cluster.Strips.Select( st => Enumerable.Range( st.Start, st.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList();

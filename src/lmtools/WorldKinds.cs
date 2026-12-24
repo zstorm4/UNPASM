@@ -85,6 +85,13 @@ namespace Unpasm {
 			int nNo = Array.IndexOf( asArgs, "-novols" );
 			HashSet<int> No = nNo > 0 ? new HashSet<int>( asArgs[nNo + 1].Split( new[] { ',' }, StringSplitOptions.RemoveEmptyEntries ).Select( int.Parse ) ) : null;
 			if( nNo > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nNo && i != nNo + 1 ).ToArray();
+			// (-lines <file>: with -search, a recovered world left as it is and its lists put right written as "#! listorder" lines, <world>\t<line>; -lists <key,...>: these alone)
+			int nLines = Array.IndexOf( asArgs, "-lines" ); string sLines = nLines > 0 ? asArgs[nLines + 1] : null;
+			if( nLines > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nLines && i != nLines + 1 ).ToArray();
+			int nLists = Array.IndexOf( asArgs, "-lists" ); HashSet<string> OnlyLists = nLists > 0 ? new HashSet<string>( asArgs[nLists + 1].Split( ',' ) ) : null;
+			if( nLists > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nLists && i != nLists + 1 ).ToArray();
+			KindOrder.AskBoth = asArgs.Contains( "-both" ); asArgs = asArgs.Where( x => x != "-both" ).ToArray();
+			bool bNoCharts = asArgs.Contains( "-nocharts" ); asArgs = asArgs.Where( x => x != "-nocharts" ).ToArray();
 			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x != "-v" ), StringComparer.OrdinalIgnoreCase );
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
@@ -94,6 +101,10 @@ namespace Unpasm {
 					ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) );
 					if( Tsv != null ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base ) ); Tsv.Flush(); continue; }
 					if( bCast ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Forecast( f, w ) ); continue; }
+					if( sLines != null ) {
+						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No, bNoCharts ? null : LightPack.Scorer( f, Path.ChangeExtension( sFile, ".aid" ), M, w ), 12, L => File.AppendAllLines( sLines, L.Select( x => e.Base.ToLowerInvariant() + "\t" + x ) ), OnlyLists ) );
+						continue;
+					}
 					if( sOut != null ) {
 						if( bDirect ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Direct( f, w ) );
 						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w ) );

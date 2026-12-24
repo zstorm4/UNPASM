@@ -41,7 +41,7 @@ namespace Unpasm {
 			World x = new World { F = f, W = w, M = M, Lists = KindOrder.Lists( f, w ), T = LightPack.Triangles( f ) };
 			double fMB; if( !LightPack._Budget( sAid, out fMB ) ) return null;
 			x.Lumel = LightPack.SampleSize( x.T, fMB );
-			foreach( var L in x.Lists ) for( int k = 0; k < L.In.Count; k++ ) x.Of[Tuple.Create( f.Segments.IndexOf( L.Src[k].Sg ), L.Src[k].Idx, L.From[k], L.Back[k] )] = Tuple.Create( L, k );
+			foreach( var L in x.Lists ) for( int k = 0; k < L.In.Count; k++ ) x.Of[Tuple.Create( f.Segments.IndexOf( L.FromM[k].Sg ), L.FromM[k].Idx, L.From[k], L.Back[k] )] = Tuple.Create( L, k );
 			return x;
 		}
 

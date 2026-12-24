@@ -285,10 +285,12 @@ namespace Unpasm {
 		}
 
 		// The data file's "#! kinds" [direct]...
-		public static List<string> Step( ApeFile f, XbWorld w, bool bDirect ) {
+		public static List<string> Step( ApeFile f, XbWorld w, bool bKinds, bool bDirect, bool bCorners, List<string> ListOrder ) {
 			var Out = new List<string>();
 			if( bDirect ) Out.Add( Direct( f, w ) );
-			Out.Add( Apply( f, w ) );
+			if( bCorners ) Out.Add( Corners( f, w ) );
+			if( ListOrder != null && ListOrder.Count > 0 ) Out.Add( PutLists( f, w, ListOrder ) );
+			if( bKinds ) Out.Add( Apply( f, w ) );
 			return Out;
 		}
 
@@ -388,7 +390,7 @@ namespace Unpasm {
 
 		// A compiled list and what the source gives pasm for it: the source's triangles in their order and corners, as the list's
 		// own vertices (a two-sided material's backs after its fronts, corners v1, v0, v2)...
-		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> Src = new List<Mat>(); public List<bool> Back = new List<bool>(); }
+		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> FromM = new List<Mat>(); public List<bool> Back = new List<bool>(); }
 
 		public static List<ListIn> Lists( ApeFile f, XbWorld w ) {
 			var Out = new List<ListIn>();
@@ -414,7 +416,7 @@ namespace Unpasm {
 						int nAt = 0;
 						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + _Off( x.Pos, v[k].Pos ); } ); } ).First();
 						h[nAt].Item1.In.Add( _Turned( h[nAt], v ) );
-						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.Src.Add( a ); h[nAt].Item1.Back.Add( nPass == 1 );
+						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.FromM.Add( a ); h[nAt].Item1.Back.Add( nPass == 1 );
 						h.RemoveAt( nAt );
 					}
 				}
@@ -467,7 +469,7 @@ namespace Unpasm {
 				if( !bWhole ) nShort++;
 				if( bDraw ) nDraw++;
 				if( bDraw && bFirst ) nBoth++;
-				if( Tsv != null ) Tsv.WriteLine( "{0}\t{1}\t{2}.{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}", sWorld, L.M.Vol, L.M.Compiled, L.Mesh.Materials[L.M.Compiled].Clusters.IndexOf( L.C ), L.M.Tex, L.Want.Count, L.In.Count, bDraw ? 1 : 0, bFirst ? 1 : 0, L.M.M.Layers[0].TwoSided != 0 ? 1 : 0, L.C.StripCount );
+				if( Tsv != null ) Tsv.WriteLine( "{0}\t{1}\t{2}.{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}\t{11}\t{12}", sWorld, L.M.Vol, L.M.Compiled, L.Mesh.Materials[L.M.Compiled].Clusters.IndexOf( L.C ), L.M.Tex, L.Want.Count, L.In.Count, bDraw ? 1 : 0, bFirst ? 1 : 0, L.M.M.Layers[0].TwoSided != 0 ? 1 : 0, L.C.StripCount, bWhole && Decompile._SegCollOrderOk( L.Mesh, L.C, L.In ) ? 1 : 0, bWhole && Right( L, L.In ) ? 1 : 0 );
 			}
 			return string.Format( "{0} lists: {1} drawn as retail's, {2} of them with the vertices in retail's order; {3} with other triangles", nAll, nDraw, nBoth, nShort );
 		}
@@ -595,6 +597,78 @@ namespace Unpasm {
 			return string.Format( "lists pasm does not strip: {0}, {1} in retail's order already, {2} put in it ({3} triangles were their backs; {4} materials two-sided again), {5} left", nLists, nRight, nPut, nTurned, nFolded, nLeft );
 		}
 
+		// A compiled list's order in the source, as a data file keeps it: "#! listorder <volume>.<compiled material>.<cluster> <refs>", the
+		// compiled list's triangles (its list and then its strips, as XbMesh.Triangles has them) in the source's order: n, a-b a run of them up or down,
+		// n.r from its corner r.  Several lines of one list follow on each other.  No value of the master is in it...
+		static int _VolOf( ApeSegment sg ) { int n; return sg.Name.StartsWith( "vol" ) && int.TryParse( sg.Name.Substring( 3 ).Split( '_' )[0], out n ) ? n : -1; }
+		static string _ListKey( ListIn L ) { return _VolOf( L.M.Sg ) + "." + L.M.Compiled + "." + L.Mesh.Materials[L.M.Compiled].Clusters.IndexOf( L.C ); }
+		public static List<string> OrderLine( ListIn L, List<int[]> P ) {
+			var By = new Dictionary<string, Queue<int>>();
+			for( int k = 0; k < L.Want.Count; k++ ) { string q = Decompile._RotKey( L.Want[k][0], L.Want[k][1], L.Want[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
+			var Refs = P.Select( t => { int k = By[Decompile._RotKey( t[0], t[1], t[2] )].Dequeue(); return new[] { k, Array.IndexOf( L.Want[k], t[0] ) }; } ).ToList();
+			var Out = new List<string>(); var sb = new System.Text.StringBuilder();
+			for( int i = 0; i < Refs.Count; ) {
+				int j = i, nStep = 0; string s;
+				if( Refs[i][1] == 0 && i + 1 < Refs.Count ) {
+					nStep = Refs[i + 1][0] - Refs[i][0];
+					if( nStep == 1 || nStep == -1 ) while( j + 1 < Refs.Count && Refs[j + 1][1] == 0 && Refs[j + 1][0] == Refs[j][0] + nStep ) j++;
+				}
+				if( j > i ) s = Refs[i][0] + "-" + Refs[j][0]; else s = Refs[i][0] + (Refs[i][1] > 0 ? "." + Refs[i][1] : "");
+				if( sb.Length + s.Length > 4000 ) { Out.Add( "#! listorder " + _ListKey( L ) + sb ); sb.Clear(); }
+				sb.Append( ' ' ).Append( s );
+				i = j + 1;
+			}
+			Out.Add( "#! listorder " + _ListKey( L ) + sb );
+			return Out;
+		}
+		// The list's faces in the order P (its own vertices, any first corner) put in the places its triangles have in the source.  False:
+		// not the list's faces, or they lie in two of the source's materials...
+		static bool _PutList( ListIn L, List<int[]> P ) {
+			if( P.Count != L.In.Count || L.In.Count != L.Want.Count || L.FromM.Any( a => a != L.FromM[0] ) ) return false;
+			ApeMaterial m = L.FromM[0].M; ApeSegment sg = L.FromM[0].Sg;
+			var By = new Dictionary<string, Queue<int>>();
+			for( int k = 0; k < L.In.Count; k++ ) { string q = Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
+			int[] Slots = L.From.OrderBy( x => x ).ToArray(); var Put = new List<Tuple<int, uint[]>>(); var In = new List<int[]>();
+			for( int k = 0; k < P.Count; k++ ) {
+				Queue<int> h;
+				if( !By.TryGetValue( Decompile._RotKey( P[k][0], P[k][1], P[k][2] ), out h ) || h.Count == 0 ) return false;
+				int nIn = h.Dequeue(), nSrc = L.From[nIn]; uint[] i = new uint[3];
+				for( int c = 0; c < 3; c++ ) i[c] = sg.Indices[(int)m.FirstIndex + nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];		// (vertex numbers: exact)
+				Put.Add( Tuple.Create( Slots[k], i ) ); In.Add( (int[])P[k].Clone() );
+			}
+			foreach( var x in Put ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)m.FirstIndex + x.Item1 * 3 + c] = x.Item2[c];
+			L.In = In; L.From = Slots.ToList();
+			return true;
+		}
+		public static string PutLists( ApeFile f, XbWorld w, List<string> Lines ) {
+			var Want = new Dictionary<string, List<string>>();
+			foreach( string s in Lines ) {
+				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> h;
+				if( a.Length < 2 ) continue;
+				if( !Want.TryGetValue( a[0], out h ) ) Want[a[0]] = h = new List<string>();
+				h.AddRange( a.Skip( 1 ) );
+			}
+			int nAsked = Want.Count, nPut = 0, nDraw = 0; var Bad = new List<string>();
+			foreach( ListIn L in Lists( f, w ) ) {
+				string sKey = _ListKey( L ); List<string> h;
+				if( !Want.TryGetValue( sKey, out h ) ) continue;
+				Want.Remove( sKey );
+				var P = new List<int[]>(); var Used = new HashSet<int>(); bool bOk = true;
+				Action<int, int> Add = ( n, r ) => { if( n < 0 || n >= L.Want.Count || r < 0 || r > 2 || !Used.Add( n ) ) { bOk = false; return; } int[] t = L.Want[n]; P.Add( new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] } ); };
+				foreach( string s in h ) {
+					int nDash = s.IndexOf( '-' ), nDot = s.IndexOf( '.' );
+					if( nDash > 0 ) { int a = int.Parse( s.Substring( 0, nDash ) ), b = int.Parse( s.Substring( nDash + 1 ) ); for( int n = a; bOk; n += a < b ? 1 : -1 ) { Add( n, 0 ); if( n == b ) break; } }
+					else if( nDot > 0 ) Add( int.Parse( s.Substring( 0, nDot ) ), int.Parse( s.Substring( nDot + 1 ) ) );
+					else Add( int.Parse( s ), 0 );
+				}
+				if( !bOk || !_PutList( L, P ) ) { Bad.Add( sKey ); continue; }
+				nPut++;
+				if( L.Want.Count >= 12 && StripOrder.DrawsAs( P, L.Want.Take( L.C.ListTriCount ).ToList(), L.Want.Skip( L.C.ListTriCount ).ToList() ) ) nDraw++;
+			}
+			Bad.AddRange( Want.Keys );
+			return string.Format( "saved list orders: {0}, {1} put back ({2} the stripper draws as compiled){3}", nAsked, nPut, nDraw, Bad.Count > 0 ? ", NOT right for the source: " + string.Join( " ", Bad ) : "" );
+		}
+
 		// The stripped lists the source's order does not give: an order that gives the compiled strips' indices, the vertices' numbers and
 		// the collision data's order, by the object meshes' search (StripOrder / StripInvert), put in the places the list's triangles have
 		// now.  nMax: no list over so many triangles...
@@ -629,23 +703,91 @@ namespace Unpasm {
 			return Cur;
 		}
 
-		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols, Func<int, int> Score = null, int nTries = 12 ) {
-			int nWrong = 0, nPut = 0, nFull = 0, nBig = 0, nLeft = 0, nGain = 0;
-			foreach( var g in Lists( f, w ).GroupBy( l => l.M ) ) {
-				ApeMaterial m = g.Key.M; ApeSegment sg = g.Key.Sg; int nVolume;
-				if( !sg.Name.StartsWith( "vol" ) || !int.TryParse( sg.Name.Substring( 3 ).Split( '_' )[0], out nVolume ) ) continue;		// (the volume's number, as lmpack has it: a world mesh's own is another where a volume has none)
-				if( m.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( nVolume )) ) continue;
-				uint[] Old = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray();		// (both lists' From count in it: their places are apart)
-				foreach( ListIn L in g ) {
-					if( L.Want.Count < 12 || L.In.Count != L.Want.Count || L.From.Count != L.Want.Count ) continue;
-					XbMesh Mesh = L.Mesh; XbCluster C = L.C;
-					if( C.Strips.Count == 0 ) continue;		// (never stripped in retail: a two-sided material whose cut pieces Direct could not fold)
-					List<int[]> ListFaces = L.Want.Take( C.ListTriCount ).ToList(), StripFaces = L.Want.Skip( C.ListTriCount ).ToList();
-					if( StripOrder.DrawsAs( L.In, ListFaces, StripFaces ) ) continue;
-					nWrong++;
-					if( L.From.Max() * 3 + 2 >= Old.Length ) { nLeft++; continue; }		// (a list drawn from two of the source's materials: Factory 14.2)
-					if( L.Want.Count > nMax ) { nBig++; continue; }
-					ushort[] anIB = Mesh.IBs[C.IB];
+		// Whether an order gives all the compiled list shows: the strips index for index and the list, the vertices' numbers as first
+		// used, and the collision data's packets and first corners...
+		static int _LoOf( ListIn L ) {		// (the first vertex the list brought into its buffer)
+			int nLo = 0, nOwn = L.Want.Max( t => t.Max() );
+			foreach( XbMaterial m in L.Mesh.Materials ) foreach( XbCluster c in m.Clusters ) {
+				if( c == L.C || c.VB != L.C.VB ) continue;
+				int nTop = L.Mesh.Triangles( c ).Max( t => t.Max() );
+				if( nTop < nOwn && nTop + 1 > nLo ) nLo = nTop + 1;
+			}
+			return nLo;
+		}
+		static bool _FirstUses( List<int[]> P, int nLo ) {
+			int nLast = -1; var Seen = new HashSet<int>();
+			foreach( int[] t in P ) foreach( int i in t ) if( i >= nLo && Seen.Add( i ) ) { if( i < nLast ) return false; nLast = i; }
+			return true;
+		}
+		public static bool Right( ListIn L, List<int[]> P ) {
+			if( P.Count != L.Want.Count || !_FirstUses( P, _LoOf( L ) ) ) return false;
+			if( L.Want.Count >= 12 && L.M.M.Layers[0].TwoSided == 0 ) return Decompile._ListRight( L.Mesh, L.C, P, L.Want );
+			return P.Zip( L.Want, ( a, b ) => a.SequenceEqual( b ) ).All( x => x ) && Decompile._SegCollOrderOk( L.Mesh, L.C, P );
+		}
+
+		// The order with each face from the corner its collision triangle starts at, which is the source's own...
+		static List<int[]> _Corners( ListIn L, List<int[]> P ) {
+			Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( L.Mesh, L.C.VB ); var Next = new Dictionary<string, int>();
+			return P.Select( t => {
+				string k = Decompile._RotKey( t[0], t[1], t[2] ); List<XbCollTri> h; int n;
+				if( !ByFace.TryGetValue( k, out h ) ) return (int[])t.Clone();
+				Next.TryGetValue( k, out n ); Next[k] = n + 1;
+				int r = Array.IndexOf( t, h[Math.Min( n, h.Count - 1 )].Idx[0] );
+				return new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] };
+			} ).ToList();
+		}
+
+		// "#! listcorners": every list of 12 triangles or more that the collision data's first corners alone put right (an order found by the charts
+		// or the strips alone left them: they show in the vertices' numbers and the collision data)...
+		public static string Corners( ApeFile f, XbWorld w ) {
+			int nLists = 0, nRight = 0, nPut = 0;
+			foreach( ListIn L in Lists( f, w ) ) {
+				if( L.M.M.Layers[0].TwoSided != 0 || L.Want.Count < 12 || L.In.Count != L.Want.Count ) continue;
+				nLists++;
+				if( Right( L, L.In ) ) { nRight++; continue; }
+				List<int[]> P = _Corners( L, L.In );
+				if( Right( L, P ) && _PutList( L, P ) ) nPut++;
+			}
+			return string.Format( "lists for the stripper: {0}, {1} right already, {2} right with the collision data's first corners, {3} left", nLists, nRight, nPut, nLists - nRight - nPut );
+		}
+		// (a list with no strips whose faces are mostly there from behind too: a two-sided material's, cut at the cells, which pasm never stripped)
+		public static bool AskBoth;		// (-both: those searched too)
+		static bool _BothSides( ListIn L, HashSet<string> All ) {
+			Func<int, string> P = i => _P( L.Mesh.GetVertex( L.C.VB, i ).Pos );
+			Func<string, string, string, string> K = ( a, b, c ) => { string[] s = { a, b, c }; int k = 0; for( int i = 1; i < 3; i++ ) if( string.CompareOrdinal( s[i], s[k] ) < 0 ) k = i; return s[k] + "|" + s[(k + 1) % 3] + "|" + s[(k + 2) % 3]; };
+			return L.C.Strips.Count == 0 && L.Want.Count( t => All.Contains( K( P( t[1] ), P( t[0] ), P( t[2] ) ) ) ) * 2 > L.Want.Count;
+		}
+		static HashSet<string> _FacesOf( ListIn L ) {
+			return new HashSet<string>( L.Mesh.Materials[L.M.Compiled].Clusters.SelectMany( c => L.Mesh.Triangles( c ).Select( t => _Wound( L.Mesh.GetVertex( c.VB, t[0] ).Pos, L.Mesh.GetVertex( c.VB, t[1] ).Pos, L.Mesh.GetVertex( c.VB, t[2] ).Pos ) ) ) );
+		}
+
+		// (Lines: each list put right, as "#! listorder" lines; Only: these lists alone)
+		public static string Search( ApeFile f, XbWorld w, int nMax, HashSet<int> NotVols, Func<int, int> Score = null, int nTries = 12, Action<List<string>> Lines = null, HashSet<string> Only = null ) {
+			int nWrong = 0, nPut = 0, nTwo = 0, nBig = 0, nLeft = 0, nGain = 0;
+			foreach( ListIn L in Lists( f, w ) ) {
+				int nVolume = _VolOf( L.M.Sg );		// (the volume's number, as lmpack has it: a world mesh's own is another where a volume has none)
+				if( nVolume < 0 || L.M.M.Layers[0].TwoSided != 0 || (NotVols != null && NotVols.Contains( nVolume )) || (Only != null && !Only.Contains( _ListKey( L ) )) ) continue;
+				if( L.Want.Count < 12 || L.In.Count != L.Want.Count ) continue;
+				XbMesh Mesh = L.Mesh; XbCluster C = L.C;
+				if( Right( L, L.In ) ) continue;		// (never stripped in retail: a two-sided material whose cut pieces Direct could not fold)
+				List<int[]> ListFaces = L.Want.Take( C.ListTriCount ).ToList(), StripFaces = L.Want.Skip( C.ListTriCount ).ToList();
+				if( _BothSides( L, _FacesOf( L ) ) ) { nTwo++; if( !AskBoth ) continue; }
+				nWrong++;
+				if( L.FromM.Any( a => a != L.FromM[0] ) ) { nLeft++; if( s_bSay ) Console.WriteLine( "  {0} {1}: {2} triangles: of two of the source's materials", _ListKey( L ), L.M.Tex, L.Want.Count ); continue; }
+				if( L.Want.Count > nMax ) { nBig++; continue; }
+				ushort[] anIB = Mesh.IBs[C.IB];
+				Func<Func<int[], int[]>> MakeChain = () => {
+					Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( Mesh, C.VB ); var Next = new Dictionary<string, int>();
+					return t => {
+						string k = Decompile._RotKey( t[0], t[1], t[2] ); List<XbCollTri> h; int n;
+						if( !ByFace.TryGetValue( k, out h ) ) return null;
+						Next.TryGetValue( k, out n );
+						if( n >= h.Count ) return null;
+						Next[k] = n + 1;
+						return new[] { (h[n].Tree << 24) | (h[n].Node << 8) | h[n].Packet, h[n].Order, h[n].Idx[0] };
+					};
+				};
+				Action Set = () => {
 					StripOrder.TargetStrips = C.Strips.Select( st => Enumerable.Range( st.Start, st.TriCount + 2 ).Select( n => (int)anIB[n] ).ToArray() ).ToList();
 					int nTop = L.Want.Max( t => t.Max() ), nLo = -1;
 					foreach( XbMaterial m2 in Mesh.Materials ) foreach( XbCluster c2 in m2.Clusters ) {
@@ -655,54 +797,42 @@ namespace Unpasm {
 					}
 					StripOrder.LoOverride = Decompile.InvertLo ? nLo : -1;
 					StripOrder.UseInvert = Decompile.Invert;
-					StripOrder.FirstUseWanted = true;
+					StripOrder.FirstUseWanted = true; StripOrder.SiblingInfo = null; StripInvert.Sibs = null;
 					StripInvert.QuickSum = null; StripInvert.QuickExtraAt = -1; StripInvert.Specs = null;
 					StripInvert.PosOf = v => v >= 0 && v < Mesh.VBs[C.VB].VtxCount ? (Vec3?)Decompile._VPos( Mesh, C.VB, v ) : null;
 					StripInvert.FirstUseStart = () => Decompile._FirstUseBest( Mesh, C );
-					Func<Func<int[], int[]>> MakeChain = () => {
-						Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( Mesh, C.VB ); var Next = new Dictionary<string, int>();
-						return t => {
-							string k = Decompile._RotKey( t[0], t[1], t[2] ); List<XbCollTri> h; int n;
-							if( !ByFace.TryGetValue( k, out h ) ) return null;
-							Next.TryGetValue( k, out n );
-							if( n >= h.Count ) return null;
-							Next[k] = n + 1;
-							return new[] { (h[n].Tree << 24) | (h[n].Node << 8) | h[n].Packet, h[n].Order, h[n].Idx[0] };
-						};
-					};
-					// (several source orders strip alike, and the lightmap's charts follow the source's order: the answer is kept where no chart of the
-					// volume moves from its place in retail, else the next one is asked for)
-					bool bDone = false, bFull = false; uint[] Was = sg.Indices.GetRange( (int)m.FirstIndex, (int)m.NumIndices ).ToArray(); int nBase = Score == null ? 0 : Score( nVolume );
-					for( int nTry = 0; nTry < (Score == null ? 1 : nTries) && !bDone; nTry++ ) {
-						List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, Math.Max( 100, Math.Min( 1500, 40000 / L.Want.Count ) ), L.Want.Count * 7919 + C.ListStart + nTry * 104729, null, Mesh.CollTris.Count > 0 ? MakeChain : null, null );
-						bFull = P != null && StripOrder.Perfect( P ) && StripOrder.IndicesRight( P );
-						if( s_bSay ) Console.WriteLine( "  {0}.{1} {2}: {3} triangles: {4}", g.Key.Vol, g.Key.Compiled, g.Key.Tex, L.Want.Count, P == null ? "left" : bFull ? "found" : "found, vertices in another order" );
-						if( P == null ) break;
-						if( Score != null ) P = _Toward( P, L.In, x => StripOrder.Perfect( x ) && (!bFull || StripOrder.IndicesRight( x )) );
-						// (each face back to the source triangle on its corners; the list's places in the source, filled in P's order)
-						var By = new Dictionary<string, Queue<int>>();
-						for( int k = 0; k < L.In.Count; k++ ) { string q = Decompile._RotKey( L.In[k][0], L.In[k][1], L.In[k][2] ); Queue<int> h; if( !By.TryGetValue( q, out h ) ) By[q] = h = new Queue<int>(); h.Enqueue( k ); }
-						int[] Slots = L.From.OrderBy( x => x ).ToArray(); var Put = new List<Tuple<int, uint[]>>(); bool bOk = true;
-						for( int k = 0; k < P.Count && bOk; k++ ) {
-							Queue<int> h;
-							if( !By.TryGetValue( Decompile._RotKey( P[k][0], P[k][1], P[k][2] ), out h ) || h.Count == 0 ) { bOk = false; break; }
-							int nIn = h.Dequeue(), nSrc = L.From[nIn]; uint[] i = new uint[3];
-							for( int c = 0; c < 3; c++ ) i[c] = Old[nSrc * 3 + Array.IndexOf( L.In[nIn], P[k][c] )];		// (vertex numbers: exact)
-							Put.Add( Tuple.Create( Slots[k], i ) );
-						}
-						if( !bOk ) break;
-						foreach( var x in Put ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)m.FirstIndex + x.Item1 * 3 + c] = x.Item2[c];
-						int nNow = Score == null ? 0 : Score( nVolume );
-						if( s_bSay && Score != null ) Console.WriteLine( "      answer {0}: {1} triangles at retail's texels, {2} before", nTry, nNow, nBase );
-						if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; break; }
-						for( int k = 0; k < Was.Length; k++ ) sg.Indices[(int)m.FirstIndex + k] = Was[k];
-					}
-					StripOrder.TargetStrips = null; StripOrder.LoOverride = -1;
-					if( !bDone ) { nLeft++; continue; }
-					nPut++; if( bFull ) nFull++;
+				};
+				int nBudget = Math.Max( 100, Math.Min( 1500, 40000 / L.Want.Count ) ), nSeed = L.Want.Count * 7919 + C.ListStart;
+				bool bDrew = StripOrder.DrawsAs( L.In, ListFaces, StripFaces );
+				if( s_bSay ) Console.WriteLine( "  {0} {1}: {2} triangles, {3} in the list, {4} strips: {5}", _ListKey( L ), L.M.Tex, L.Want.Count, C.ListTriCount, C.Strips.Count, !bDrew ? "drawn otherwise" : "drawn as retail's; " + (_FirstUses( L.In, _LoOf( L ) ) ? "first uses right" : "first uses wrong") + (Decompile._SegCollOrderOk( Mesh, C, L.In ) ? "" : ", collision order wrong") );
+				// (several source orders strip alike, and the lightmap's charts follow the source's order: the answer is kept where no chart of the
+				// volume moves from its place in retail, else the next one is asked for.  The source's own order mended comes first, then the
+				// object meshes' searches, then the climb from the first uses)
+				bool bDone = false; int nBase = Score == null ? 0 : Score( nVolume ), nAsk = Score == null ? 4 : nTries + 3;
+				var Was = L.In.Select( t => (int[])t.Clone() ).ToList(); var Met = new HashSet<string>();
+				for( int nTry = 0; nTry < nAsk && !bDone; nTry++ ) {
+					Set();
+					string sBy; List<int[]> P;
+					if( nTry == 0 ) { sBy = "corners"; P = _Corners( L, Was ); }
+					else if( nTry == 1 ) { sBy = "mended"; P = StripOrder.Solve( ListFaces, StripFaces, nBudget, nSeed, _Corners( L, Was ), Mesh.CollTris.Count > 0 ? MakeChain : null, null ); }
+					else if( nTry == nAsk - 1 ) { sBy = "climbed"; P = FirstUseClimb.Solve( Mesh, C, 4000, 1, long.MaxValue ) ?? FirstUseClimb.Solve( Mesh, C, 150000, 1, long.MaxValue ); }
+					else { sBy = "searched"; P = StripOrder.Solve( ListFaces, StripFaces, nBudget, nSeed + (nTry - 2) * 104729, null, Mesh.CollTris.Count > 0 ? MakeChain : null, null ); }
+					bool bRight = P != null && Right( L, P ); if( s_bSay ) Console.Out.Flush();
+					if( s_bSay ) Console.WriteLine( "      {0} {1}: {2}", nTry, sBy, P == null ? "left" : bRight ? "right" : StripOrder.DrawsAs( P, ListFaces, StripFaces ) ? "drawn as retail's, not right" : "not drawn as retail's" );
+					if( !bRight ) { if( sBy == "searched" ) nTry = nAsk - 2; continue; }
+					P = _Toward( P, Was, x => Right( L, x ) );
+					if( !Met.Add( string.Join( " ", P.Select( t => t[0] + "," + t[1] + "," + t[2] ) ) ) ) continue;
+					if( !_PutList( L, P ) ) break;
+					int nNow = Score == null ? 0 : Score( nVolume );
+					if( s_bSay && Score != null ) Console.WriteLine( "        {0} triangles at retail's texels, {1} before", nNow, nBase );
+					if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; if( Lines != null ) Lines( OrderLine( L, P ) ); break; }
+					_PutList( L, Was );
 				}
+				StripOrder.TargetStrips = null; StripOrder.LoOverride = -1;
+				if( !bDone ) { nLeft++; if( s_bSay ) Console.WriteLine( "      LEFT{0}", Met.Count > 0 ? " (" + Met.Count + " right orders move charts)" : "" ); continue; }
+				nPut++;
 			}
-			return string.Format( "stripped lists: {0} not as retail's; {1} solved ({2} with the vertices in retail's order), {3} left, {4} too big; {5} more triangles at retail's texels", nWrong, nPut, nFull, nLeft, nBig, nGain );
+			return string.Format( "stripped lists: {0} not right; {1} solved, {2} left, {3} too big; {4} more triangles at retail's texels; {5} faces mostly from both sides", nWrong, nPut, nLeft, nBig, nGain, nTwo );
 		}
 	}
 }

@@ -427,6 +427,22 @@ namespace Unpasm {
 					}
 					return n;
 				};
+				// (the corners that are in retail's pieces themselves: of the normals the cuts allow, the one that is there)
+				Func<ApeVert[], int> OffC = V => {
+					var t = V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); int n = 0; if( !bDrawn ) return 0;
+					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) { List<XbMesh.Vertex[]> C; if( !Comp.TryGetValue( _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ), out C ) ) continue; n += C.Min( q => p.V.Count( x => !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && y.Norm.X == x.A[0] && y.Norm.Y == x.A[1] && y.Norm.Z == x.A[2] ) ) ); }
+					return n;
+				};
+				// (at the other corners the master's own normal, where the cuts allow it: the smoothing was worked out again there, a last bit off, Comm 3)
+				Func<ApeVert[], ApeVert[]> OursN = V => {
+					string sI = Item[d]; V = V.ToArray();
+					for( int k = 0; k < 3; k++ ) {
+						ApeVert y = Now( d, h, k ); if( y == null || _Far( y.Pos, V[k].Pos ) > 1e-6 ) continue; float s = (sI[0] == 'P' ? sI.Substring( 1 ).Split( ',' )[k][0] == '-' : LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2) ? -1 : 1;
+						Vec3 a = V[k].Norm, b = new Vec3( s * y.Norm.X, s * y.Norm.Y, s * y.Norm.Z ); if( a.X == b.X && a.Y == b.Y && a.Z == b.Z || Math.Abs( a.X - b.X ) + Math.Abs( a.Y - b.Y ) + Math.Abs( a.Z - b.Z ) > 1e-6 ) continue;
+						var N = V.ToArray(); N[k] = Copy( V[k] ); N[k].Norm = b; if( Off( N ) == 0 && OffC( N ) <= OffC( V ) ) V = N;
+					}
+					return V;
+				};
 				if( Off( d.V ) == 0 ) {
 					// (the art's are right: so must be those of the vertices taken for it, where the corner itself went with a piece too thin to keep)
 					var N = d.V.ToArray(); bool bSame = true;
@@ -435,12 +451,13 @@ namespace Unpasm {
 						Vec3 a = d.V[k].Norm; if( s * y.Norm.X == a.X && s * y.Norm.Y == a.Y && s * y.Norm.Z == a.Z ) continue;
 						bSame = false; N[k] = Copy( N[k] ); N[k].Norm = new Vec3( s * y.Norm.X, s * y.Norm.Y, s * y.Norm.Z );
 					}
-					if( !bSame && Off( N ) > 0 ) { Item[d] = Whole( m, d, h ); nNorm++; }
+					if( !bSame && Off( N ) > 0 ) { d.V = OursN( d.V ); Item[d] = Whole( m, d, h ); nNorm++; }
 					continue;
 				}
 				for( int k = 0; k < 3; k++ ) {
 					var Try = new List<Vec3> { d.V[(k + 1) % 3].Norm, d.V[(k + 2) % 3].Norm }; List<Vec3> L; if( AtPos.TryGetValue( _Bits( "", new[] { d.V[k].Pos } ), out L ) ) Try.AddRange( L );
-					foreach( Vec3 z in Try ) { var V = d.V.ToArray(); V[k] = Copy( V[k] ); V[k].Norm = z; if( Off( V ) != 0 ) continue; d.V = V; Item[d] = Whole( m, d, h ); nCutN++; k = 3; break; }
+					ApeVert[] Best = null; int nBest = 0; foreach( Vec3 z in Try ) { var V = d.V.ToArray(); V[k] = Copy( V[k] ); V[k].Norm = z; if( Off( V ) != 0 ) continue; int n = OffC( V ); if( Best == null || n < nBest ) { Best = V; nBest = n; } if( n == 0 ) break; }
+					if( Best != null ) { d.V = OursN( Best ); Item[d] = Whole( m, d, h ); nCutN++; break; }
 				}
 				if( s_bSay && Off( d.V ) != 0 ) Say.AppendFormat( "  cut normals not retail's: {0} at {1}\n", d.Tex, string.Join( " ", d.V.Select( v => v.Pos.ToString() ) ) );
 			}

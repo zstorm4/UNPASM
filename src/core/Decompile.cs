@@ -4683,7 +4683,6 @@ namespace Unpasm {
 				}
 				StripOrder.LoOverride = InvertLo ? nLoOther : -1;
 				StripOrder.UseInvert = Invert && !Mesh.GameCube;
-				StripInvert.InfoElsewhere = !abFlip.Any( b => b ) ? a => _ListInfoElsewhere( Mesh, Cluster, ListFaces, StripFaces, a ) : (Func<int[][], int[][]>)null;
 				StripOrder.SiblingInfo = SiblingColl && StripOrder.FirstUseWanted && CollOrder && !abFlip.Any( b => b ) ? () => _SiblingInfo( Mesh, Cluster, ListFaces, StripFaces ) : (Func<int[][]>)null;
 #if LMTOOLS
 				StripInvert.Diag = Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "2" || Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) == "3";
@@ -4828,7 +4827,6 @@ namespace Unpasm {
 			}
 			StripOrder.TargetStrips = null;
 			StripOrder.SiblingInfo = null;
-			StripInvert.InfoElsewhere = null;
 			StripOrder.LoOverride = -1;
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_INVDIAG" ) != null && StripOrder.InvertNote.Length > 0 ) Console.WriteLine( "  invert: {0} cluster at {1} ({2} tris, {3} list, {4} strips): {5}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount, Cluster.Strips.Count, StripOrder.InvertNote );

@@ -5336,7 +5336,6 @@ namespace Unpasm {
 				if( asArgs[i] == "--noannealfirstuse" ) { StripInvert.AnnealFirstUse = false; continue; }		// (StripAnneal: every start from the search's own first order)
 				if( asArgs[i] == "--nohiddenother" ) { StripInvert.HiddenOther = false; continue; }		// (StripAnneal: a piece's own hidden faces only)
 				if( asArgs[i] == "--nodeadgoon" ) { StripInvert.DeadGoOn = false; continue; }		// (StripAnneal: a forced run ends where nothing left would do)
-				if( asArgs[i] == "--nolistselsewhere" ) { Decompile.ListsElsewhere = false; continue; }		// (a list left with collision data of its own not searched with another mesh's packets for it held too)
 				if( asArgs[i] == "--annealaimhot" && i + 1 < asArgs.Length ) { StripInvert.AnnealAimHot = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }
 				if( asArgs[i] == "--noannealowed" ) { StripInvert.AnnealOwed = false; continue; }		// (those starts: no hidden face of a strip committed later taken for given)
 				if( asArgs[i] == "--noannealaim" ) { StripInvert.AnnealAim = false; continue; }		// (StripAnneal: what the starts leave not annealed on with the moves for a face waited for)

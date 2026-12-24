@@ -131,7 +131,7 @@ namespace Unpasm {
 			_PkSetup();
 			_nPkStamp++;
 			int nNext = Lo;
-			return _ValidRun( Ord, Rot, 0, N - 1, ref nNext, null, -1 ) && _TooKept( Ord );
+			return _ValidRun( Ord, Rot, 0, N - 1, ref nNext, null, -1 );
 		}
 		// (places i0..i1 of Ord from the next vertex nNext; anNext: where each place's beginning stood, or null.  nLo >= 0: a packet
 		// first met in the run had its faces at Ord places under nLo in the order _VcOrd)
@@ -227,7 +227,7 @@ namespace Unpasm {
 			int nNext = _VcNext[lo];
 			if( !_ValidRun( New, RotOut, lo, hi, ref nNext, null, lo ) ) return false;
 			if( nNext != _VcNext[hi + 1] ) { Sim.Scan -= N; return _Valid( New, RotOut ); }
-			return _TooKept( New );
+			return true;
 		}
 
 		// A first valid order: the face to bring each vertex in, after the faces its packet has before it (which must
@@ -1390,61 +1390,11 @@ namespace Unpasm {
 		public static bool IntroSearch = true;
 		public static int IntroAim = 3, IntroFaces = 48, IntroMoves;
 		int[] _PrevP, _RankI;
-		// (InfoToo: another mesh's collision triangles of the same list (Decompile._ListInfoElsewhere): its packets' orders held as well as
-		// this one's.  Meshes of one art file with another pose had their lists in one order: grdrratad01's list 0 is gowrratad00's.  Set by
-		// the annealing's last starts only)
-		int[][] m_InfoToo;
-		int[] _PrevP2, _nTooLast;
-		public static Func<int[][], int[][]> InfoElsewhere;
-		int _FirstP( int x ) {
-			while( true ) {
-				if( _PrevP[x] >= 0 && !_PlacedI[_PrevP[x]] ) x = _PrevP[x];
-				else if( _PrevP2 != null && _PrevP2[x] >= 0 && !_PlacedI[_PrevP2[x]] ) x = _PrevP2[x];
-				else return x;
-			}
-		}
-		bool _TooKept( int[] Ord ) {
-			if( _PrevP2 == null ) return true;
-			if( _nTooLast == null ) _nTooLast = new int[N];
-			for( int i = 0; i < N; i++ ) _nTooLast[Ord[i]] = i;
-			for( int id = 0; id < N; id++ ) if( _PrevP2[id] >= 0 && _nTooLast[_PrevP2[id]] > _nTooLast[id] ) return false;
-			return true;
-		}
-		// (false: the two meshes' orders ask for a face before and after another: no one order has both)
-		bool _TakeToo( int[][] aToo ) {
-			_PrevP2 = Enumerable.Repeat( -1, N ).ToArray();
-			foreach( var g in Enumerable.Range( 0, N ).Where( id => aToo[id] != null ).GroupBy( id => aToo[id][0] ) ) {
-				List<int> S = g.OrderBy( id => aToo[id][1] ).ToList();
-				for( int i = 1; i < S.Count; i++ ) _PrevP2[S[i]] = S[i - 1];
-			}
-			m_InfoToo = aToo;
-			int[] R = new int[N];
-			if( _PrevP == null ) _Rebuild( Enumerable.Range( 0, N ).ToArray(), new int[N], R, new int[0] );
-			int[] anState = new int[N];
-			for( int id0 = 0; id0 < N; id0++ ) {
-				Stack<int> S = new Stack<int>();
-				S.Push( id0 );
-				while( S.Count > 0 ) {
-					int id = S.Peek();
-					if( anState[id] == 2 ) { S.Pop(); continue; }
-					anState[id] = 1;
-					bool bMore = false;
-					foreach( int p in new[] { _PrevP[id], _PrevP2[id] } ) {
-						if( p < 0 || anState[p] == 2 ) continue;
-						if( anState[p] == 1 ) { _PrevP2 = null; m_InfoToo = null; return false; }
-						S.Push( p ); bMore = true; break;
-					}
-					if( !bMore ) { anState[id] = 2; S.Pop(); }
-				}
-			}
-			return true;
-		}
 		bool[] _PlacedI;
 		List<int>[] _ByVertI;
 		bool _AllowI( int c, int nNext, int[] Rot, out int nTurn ) {
 			nTurn = Rot[c];
 			if( _PrevP[c] >= 0 && !_PlacedI[_PrevP[c]] ) return false;
-			if( _PrevP2 != null && _PrevP2[c] >= 0 && !_PlacedI[_PrevP2[c]] ) return false;
 			int[] f = F0[c];
 			if( f[0] < nNext && f[1] < nNext && f[2] < nNext ) return true;
 			for( int t = 0; t < 3; t++ ) {
@@ -1464,7 +1414,7 @@ namespace Unpasm {
 		int _PickI( int x, int nNext, int[] RotOut, int nSelf, out int nPickTurn ) {
 			int nTurn;
 			nPickTurn = 0;
-			x = _FirstP( x );
+			while( _PrevP[x] >= 0 && !_PlacedI[_PrevP[x]] ) x = _PrevP[x];
 			if( _HeldI[x] && x != nSelf ) return -1;
 			if( _AllowI( x, nNext, RotOut, out nTurn ) ) { nPickTurn = nTurn; return x; }
 			if( nNext > MaxV || _ByVertI[nNext] == null ) return -1;
@@ -1479,7 +1429,7 @@ namespace Unpasm {
 			// (none may: the first of a packet before one of them, where it brings nothing in)
 			foreach( int c0 in _ByVertI[nNext].Where( c => !_PlacedI[c] ).OrderBy( c => _RankI[c] ) ) {
 				int c = c0;
-				c = _FirstP( c );
+				while( _PrevP[c] >= 0 && !_PlacedI[_PrevP[c]] ) c = _PrevP[c];
 				int[] f = F0[c];
 				if( c != c0 && !(_HeldI[c] && c != nSelf) && f[0] < nNext && f[1] < nNext && f[2] < nNext ) { nPickTurn = RotOut[c]; return c; }
 			}

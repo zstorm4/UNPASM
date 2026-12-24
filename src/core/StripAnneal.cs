@@ -261,7 +261,7 @@ namespace Unpasm {
 		// input.  And a face that commits late has to stand before 127, for a reset point to meet.  Either move by itself changes no
 		// round, so no order between was any better)...
 		public static bool AnnealAim = true;
-		public static int AnnealAimRuns = 200000, AnnealAimStarts = 2, AnnealAimSolved;
+		public static int AnnealAimRuns = 100000, AnnealAimStarts = 4, AnnealAimSolved;
 		public static double AnnealAimHot = 0.4;
 		bool m_bAim;
 		int[][] m_AimAdj;
@@ -581,16 +581,7 @@ namespace Unpasm {
 			for( int nStart = 0; nStart < AnnealStarts + (AnnealAim ? AnnealAimStarts : 0) + nMore; nStart++ ) {
 				if( nStart == AnnealStarts ) {
 					m_bAim = true; _AimInit();
-					// (another mesh's packets for the same list held too, and the best order so far built again to have them)
-					int[][] aToo = InfoElsewhere != null && Info.Any( q => q != null ) ? InfoElsewhere( Info ) : null;
-					if( aToo != null && _TakeToo( aToo ) ) {
-						int[] RotG = new int[N], RotV = new int[N];
-						int[] OrdG = GOrd != null ? _Rebuild( GOrd, GRot, RotG, new int[0] ) : null, OrdV = bUses ? _Rebuild( OrdU, RotU, RotV, new int[0] ) : null;
-						if( OrdG != null && _Valid( OrdG, RotG ) ) { GOrd = OrdG; GRot = RotG; } else GOrd = null;
-						if( OrdV != null && _Valid( OrdV, RotV ) ) { OrdU = OrdV; RotU = RotV; } else bUses = false;
-						if( GOrd == null && bUses ) { GOrd = OrdU; GRot = RotU; }
-						if( GOrd == null ) { _PrevP2 = null; m_InfoToo = null; } else sNote += " (another mesh's packets too)";
-					}
+					R = new Random( 7919 * (nSeed + 1) + 1 );		// (a draw of their own: the same whatever starts came before)
 				}
 				int nRuns = m_bAim ? AnnealAimRuns : AnnealRuns;
 				// (every other of the aimed starts afresh, the first from the best order so far: what that one is short of can be the order's

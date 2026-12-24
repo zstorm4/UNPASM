@@ -391,6 +391,7 @@ namespace Unpasm {
 			}
 			// (a normal the artists changed after the file was kept shows at the cuts, Mines 2's flat faces: one the master has at that corner, or that of another corner,
 			// is taken if every cut vertex is then in the master)
+			// (to the last bit, as pasm compares: City 1 has one 4e-12 off)
 			// (judged by the compiled triangle itself: a neighbour may have the art's normal at the same places)
 			var Comp = new Dictionary<string, List<XbMesh.Vertex[]>>();
 			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbMaterial xm in X.Materials ) foreach( XbCluster c in xm.Clusters ) foreach( int[] t in X.Triangles( c ) ) {
@@ -403,7 +404,7 @@ namespace Unpasm {
 					var t = V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); int n = 0;
 					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) if( p.Cut && bDrawn ) {
 						List<XbMesh.Vertex[]> C; if( !Comp.TryGetValue( _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ), out C ) ) continue;
-						n += C.Min( q => p.V.Count( x => !x.Orig && !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && Math.Abs( y.Norm.X - x.A[0] ) + Math.Abs( y.Norm.Y - x.A[1] ) + Math.Abs( y.Norm.Z - x.A[2] ) < 1e-7 ) ) );
+						n += C.Min( q => p.V.Count( x => !x.Orig && !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && y.Norm.X == x.A[0] && y.Norm.Y == x.A[1] && y.Norm.Z == x.A[2] ) ) );
 					} else if( p.Cut ) foreach( PasmClip.Vert x in p.V ) {
 						List<Vec3> L; if( x.Orig || !AtPos.TryGetValue( p.Vol + _Bits( "", new[] { x.P } ), out L ) ) continue;
 						if( !L.Any( z => Math.Abs( z.X - x.A[0] ) + Math.Abs( z.Y - x.A[1] ) + Math.Abs( z.Z - x.A[2] ) < 3e-7 ) ) n++;
@@ -415,7 +416,7 @@ namespace Unpasm {
 					var N = d.V.ToArray(); bool bSame = true;
 					for( int k = 0; k < 3; k++ ) {
 						string sI = Item[d]; ApeVert y = Now( d, h, k ); if( y == null ) continue; float s = (sI[0] == 'P' ? sI.Substring( 1 ).Split( ',' )[k][0] == '-' : LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2) ? -1 : 1;
-						Vec3 a = d.V[k].Norm; if( Math.Abs( s * y.Norm.X - a.X ) + Math.Abs( s * y.Norm.Y - a.Y ) + Math.Abs( s * y.Norm.Z - a.Z ) < 1e-7 ) continue;
+						Vec3 a = d.V[k].Norm; if( s * y.Norm.X == a.X && s * y.Norm.Y == a.Y && s * y.Norm.Z == a.Z ) continue;
 						bSame = false; N[k] = Copy( N[k] ); N[k].Norm = new Vec3( s * y.Norm.X, s * y.Norm.Y, s * y.Norm.Z );
 					}
 					if( !bSame && Off( N ) > 0 ) { Item[d] = Whole( m, d, h ); nNorm++; }

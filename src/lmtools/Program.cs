@@ -5366,7 +5366,8 @@ namespace Unpasm {
 				if( asArgs[i] == "--nobandsum" ) { StripInvert.BandSum = false; continue; }
 				if( asArgs[i] == "--noturnsum" ) { StripInvert.TurnSum = false; continue; }
 				if( asArgs[i] == "--turnsum" ) { StripInvert.TurnSum = true; continue; }
-				if( asArgs[i] == "--bandoff" && i + 1 < asArgs.Length ) { StripInvert.BandOff = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (_BandSum not tried where the sum without rounding is further off than this many times the rounding's spread; 0, as built: always tried)...
+				if( asArgs[i] == "--bandoff" && i + 1 < asArgs.Length ) { StripInvert.BandOff = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (_BandSum not tried from an order whose sum without rounding and whose near orders' ends are both further off than this many times their spread; 5 as built, 0: always tried)...
+				if( asArgs[i] == "--banddrift" && i + 1 < asArgs.Length ) { StripInvert.BandDrift = double.Parse( asArgs[++i], System.Globalization.CultureInfo.InvariantCulture ); continue; }		// (...or whose near orders' ends alone are further off than this; 8 as built, 0: always tried)...
 				if( asArgs[i] == "--nobandearly" ) { StripInvert.BandEarly = false; continue; }
 				if( asArgs[i] == "--nobandpoly" ) { StripInvert.BandPoly = false; continue; }
 				if( asArgs[i] == "--nobandsweep" ) { StripInvert.BandSweep = false; continue; }

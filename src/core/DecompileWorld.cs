@@ -82,7 +82,8 @@ namespace Unpasm {
 		public static CellGeom CellOf( string[] a, int n ) {
 			CellGeom g = new CellGeom();
 			Func<string, Vec3> V = s => {
-				float[] f = s.Split( ',' ).Select( x => float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+				// ("-0" kept: the .NET Framework reads it as 0, and pasm writes a plane's normal negated)
+				float[] f = s.Split( ',' ).Select( x => x == "-0" ? -0.0f : float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				return new Vec3( f[0], f[1], f[2] );
 			};
 			string sPart = "";

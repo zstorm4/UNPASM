@@ -247,13 +247,17 @@ namespace Unpasm {
 			var Corners = new HashSet<string>( Made.SelectMany( m => In[m] ).Where( d => Item.ContainsKey( d ) ).GroupBy( d => _Bits( d.Tex, d.V.Select( v => v.Pos ).ToArray() ) ).Where( g => g.Count() > 1 ).SelectMany( g => g ).SelectMany( d => d.V.Select( v => d.Tex + _Bits( "", new[] { v.Pos } ) ) ) );
 			int nOwn = 0; var OwnKinds = new Dictionary<string, List<Tri>>(); var Own = new Dictionary<ApeMaterial, List<Tri>>(); var KindFrom = new Dictionary<string, ApeMaterial>();
 			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) && !KindFrom.ContainsKey( From[d].Seg + "." + From[d].Mtl ) ) KindFrom[From[d].Seg + "." + From[d].Mtl] = m;
-			foreach( Tri x in P.Where( x => !x.Used && (_Flags( x.M ) & 1) == 0 && x.Area > 0.05 ).ToList() ) {
+			// (a thin one only beside another of retail's own: elsewhere it is a sliver of one of theirs)
+			var OwnEnds = new HashSet<string>();
+			foreach( Tri x in P.Where( x => !x.Used && (_Flags( x.M ) & 1) == 0 ).OrderBy( x => x.Area > 0.05 ? 0 : 1 ).ToList() ) {
+				var Ends = x.V.Select( v => x.Tex + _Bits( "", new[] { v.Pos } ) ).ToArray(); if( x.Area <= 0.05 && (Clip == null || Ends.Count( z => OwnEnds.Contains( z ) ) < 2) ) continue;
 				Vec3 c = new Vec3( (x.V[0].Pos.X + x.V[1].Pos.X + x.V[2].Pos.X) / 3, (x.V[0].Pos.Y + x.V[1].Pos.Y + x.V[2].Pos.Y) / 3, (x.V[0].Pos.Z + x.V[1].Pos.Z + x.V[2].Pos.Z) / 3 );
 				if( Made.Any( m => In[m].Any( d => d.Tex == x.Tex && (_Dot( d.N, x.N ) > 0.9 || (_Dot( d.N, x.N ) < -0.9 && (_Two( m ) || (Item.ContainsKey( d ) && Item[d][0] == 'P')))) && In3( d, c, 0.05 ) ) ) ) continue;
 				// (and only while the compiled world has one more there than theirs make: a repeated face the stripper dropped is in the decompile, from the collision)
 				if( Clip != null ) { string sB = w.Volumes.Where( v => v.WorldGeo >= 0 ).Select( v => _Bits( v.ID + "|" + x.Tex, x.V.Select( z => z.Pos ).ToArray() ) ).FirstOrDefault( z => { int h; return Left.TryGetValue( z, out h ) && h > 0 && !Theirs2.Contains( z ); } ); if( sB == null ) continue; Left[sB]--; }
 				// (nor one whose corners are all corners of faces they have twice: a strip that turns back over faces the art has twice draws such joints, Journey 1's torches)
 				if( x.V.All( v => Corners.Contains( x.Tex + _Bits( "", new[] { v.Pos } ) ) ) ) continue;
+				foreach( string z in Ends ) OwnEnds.Add( z );
 				ApeMaterial k; if( !KindFrom.TryGetValue( x.Seg + "." + x.Mtl, out k ) ) k = Made.FirstOrDefault( m => In[m].Any( d => d.Tex == x.Tex && Item.ContainsKey( d ) && KindOrder.FullKey( From[d].M ) == KindOrder.FullKey( x.M ) ) );
 				if( k == null ) {
 					// (a kind none of theirs compiles to)
@@ -286,7 +290,9 @@ namespace Unpasm {
 				var Gone = new List<Tri>(); var Vols = new HashSet<int>();
 				foreach( Tri d in In[m] ) {
 					if( !Item.ContainsKey( d ) ) continue; var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
-					var Off = Clip.Clip( t, PasmClip.FaceNormal( t ) ).Where( p => p.V.Any( x => !AtPos.ContainsKey( p.Vol + _Bits( "", new[] { x.P } ) ) ) ).ToList(); if( Off.Count == 0 ) continue;
+					var AllP = Clip.Clip( t, PasmClip.FaceNormal( t ) ); var Off = AllP.Where( p => p.V.Any( x => !AtPos.ContainsKey( p.Vol + _Bits( "", new[] { x.P } ) ) ) ).ToList();
+					// (most of its pieces: one line of cuts a step off is not another triangle, Invasion's great clip plane)
+					if( Off.Count * 2 <= AllP.Count ) continue;
 					Gone.Add( d ); foreach( PasmClip.Piece p in Off ) Vols.Add( p.Vol );
 				}
 				if( Gone.Count == 0 ) continue;
@@ -438,7 +444,8 @@ namespace Unpasm {
 					if( c[k] == null || VertRgb.ContainsKey( c[k] ) ) continue;
 					string[] r = c[k].Split( ':' ); ApeVert y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )], o = d.V[k]; float[] a = { y.R, y.G, y.B }, b = { o.R, o.G, o.B };
 					// (another 255th than the master's is another colour, not the same one cut short: the master's stays)
-					if( Enumerable.Range( 0, 3 ).Any( j => (int)((double)b[j] * 255.0) != LmWalk.Byte( a[j] ) ) ) continue;
+					// (of a radiosity corner the master has the light with it, and the stored colours are only near the art's)
+					if( Enumerable.Range( 0, 3 ).Any( j => (int)((double)b[j] * 255.0) != LmWalk.Byte( a[j] ) ) && !((_Flags( p.Key.M ) & 0x80) != 0 && Enumerable.Range( 0, 3 ).All( j => Math.Abs( b[j] - a[j] ) < 0.0061 )) ) continue;
 					VertRgb[c[k]] = b; Ours[c[k]] = a;
 					for( int j = 0; j < 3; j++ ) { Dictionary<float, int> H; int n = LmWalk.Byte( a[j] ), h; if( !ByRgb.TryGetValue( n, out H ) ) ByRgb[n] = H = new Dictionary<float, int>(); H.TryGetValue( b[j], out h ); H[b[j]] = h + 1; }
 				}

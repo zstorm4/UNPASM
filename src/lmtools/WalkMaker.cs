@@ -58,12 +58,19 @@ namespace Unpasm {
 				for( int t = 0; t * 3 + 2 < m.NumIndices; t++ ) { Tri x = _Tri( sg, m, t ); if( !_Zero( x ) ) In[a].Add( x ); }
 			}
 			var Item = new Dictionary<Tri, string>(); var From = new Dictionary<Tri, Tri>();
-			Func<Tri, IEnumerable<Tri>> Near = d => {
+			Func<Tri, IEnumerable<Tri>> NearAll = d => {
 				double[] lo = new double[3], hi = new double[3];
 				for( int k = 0; k < 3; k++ ) { var c = d.V.Select( v => (double)(k == 0 ? v.Pos.X : k == 1 ? v.Pos.Y : v.Pos.Z) ); lo[k] = c.Min() - TOL; hi[k] = c.Max() + TOL; }
 				var L = new List<Tri>();
 				for( int x = _G( lo[0] ); x <= _G( hi[0] ); x++ ) for( int y = _G( lo[1] ); y <= _G( hi[1] ); y++ ) for( int z = _G( lo[2] ); z <= _G( hi[2] ); z++ ) { List<Tri> g; if( Grid.TryGetValue( _Cell( x, y, z ), out g ) ) L.AddRange( g ); }
-				return L.Where( x => !x.Used );
+				return L;
+			};
+			Func<Tri, IEnumerable<Tri>> Near = d => NearAll( d ).Where( x => !x.Used );
+			// (the pieces whose middle lies up to a cell further off)
+			Func<Tri, IEnumerable<Tri>> Around = d => {
+				var L = new List<Tri>(); List<Tri> g;
+				foreach( ApeVert v in d.V ) for( int x = -1; x < 2; x++ ) for( int y = -1; y < 2; y++ ) for( int z = -1; z < 2; z++ ) if( Grid.TryGetValue( _Cell( _G( v.Pos.X ) + x, _G( v.Pos.Y ) + y, _G( v.Pos.Z ) + z ), out g ) ) L.AddRange( g );
+				return L;
 			};
 			int[] anPass = new int[5]; var Cut = new List<Tri>(); int nTurned = 0;
 			// (0: whole, the same material's texture; 1: cut; 2: whole, whatever its texture (an undrawn material's name is not in the master);
@@ -104,7 +111,7 @@ namespace Unpasm {
 					// (one piece a place, for the cover)
 					var Cover = Got.GroupBy( x => string.Join( "|", x.V.Select( v => string.Format( "{0:F2} {1:F2} {2:F2}", v.Pos.X, v.Pos.Y, v.Pos.Z ) ).OrderBy( z => z, StringComparer.Ordinal ) ) )
 						.Select( g => g.OrderBy( x => _Dot( x.N, d.N ) < 0 ? 1 : 0 ).First() ).ToList();
-					if( Cover.Count < 2 || Math.Abs( Cover.Sum( x => x.Area ) - d.Area ) > 0.02 * d.Area + (nPass == 3 ? 0.1 : 0.01) ) continue;
+					if( Cover.Count < (nPass == 3 ? 1 : 2) || Math.Abs( Cover.Sum( x => x.Area ) - d.Area ) > 0.02 * d.Area + (nPass == 3 ? 0.1 : 0.01) ) continue;
 					string[] C = new string[3];
 					for( int k = 0; k < 3; k++ ) {
 						double fBest = double.MaxValue;
@@ -112,6 +119,14 @@ namespace Unpasm {
 							double e = _Far( x.V[j].Pos, d.V[k].Pos ); if( e > fTol ) continue;
 							bool bBack = _Dot( x.N, d.N ) < 0; e = e * 10 + _UV( x.V[j], d.V[k], nLay ) + (bBack ? 0.001 : 0);
 							if( e < fBest ) { fBest = e; C[k] = (bBack ? "-" : "") + x.Seg + ":" + x.I[j]; }
+						}
+					}
+					// (a corner pasm cut off as a triangle too thin to keep: the same corner in a neighbour)
+					if( nPass == 3 ) for( int k = 0; k < 3; k++ ) if( C[k] == null || Cover.Count == 1 ) {
+						double fBest = double.MaxValue;
+						foreach( Tri x in Around( d ).Where( x => x.Tex == d.Tex ) ) for( int j = 0; j < 3; j++ ) {
+							double e = _Far( x.V[j].Pos, d.V[k].Pos ), u = _UV( x.V[j], d.V[k], nLay ), n = _Dot( _D( x.V[j].Norm, d.V[k].Norm ), _D( x.V[j].Norm, d.V[k].Norm ) ); if( e > 0.005 || u > 0.005 || n > 0.01 ) continue;
+							e = e * 10 + u + n; if( e < fBest ) { fBest = e; C[k] = x.Seg + ":" + x.I[j]; }
 						}
 					}
 					if( C.Any( x => x == null ) ) continue;
@@ -122,6 +137,7 @@ namespace Unpasm {
 			// (a sliver of a cut one that pasm bent out of its plane goes with it)
 			int nSliver = 0;
 			foreach( Tri d in Cut ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.V.All( v => In3( d, v.Pos, 0.1 ) ) ).ToList() ) { x.Used = true; nSliver++; }
+			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.Area < 0.25 && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			// the lines...
 			var Out = new List<string>(); int nMiss = 0, nEmpty = 0; var MissTex = new Dictionary<string, int>();
 			int nBare = 0;

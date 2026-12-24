@@ -2106,6 +2106,8 @@ namespace Unpasm {
 		}
 
 		public static int Run( string[] asArgs ) {
+			// (lab: lmjoint -texels <mst> <texture> <x> <y>: 8 by 8 texels about a place)
+			if( asArgs.Length > 5 && asArgs[1] == "-texels" ) { using( Mst M = new Mst( asArgs[2] ) ) { MstEntry e = M.Find( asArgs[3] + ".tga" ); XbTex T = XbTex.Decode( M.Read( e ) ); int x0 = int.Parse( asArgs[4] ) / 4 * 4 - 4, y0 = int.Parse( asArgs[5] ) / 4 * 4 - 4; for( int y = Math.Max( 0, y0 ); y < Math.Min( T.Height, y0 + 12 ); y++ ) Console.WriteLine( "{0,4}: {1}", y, string.Join( " ", Enumerable.Range( Math.Max( 0, x0 ), 12 ).Select( q => { uint n = T.ARGB[y * T.Width + q]; return string.Format( "{0,3}/{1,3}/{2,3}", (n >> 16) & 255, (n >> 8) & 255, n & 255 ); } ) ) ); } return 0; }
 			if( asArgs.Length > 5 && asArgs[1] == "-putfronts" ) { using( Mst M = new Mst( asArgs[2] ) ) foreach( string s in asArgs.Skip( 5 ) ) { ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[3], s + ".wld" ) ) ); Console.WriteLine( "{0}: {1}", s, KindOrder.Fronts( f, XbWorld.Read( M, M.Find( s + ".wld" ) ) ) ); File.WriteAllBytes( Path.Combine( asArgs[4], s + ".wld" ), f.Write() ); } return 0; }
 			if( asArgs.Length > 4 && asArgs[1] == "-fronts" ) return _Fronts( asArgs[2], asArgs[3], asArgs[4] );
 			if( asArgs.Length > 3 && asArgs[1] == "-at" ) return _At( asArgs[2], asArgs[3] );
@@ -2137,6 +2139,16 @@ namespace Unpasm {
 				if( Opt( "-tie" ) > 0 ) s_nTie = long.Parse( asArgs[Opt( "-tie" ) + 1] );
 				if( Opt( "-kin" ) > 0 ) s_sParents = asArgs[Opt( "-kin" ) + 1];
 				if( Opt( "-whole" ) > 0 ) { int nC; ApeFile Wh = _MakeWhole( x, asArgs[Opt( "-whole" ) + 1], sWorld, bAll, out nC ); string sO = asArgs[Opt( "-whole" ) + 2]; Directory.CreateDirectory( sO ); File.WriteAllBytes( Path.Combine( sO, sWorld + ".wld" ), Wh.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( sO, sWorld + ".aid" ), true ); return 0; }
+				// (lab: -orders <parents> <list> <a,b,c>: in which orders retail's list lets these compiled triangles stand, with one order for each)
+				if( Opt( "-orders" ) > 0 ) {
+					var AllO = _Work( x ); string sPar = asArgs[Opt( "-orders" ) + 1]; var ParO = _ParentOf( sPar, AllO ); var CuO = _Cuts( x, AllO, sPar, ParO, sWorld, false ); LJ a = AllO.First( q => q.Key == asArgs[Opt( "-orders" ) + 2] ); int[] an = asArgs[Opt( "-orders" ) + 3].Split( ',' ).Select( int.Parse ).ToArray();
+					int[] ak = an.Select( n => a.L.In.FindIndex( t => Decompile._RotKey( t[0], t[1], t[2] ) == Decompile._RotKey( a.L.Want[n][0], a.L.Want[n][1], a.L.Want[n][2] ) ) ).ToArray(); int[] At = new int[a.K.Count]; for( int z = 0; z < a.K.Count; z++ ) At[a.K[z]] = z; var Rng = new Random( 3 ); var Had = new Dictionary<string, int>(); int nRight = 0;
+					for( int n = 0; n < (Opt( "-runs" ) > 0 ? int.Parse( asArgs[Opt( "-runs" ) + 1] ) : 300); n++ ) {
+						int nBy = 1 << Rng.Next( 6 ); int[] Nr = At.Select( z => z * 4 + Rng.Next( 4 * nBy ) ).ToArray(); if( n % 2 == 1 ) { int nLo = ak.Min( k => Nr[k] ); foreach( int k in ak.OrderBy( k => Rng.Next() ) ) Nr[k] = nLo++; }
+						string s2; List<int[]> P = _SolveUnits( a, ParO, CuO, 400, Rng.Next(), out s2, k => Nr[k] ); s_Open = null; if( P == null ) continue; nRight++; LJ b = new LJ { L = a.L, K = a.K, P = a.P }; _Take( b, P ); string sO = string.Join( " ", ak.Select( ( k, z ) => new { z, i = b.K.IndexOf( k ) } ).OrderBy( q => q.i ).Select( q => an[q.z] ) ); int c; Had.TryGetValue( sO, out c ); Had[sO] = c + 1; if( c == 0 ) { b.Key = a.Key; Console.WriteLine( "  {0}: {1}", sO, _Line( b ) ); }
+					}
+					Console.WriteLine( "{0} {1}: {2} orders right; {3}", sWorld, a.Key, nRight, string.Join( ", ", Had.Select( q => q.Key + " x" + q.Value ) ) ); return 0;
+				}
 				if( Opt( "-parfronts" ) > 0 ) { _ParFronts( x, asArgs[Opt( "-parfronts" ) + 1], asArgs[Opt( "-parfronts" ) + 2], sWorld ); return 0; }
 				if( Opt( "-twos" ) > 0 ) { _TwosAll( x, asArgs[Opt( "-twos" ) + 1], asArgs[Opt( "-twos" ) + 2], Opt( "-runs" ) > 0 ? long.Parse( asArgs[Opt( "-runs" ) + 1] ) : 60000, sWorld ); return 0; }
 				if( Opt( "-units" ) > 0 ) { _UnitsAll( x, asArgs[Opt( "-units" ) + 1], asArgs[Opt( "-units" ) + 2], Opt( "-max" ) > 0 ? int.Parse( asArgs[Opt( "-max" ) + 1] ) : 300, Opt( "-runs" ) > 0 ? long.Parse( asArgs[Opt( "-runs" ) + 1] ) : 60000, sWorld ); return 0; }

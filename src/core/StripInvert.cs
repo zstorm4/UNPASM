@@ -3212,7 +3212,7 @@ namespace Unpasm {
 		public static int SweepFound;
 		public static int BandWidth = 8, BandStates = 100000, BandRuns = 1200, BandMs = 1800000, BandFound, BandTried, BandNoSum, BandNoRun;
 		public static long BandWork = 8000000;
-		public static double BandOff = 0;		// (--bandoff)
+		public static double BandOff = 5, BandDrift = 8;		// (--bandoff, --banddrift; 0: every order tried)
 
 		[System.Runtime.InteropServices.StructLayout( System.Runtime.InteropServices.LayoutKind.Explicit )]
 		struct FloatBits {
@@ -3780,6 +3780,37 @@ namespace Unpasm {
 			}
 			return false;
 		}
+		// How far the wanted sums are from where the orders near this one end, in those ends' own spread: 200 orders drawn with
+		// each face up to d places from its own (the additions' rounding leans one way with the positions' own bits, so that the
+		// sum without rounding tells less)...
+		double _DriftOff( int d, int[] Ord, int[] Rot, float[][] P, float[] afStart, float[] afLo, float[] afHi, double[] afScale ) {
+			const int nDraws = 200;
+			int nA = P.Length;
+			Random Rng = new Random( N * 31 + d );
+			double[] af1 = new double[nA], af2 = new double[nA], afKey = new double[N];
+			int[] an = new int[N];
+			for( int n = 0; n < nDraws; n++ ) {
+				for( int q = 0; q < N; q++ ) { an[q] = q; afKey[q] = q + Rng.NextDouble() * d; }
+				Array.Sort( afKey, an );
+				float[] afS = (float[])afStart.Clone();
+				for( int i = 0; i < N; i++ ) {
+					int id = Ord[an[i]], r = Rot[id];
+					int[] f = F0[id];
+					if( RotFix[id] < 0 && f[0] < Lo && f[1] < Lo && f[2] < Lo ) r = Rng.Next( 3 );
+					for( int k = 0; k < 3; k++ ) { int v = f[(r + k) % 3]; for( int a = 0; a < nA; a++ ) afS[a] = (float)(afS[a] + P[a][v]); }
+				}
+				for( int a = 0; a < nA; a++ ) { double x = (double)afS[a] - afStart[a]; af1[a] += x; af2[a] += x * x; }
+			}
+			double fMost = 0;
+			for( int a = 0; a < nA; a++ ) {
+				if( afScale[a] <= 0 ) continue;
+				double fMean = af1[a] / nDraws, fSd = Math.Sqrt( Math.Max( 0, af2[a] / nDraws - fMean * fMean ) );
+				fMean += afStart[a];
+				double fOff = Math.Max( 0, Math.Max( afLo[a] - fMean, fMean - afHi[a] ) );
+				fMost = Math.Max( fMost, fOff / Math.Max( fSd, afScale[a] * 0.5 ) );
+			}
+			return fMost;
+		}
 		bool _BandSumAt( int d, int[] Ord, int[] Rot, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut, out bool bNone ) {
 			OrdOut = null; RotOut = null;
 			bNone = true;
@@ -3835,15 +3866,19 @@ namespace Unpasm {
 				afHalf[a] = ((double)afHi[a] - afLo[a]) * 0.5;
 			}
 			// (how far off the sum without rounding is, in the spread the additions' rounding has at most (0.29 of the largest sum's step each,
-			// squares added): BandOff, a list further off than that many is not gone through.  Off as built: see the diag's "spread")
+			// squares added), and how far off the orders near this one end (_DriftOff): where both are over BandOff, or the second over
+			// BandDrift, the order is not gone through.  Of 110 lists found with o24's and o25's meshes none had more than 3.9 for the
+			// lower of the two or 5.4 for the second)
 			double fSpread = 0;
 			for( int a = 0; a < nA; a++ ) if( afScale[a] > 0 ) fSpread = Math.Max( fSpread, Math.Max( 0, Math.Abs( (double)afStart[a] + ExRef[a][N] - afCentre[a] ) - afHalf[a] ) / (afScale[a] * 0.2887 * Math.Sqrt( 3.0 * N )) );
-			if( BandOff > 0 && fSpread > BandOff ) { BandNoRun++; return false; }
+			double fDrift = _DriftOff( d, Ord, Rot, P, afStart, afLo, afHi, afScale );
+			if( (BandOff > 0 && Math.Min( fSpread, fDrift ) > BandOff) || (BandDrift > 0 && fDrift > BandDrift) ) { BandNoRun++; return false; }
 			string sOff = "";
 #if LMTOOLS
 			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) {
 				// (how far the sum without rounding is from the wanted one, in steps of the largest sum on the way; and with one or two faces more)
 				for( int a = 0; a < nA; a++ ) sOff += (a % 3 == 0 ? " " + Sp[a / 3].What + ":" : ",") + (afScale[a] > 0 ? (((double)afStart[a] + ExRef[a][N] - afCentre[a]) / afScale[a]).ToString( "F1" ) : "-");
+				sOff += "; drift " + fDrift.ToString( "F1" );
 				sOff += "; spread " + fSpread.ToString( "F1" ) + "; sums over " + string.Join( " ", Enumerable.Range( 0, nA ).Select( a => (afStart[a] + ExRef[a][N]).ToString( "G6" ) ) );
 			}
 #endif
@@ -3890,17 +3925,21 @@ namespace Unpasm {
 			int nStamp = 0, nCur = 1;
 			for( int a = 0; a < nA; a++ ) cS[a] = afStart[a];
 			Random RngSel = new Random( N * 17 + d );
+			int nCutFaces = 0;
+			long nCutAt = nBandCut;
 			for( int k = 0; k < N; k++ ) {
 				int nNext = 0, nRem = N - k - 1, nEdges = 0;
 				double fSlack = 3.0 * nRem + 1;
 				if( ClockCaps && W.ElapsedMilliseconds > BandMs ) return false;
+				long nCutWas = nBandCut;
 				Prof.In( "b.step" );
 				_BandStep( k, d, nA, nCur, nRem, fSlack, HK, EK, Ord, Rot, aPred, anFirst, anIntro, P, afLo, afHi, ExRef, ExFace, afScale, afCentre, afHalf,
 					cP, cM, cS, cCost, nP, nM, nS, nCost, nPar, nMv, nScore, eChild, ePar, eMv, anStamp, ref nStamp, ref nNext, ref nEdges, nRem == 0 ? anAxisIn : null, anNear, anMinOff, anMaxOff, ref nEndTried );
 				Prof.Out(); Prof.In( "b.keep" );
+				if( nBandCut > nCutWas ) nCutFaces++;
 				if( nNext == 0 ) {
 #if LMTOOLS
-					if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces, {1} sums, width {2}: nothing left at face {3} ({4} states before); off{5}{6}", N, Sp.Count, d, k, nCur, sOff, nRem == 0 ? "; of " + nEndTried + " ends right by axis " + string.Join( " ", anAxisIn ) + "; nearest, least, most floats off " + string.Join( " ", Enumerable.Range( 0, nA ).Select( a => anNear[a] + "/" + anMinOff[a] + "/" + anMaxOff[a] ) ) : "" );
+					if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces, {1} sums, width {2}: nothing left at face {3} ({4} states before); {7} ms; cut at {8} places, {9} children; off{5}{6}", N, Sp.Count, d, k, nCur, sOff, nRem == 0 ? "; of " + nEndTried + " ends right by axis " + string.Join( " ", anAxisIn ) + "; nearest, least, most floats off " + string.Join( " ", Enumerable.Range( 0, nA ).Select( a => anNear[a] + "/" + anMinOff[a] + "/" + anMaxOff[a] ) ) : "", W.ElapsedMilliseconds, nCutFaces, nBandCut - nCutAt );
 #endif
 					BandNoRun++;
 					Prof.Out( "b.keep" );
@@ -4002,7 +4041,7 @@ namespace Unpasm {
 				return true;
 			}
 #if LMTOOLS
-			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces ({1} list), {2} sums, width {3}, {4} states: {5} sums' ends, {6} orders run, bad {7}, not valid {8}, not by the stripper {9}, not good {10}; {11} ms", N, NList, Sp.Count, d, K, nCur, nRuns, nBadSum, nBadValid, nNotRun, nNotGood, W.ElapsedMilliseconds );
+			if( Environment.GetEnvironmentVariable( "UNPASM_BANDDIAG" ) != null ) Console.WriteLine( "    band: {0} faces ({1} list), {2} sums, width {3}, {4} states: {5} sums' ends, {6} orders run, bad {7}, not valid {8}, not by the stripper {9}, not good {10}; {11} ms; cut at {12} places, {13} children{14}", N, NList, Sp.Count, d, K, nCur, nRuns, nBadSum, nBadValid, nNotRun, nNotGood, W.ElapsedMilliseconds, nCutFaces, nBandCut - nCutAt, sOff );
 #endif
 			return false;
 		}
@@ -4011,6 +4050,7 @@ namespace Unpasm {
 		// reach into memory each; emptied by the stamp)...
 		ulong[] _bsCell;
 		uint _nBsStamp;
+		long nBandCut;		// (the children dropped where HK is full: the diag)
 		unsafe void _BandStep( int k, int d, int nA, int nCur, int nRem, double fSlack, int HK, int EK, int[] Ord, int[] Rot, int[][] aPred, int[] anFirst, int[] anIntro, float[][] P, float[] afLo, float[] afHi,
 			double[][] ExRef, double[][] ExFace, double[] afScale, double[] afCentre, double[] afHalf, int[] cPa, ulong[] cMa, float[] cSa, int[] cCosta, int[] nPa, ulong[] nMa, float[] nSa, int[] nCosta, int[] nPara, int[] nMva, double[] nScorea,
 			int[] eChilda, int[] ePara, int[] eMva, int[] anStampa, ref int nStampR, ref int nNextR, ref int nEdgesR, int[] anAxisIn, long[] anNear, long[] anMinOff, long[] anMaxOff, ref int nEndTried ) {
@@ -4128,7 +4168,7 @@ namespace Unpasm {
 								if( cCost[i] + nEC < nCost[nAt] ) nCost[nAt] = cCost[i] + nEC;
 								continue;
 							}
-							if( nNext >= HK ) continue;
+							if( nNext >= HK ) { nBandCut++; continue; }
 							pc[0] = h; pc[1] = (nBs << 32) | (uint)nNext;
 							if( nEdges < EK ) { eChild[nEdges] = nNext; ePar[nEdges] = i; eMv[nEdges] = (q << 4) | (r << 2) | nEC; nEdges++; }
 							nP[nNext] = p2; nM[nNext] = m2;

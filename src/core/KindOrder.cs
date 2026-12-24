@@ -388,7 +388,7 @@ namespace Unpasm {
 
 		// A compiled list and what the source gives pasm for it: the source's triangles in their order and corners, as the list's
 		// own vertices (a two-sided material's backs after its fronts, corners v1, v0, v2)...
-		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); }
+		public class ListIn { public Mat M; public XbMesh Mesh; public XbCluster C; public List<int[]> Want, In = new List<int[]>(); public List<int> From = new List<int>(); public List<Mat> Src = new List<Mat>(); public List<bool> Back = new List<bool>(); }
 
 		public static List<ListIn> Lists( ApeFile f, XbWorld w ) {
 			var Out = new List<ListIn>();
@@ -414,7 +414,7 @@ namespace Unpasm {
 						int nAt = 0;
 						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + _Off( x.Pos, v[k].Pos ); } ); } ).First();
 						h[nAt].Item1.In.Add( _Turned( h[nAt], v ) );
-						h[nAt].Item1.From.Add( (int)(n / 3) );
+						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.Src.Add( a ); h[nAt].Item1.Back.Add( nPass == 1 );
 						h.RemoveAt( nAt );
 					}
 				}

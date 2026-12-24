@@ -153,7 +153,7 @@ namespace Unpasm {
 		}
 
 		// The axis a normal leans to most; ties to x, then y...
-		static int _Axis( float[] n ) {
+		public static int _Axis( float[] n ) {
 			float ax = Math.Abs( n[0] ), ay = Math.Abs( n[1] ), az = Math.Abs( n[2] );
 			return ax >= ay && ax >= az ? 0 : (ay >= ax && ay >= az ? 1 : 2);
 		}
@@ -260,7 +260,7 @@ namespace Unpasm {
 			return (float)((double)(float)(int)(((double)x + (double)0.0005f) * 1000.0) * (double)0.001f);
 		}
 
-		static void _Boxes( List<Tri> T, List<Chart> Charts, float fLumel ) {
+		public static void _Boxes( List<Tri> T, List<Chart> Charts, float fLumel ) {
 			float fInv = 1f / fLumel;
 			foreach( Chart C in Charts ) {
 				float[] Lo = { float.MaxValue, float.MaxValue, float.MaxValue }, Hi = { float.MinValue, float.MinValue, float.MinValue };
@@ -337,7 +337,7 @@ namespace Unpasm {
 			return fArea;
 		}
 
-		static bool _Budget( string sAid, out double fMB ) {
+		public static bool _Budget( string sAid, out double fMB ) {
 			fMB = 0;
 			if( !File.Exists( sAid ) ) return false;
 			foreach( string l in File.ReadAllLines( sAid ) ) {

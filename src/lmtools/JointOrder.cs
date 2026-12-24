@@ -1769,7 +1769,9 @@ namespace Unpasm {
 						KindOrder.UnList u; if( am.Layers[0].TwoSided == 0 && Un.TryGetValue( am, out u ) && u.N.Count == am.NumIndices / 3 && L.Count == u.N.Count * 9 ) { var Os = _UnOrders( u, 400, Rng ); UnOf[UnOf.Count - 1] = Tuple.Create( am, new List<int[]> { Enumerable.Range( 0, u.N.Count ).ToArray() }.Concat( Os ).ToList() ); foreach( int[] o in Os ) Seq[Seq.Count - 1].Add( o.SelectMany( n => L.GetRange( n * 9, 9 ) ).ToArray() ); }
 					}
 					else {
-						List<Alt> A = null; if( m.Mine.Count > 0 ) Alts.TryGetValue( m.Mine[0].L.M.Vol + "." + m.Mine[0].L.M.Compiled, out A ); if( A == null || A.Count == 0 || !A.All( q => q.M.ContainsKey( m ) ) ) A = new List<Alt> { _AltOf( m.Mine, new List<Mat> { m } ) };
+						List<Alt> A = null; if( m.Mine.Count > 0 ) Alts.TryGetValue( m.Mine[0].L.M.Vol + "." + m.Mine[0].L.M.Compiled, out A ); { Func<List<int>, List<int>> Cut = M => M.Where( n => Par.ContainsKey( m.First + n ) ).ToList(); List<int> C0 = Cut( m.M ); var Now = _AltOf( m.Mine, new List<Mat> { m } );
+							// (only those with the cut triangles in the order they have now: another goes with other volumes' orders)
+							A = new List<Alt> { Now }.Concat( A == null ? new List<Alt>() : A.Where( q => q.M.ContainsKey( m ) && Cut( q.M[m] ).SequenceEqual( C0 ) ) ).ToList(); }
 						Seq.Add( A.Select( q => _AltCorners( x, m, q ) ).ToList() ); AltsOf.Add( A );
 					}
 					MatOf.Add( m ); nC += Seq[Seq.Count - 1][0].Length / 3;
@@ -2227,7 +2229,8 @@ namespace Unpasm {
 				if( s_nTie > 200 ) _Tie( x, AllMs, All, Lk, s_sParents, s_nTie, sWorld, bSay ); else _Globe( x, AllMs, All, Lk, s_sParents, (int)s_nTie, sWorld, bSay );
 				if( s_sParents != null ) _Agree( x, AllMs, All, Lk, s_sParents, sWorld, bSay );
 				if( s_nKeys > 0 ) _KeyKinds( x, AllMs, All, Lk, s_sParents, s_nKeys, sWorld, bSay );
-				if( s_nSums > 0 ) _Sums( x, AllMs, All, Lk, s_sParents, s_nSums, sWorld, bSay ); if( s_sParents != null && s_nSums > 0 ) _Agree( x, AllMs, All, Lk, s_sParents, sWorld, bSay ); foreach( Mat m in AllMs ) m.Write(); s_Only = null;
+				if( s_nSums > 0 ) _Sums( x, AllMs, All, Lk, s_sParents, s_nSums, sWorld, bSay ); { int nBad = 0; foreach( var g in AllMs.GroupBy( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) ) ) { int nC; _Rank( x, g.Select( m => m.M.Select( n => m.First + n ).ToList() ), _ParentOf( s_sParents, All ), null, new Random( 1 ), out nC ); nBad += nC; } Console.WriteLine( "{0}: after the averages {1} circles by the volumes", sWorld, nBad ); }
+				if( s_sParents != null && s_nSums > 0 ) _Agree( x, AllMs, All, Lk, s_sParents, sWorld, bSay ); foreach( Mat m in AllMs ) m.Write(); s_Only = null;
 				// (the lists' orders kept for the next time)
 				foreach( LJ a in All.Where( a => a.Strip && a.Right ) ) Have[a.Key] = _Line( a ).Split( new[] { ' ' }, 4 )[3];
 				File.WriteAllLines( sStore, Have.OrderBy( h => h.Key, StringComparer.Ordinal ).Select( h => "#! listorder " + h.Key + " " + h.Value ) );

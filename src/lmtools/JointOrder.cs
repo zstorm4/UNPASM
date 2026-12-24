@@ -1110,6 +1110,7 @@ namespace Unpasm {
 			// keys of the volumes it touches allow, and at each key's own place one that touches all the volumes that have it)
 			public bool Say; public Dictionary<string, List<KindOrder.UnList>> Un = new Dictionary<string, List<KindOrder.UnList>>(); public Func<KindOrder.UnList, int, long> NodeOf;
 			public List<long> Undrawn( string k, long p0, out int nDeep ) { if( !m_Hit.ContainsKey( k ) ) m_Hit[k] = Orders[k].ToDictionary( n => n, n => { Vec3[] q = At( n ); return Tch.Of( q[0], q[1], q[2] ); } ); return _Undrawn( k, p0, out nDeep ); }
+			int m_nInUn;
 			List<long> _Undrawn( string k, long p0, out int nDeep ) {
 				nDeep = 0; List<KindOrder.UnList> Us = Un[k]; List<long> O = Orders[k]; int N = O.Count; Dictionary<long, HashSet<int>> Hit = m_Hit[k]; var Rng = new Random( 9 );
 				var Pcs = O.ToDictionary( n => n, n => new List<Tuple<int, int>>() ); for( int u = 0; u < Us.Count; u++ ) for( int z = 0; z < Us[u].N.Count; z++ ) { List<Tuple<int, int>> l; if( !Pcs.TryGetValue( NodeOf( Us[u], Us[u].N[z] ), out l ) ) return null; l.Add( Tuple.Create( u, z ) ); }
@@ -1139,6 +1140,27 @@ namespace Unpasm {
 						Can( Left[nPick], true ); Out.Add( Left[nPick] ); Left.RemoveAt( nPick );
 					}
 					nDeep = Math.Max( nDeep, Out.Count ); Steps += 200; if( Left.Count == 0 ) return Out;
+				}
+				// (from an order the volumes take, moved about till the keys take it too)
+				{
+					var DueN = new Dictionary<long, long>( DueOf ); long nFar = Max - p0 + 1; int[] anNext = new int[Us.Count]; var In = Us.Select( u => new HashSet<int>() ).ToArray(); var Done = Us.Select( u => new bool[u.N.Count] ).ToArray();
+					Func<List<long>, bool> Valid = Q => {
+						for( int u = 0; u < Us.Count; u++ ) { anNext[u] = 0; In[u].Clear(); Array.Clear( Done[u], 0, Done[u].Length ); }
+						foreach( long n in Q ) foreach( var q in Pcs[n] ) { int u = q.Item1; KindOrder.UnList U = Us[u]; foreach( int y in Pred[q] ) if( !Done[u][y] ) return false; foreach( int i in U.V[q.Item2] ) { if( U.Known.Contains( i ) || In[u].Contains( i ) ) continue; if( anNext[u] >= U.Own.Length || U.Own[anNext[u]] != i ) return false; anNext[u]++; In[u].Add( i ); } Done[u][q.Item2] = true; }
+						return true;
+					};
+					var MustHit = Must.ToDictionary( m => m.Key, m => new HashSet<long>( O.Where( n => m.Value.All( v => Hit[n].Contains( v ) ) ) ) );
+					Func<List<long>, long> Cost = Q => { long f = 0; for( int i = 0; i < Q.Count; i++ ) f += Math.Max( 0, i - DueN[Q[i]] ); foreach( var m in Must ) { int nNear = -1; for( int d = 0; d < N && nNear < 0; d++ ) if( (m.Key - d >= 0 && MustHit[m.Key].Contains( Q[m.Key - d] )) || (m.Key + d < N && MustHit[m.Key].Contains( Q[m.Key + d] )) ) nNear = d; f += nNear < 0 ? 50 : nNear == 0 ? 0 : 2 + nNear; } return f; };
+					var FarWas = Far; int nD2; Far = new Dictionary<int, long>(); bool bSayWas = Say; Say = false; List<long> C = null; m_nInUn++; if( m_nInUn == 1 ) C = _Undrawn( k, 0, out nD2 ); m_nInUn--; Far = FarWas; Say = bSayWas;
+					if( C != null && Valid( C ) ) {
+						long nCur = Cost( C ), nBest = nCur; double fT = 3; var CBest = C;
+						for( int n = 0; n < 400000 && nCur > 0; n++ ) { int a = Rng.Next( N ), b = Rng.Next( 3 ) == 0 ? Rng.Next( N ) : Math.Max( 0, Math.Min( N - 1, a + Rng.Next( 21 ) - 10 ) ), nLen = Rng.Next( 4 ) == 0 ? 1 + Rng.Next( 6 ) : 1; if( a == b || a + nLen > N ) continue; var Q = new List<long>( C ); var R = Q.GetRange( a, nLen ); Q.RemoveRange( a, nLen ); Q.InsertRange( Math.Min( b, Q.Count ), R ); long nNew = Cost( Q ); if( nNew > nCur && Rng.NextDouble() >= Math.Exp( (nCur - nNew) / fT ) ) continue; if( !Valid( Q ) ) continue; C = Q; nCur = nNew; if( nCur < nBest ) { nBest = nCur; CBest = C; } fT = Math.Max( 0.3, fT * 0.99998 ); }
+						if( nCur == 0 ) return C; C = CBest; nCur = nBest; if( Environment.GetEnvironmentVariable( "W4_KEYS2" ) != null && nCur < 20 ) {
+							// (what holds each of the last ones back)
+							for( int i = N - 14; i < N; i++ ) { long n = C[i]; int nLo = i; var Q = new List<long>( C ); for( int j = i - 1; j >= 0; j-- ) { Q.RemoveAt( j + 1 ); Q.Insert( j, n ); if( !Valid( Q ) ) break; nLo = j; } Console.WriteLine( "        place {0}: {1} (due {2}, {3} pieces, touches {4}) can go up to {5}, held by {6}", i, n, DueN[n], Pcs[n].Count, string.Join( ",", Hit[n].OrderBy( v => v ) ), nLo, nLo > 0 ? C[nLo - 1] + "" : "none" ); }
+						}
+						if( Environment.GetEnvironmentVariable( "W4_KEYS2" ) != null ) { Console.WriteLine( "      undrawn {0}: moved about, still {1} off", MatOf[k].Layers[0].Texnames[0], nBest ); Console.WriteLine( "        from {0}: {1}", p0, string.Join( "; ", Must.Where( m => !m.Value.All( v => Hit[C[m.Key]].Contains( v ) ) ).Select( m => "at " + m.Key + " none that touches " + string.Join( ",", m.Value ) + ": those that do stand at " + string.Join( " ", Enumerable.Range( 0, N ).Where( i => m.Value.All( v => Hit[C[i]].Contains( v ) ) ).Select( i => i + "(" + C[i] + ")" ) ) ) ) ); for( int i = 0; i < N; i++ ) if( i > DueN[C[i]] ) Console.WriteLine( "        {0} at {1}, due {2}, touches {3}", C[i], i, DueN[C[i]], string.Join( ",", Hit[C[i]].OrderBy( v => v ) ) ); }
+					}
 				}
 				if( nDeep >= 0 ) Console.WriteLine( "      undrawn {0}: {1} of {2} laid at most", MatOf[k].Layers[0].Texnames[0], nDeep, N ); return null;
 			}
@@ -1205,6 +1227,7 @@ namespace Unpasm {
 						foreach( var g in Clip.Clip( t, PasmClip.FaceNormal( t ) ).GroupBy( p => p.Vol ) ) { List<long> H; if( !ByVol.TryGetValue( string.Format( "vol{0:00}", g.Key ), out H ) ) continue; int z = 0; foreach( var p in g ) { if( z >= H.Count ) break; Vec3[] v = P3( H[z++] ); if( Enumerable.Range( 0, 3 ).All( c => Math.Abs( v[c].X - p.V[c].P.X ) + Math.Abs( v[c].Y - p.V[c].P.Y ) + Math.Abs( v[c].Z - p.V[c].P.Z ) < 0.01 ) ) nRight++; } }
 						if( nRight > nBest ) { nBest = nRight; nBestR = r; }
 					}
+					if( bSay && nBest < Mine.Count ) Console.WriteLine( "  undrawn cut triangle {0}: {1} of {2} pieces as the clipper files them, from corner {3}: {4}", -1 - Corner.Count, nBest, Mine.Count, nBestR, f[0] );
 					if( nBest == Mine.Count ) nExact++; int nNo = Corner.Count; Corner.Add( Enumerable.Range( 0, 9 ).Select( c => q[(nBestR * 3 + c) % 9] ).ToArray() ); Fit[nNo] = 1; foreach( long i in Mine ) Key[i] = nNo; nGot++;
 				}
 				Console.WriteLine( "{0}: undrawn triangles whole again: {1} ({2} with every piece as the clipper files it), {3} whose pieces are not here", sWorld, nGot, nExact, nMiss );

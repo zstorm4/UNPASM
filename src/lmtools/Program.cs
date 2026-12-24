@@ -143,7 +143,9 @@ namespace Unpasm {
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
+				case "walkfix":	return WalkLists.Fix( asArgs );
 				case "walklists":	return WalkLists.Run( asArgs );
+				case "listtris":	return ListTris.Run( asArgs );
 				case "wldkeys":	return WorldKeys.Run( asArgs );
 				case "parents":	return ParentFinder.Run( asArgs );
 				case "clipcheck":	return ClipCheck.Run( asArgs );

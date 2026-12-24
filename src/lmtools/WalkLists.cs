@@ -4,7 +4,8 @@
 //
 // Author: 3DS port
 //////////////////////////////////////////////////////////////////////////////////////
-// walklists <mst> <folder of .wld> <out folder> [<world>...] [-v]: <out>\<world>.tsv as "wldkinds -strips", a line a world printed
+// walklists <mst> <folder of .wld> <out folder> [<world>...] [-v] [-solve]: <out>\<world>.tsv as "wldkinds -strips", a line a world printed; -solve: each list drawn
+//   otherwise with all its triangles there searched (KindOrder.Search), its order now and the one found into <out>\<world>.lines
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -22,9 +23,11 @@ namespace Unpasm {
 	static class WalkLists {
 		// The pieces, one segment a volume, each source material's in the order pasm files them; a two-sided one's backs, cut for themselves,
 		// after its fronts (Both: the materials that hold them already)...
-		public static ApeFile Cut( ApeFile f, byte[] aWorld, HashSet<ApeMaterial> Both ) {
+		public static ApeFile Cut( ApeFile f, byte[] aWorld, HashSet<ApeMaterial> Both, Dictionary<ApeMaterial, List<int[]>> Whence = null ) {
 			var C = new PasmClip( aWorld ); var Out = new ApeFile(); var Segs = new SortedDictionary<int, ApeSegment>();
+			int nMat = -1;		// (Whence: each piece's source material, triangle, side, and how many pieces that side came to)
 			foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) {
+				nMat++;
 				bool bTwo = m.Layers.Count > 0 && m.Layers[0].TwoSided != 0;
 				var Mine = new Dictionary<int, ApeMaterial>(); var Idx = new Dictionary<int, List<uint>>();
 				for( int nPass = 0; nPass < (bTwo ? 2 : 1); nPass++ ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
@@ -34,10 +37,12 @@ namespace Unpasm {
 					if( nPass == 1 ) {
 						t = new[] { t[1], t[0], t[2] }.Select( v => new PasmClip.Vert { P = v.P, A = v.A.Select( ( a, k ) => k < 3 ? -a : a ).ToArray() } ).ToArray(); fn = new Vec3( -fn.X, -fn.Y, -fn.Z );
 					}
-					foreach( PasmClip.Piece p in C.Clip( t, fn ) ) {
+					List<PasmClip.Piece> Pieces = C.Clip( t, fn );
+					foreach( PasmClip.Piece p in Pieces ) {
 						ApeSegment s; ApeMaterial q;
 						if( !Segs.TryGetValue( p.Vol, out s ) ) Segs[p.Vol] = s = new ApeSegment { Name = string.Format( "vol{0:D2}", p.Vol ), Unused = sg.Unused };
-						if( !Mine.TryGetValue( p.Vol, out q ) ) { Mine[p.Vol] = q = LmWalk.Copy( m ); Idx[p.Vol] = new List<uint>(); s.Materials.Add( q ); if( bTwo ) Both.Add( q ); }
+						if( !Mine.TryGetValue( p.Vol, out q ) ) { Mine[p.Vol] = q = LmWalk.Copy( m ); Idx[p.Vol] = new List<uint>(); s.Materials.Add( q ); if( bTwo ) Both.Add( q ); if( Whence != null ) Whence[q] = new List<int[]>(); }
+						if( Whence != null ) Whence[q].Add( new[] { nMat, i / 3, nPass, Pieces.Count } );
 						foreach( PasmClip.Vert v in p.V ) {
 							BinWriter W = new BinWriter(); x[0].Write( W ); ApeVert a = ApeVert.Read( new ApeReader( W.ToArray() ) );
 							a.Pos = v.P; a.Norm = new Vec3( v.A[0], v.A[1], v.A[2] ); a.U[0] = v.A[3]; a.V[0] = v.A[4]; a.A = v.A[5];
@@ -51,7 +56,83 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// Every item of a data file's "#! walk tris" lines on its own: a run opened, a triangle or a P item from corner r...
+		static List<string> _Items( string sLine ) {
+			var Out = new List<string>();
+			foreach( string x in sLine.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 3 ) ) {
+				int nPlus = x[0] == 'P' || x[0] == 'N' ? -1 : x.IndexOf( '+' );
+				if( nPlus < 0 ) { Out.Add( x ); continue; }
+				char c = x[nPlus - 1]; string[] q = x.Substring( 0, nPlus - 1 ).Split( '.' ); int n = int.Parse( q[2] );
+				for( int i = 0; i < int.Parse( x.Substring( nPlus + 1 ) ); i++ ) Out.Add( q[0] + "." + q[1] + "." + (n + i) + c );
+			}
+			return Out;
+		}
+		static string _Turned( string x, int r ) {
+			if( r == 0 ) return x;
+			if( x[0] == 'P' ) { string[] a = x.Substring( 1 ).Split( ',' ); return "P" + a[r] + "," + a[(r + 1) % 3] + "," + a[(r + 2) % 3]; }
+			int[] t = LmWalk.Turns[LmWalk.LETTERS.IndexOf( x[x.Length - 1] )], u = { t[r], t[(r + 1) % 3], t[(r + 2) % 3] };
+			return x.Substring( 0, x.Length - 1 ) + LmWalk.LETTERS[Array.FindIndex( LmWalk.Turns, y => y.SequenceEqual( u ) )];
+		}
+
+		// walkfix <mst> <folder of .wld> <folder of data files> <out folder> <world> [<volume.material.list>,...] [-max n]: the lists all of whose triangles are
+		// there, in an order that does not give the compiled one, searched, and the walk's items put in the order found: only items that are one
+		// uncut triangle of that list alone, in the places those items have among the kind's others...
+		public static int Fix( string[] asArgs ) {
+			int nX = Array.IndexOf( asArgs, "-max" ), nMax = nX > 0 ? int.Parse( asArgs[nX + 1] ) : 400; if( nX > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nX && i != nX + 1 ).ToArray();
+			KindOrder.s_bSay = asArgs.Contains( "-v" ); asArgs = asArgs.Where( x => x != "-v" ).ToArray();
+			string sWorld = asArgs[5].ToLowerInvariant(); HashSet<string> Only = asArgs.Length > 6 ? new HashSet<string>( asArgs[6].Split( ',' ) ) : null; Directory.CreateDirectory( asArgs[4] );
+			using( Mst M = new Mst( asArgs[1] ) ) {
+				MstEntry e = M.Entries.First( x => x.Ext == "wld" && x.Base.ToLowerInvariant() == sWorld ); XbWorld w = XbWorld.Read( M, e );
+				ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[2], sWorld + ".wld" ) ) ); var Whence = new Dictionary<ApeMaterial, List<int[]>>(); KindOrder.Both.Clear();
+				ApeFile p = Cut( f, M.Read( e ), KindOrder.Both, Whence );
+				// (the kinds' lines, one a material of the source)
+				string[] asLines = File.ReadAllLines( Path.Combine( asArgs[3], sWorld + ".txt" ) ); var Kinds = new List<List<string>>(); var At = new List<int>(); int nKind = -1;
+				for( int i = 0; i < asLines.Length; i++ ) {
+					if( asLines[i].StartsWith( "#! walk kind " ) ) { nKind++; Kinds.Add( new List<string>() ); At.Add( -1 ); }
+					else if( asLines[i].StartsWith( "#! walk tris " ) ) { Kinds[nKind].AddRange( _Items( asLines[i] ) ); if( At[nKind] < 0 ) At[nKind] = i; else asLines[i] = null; }
+				}
+				List<ApeMaterial> Mats = f.Segments.SelectMany( s => s.Materials ).ToList(); int nOff = 0; var KindOf = new List<int>();		// (a kind with no triangle left is no material)
+				for( int k = 0; k < Kinds.Count; k++ ) if( Kinds[k].Count > 0 && KindOf.Count < Mats.Count && Kinds[k].Count == Mats[KindOf.Count].NumIndices / 3 ) KindOf.Add( k ); else nOff++;
+				if( KindOf.Count != Mats.Count ) throw new Exception( string.Format( "{0}: the data file's kinds are not the world's materials ({1} of {2} found)", sWorld, KindOf.Count, Mats.Count ) );
+				var Solved = new Dictionary<string, List<int[]>>(); KindOrder.Found = ( k, P ) => Solved[k] = P;
+				var Before = KindOrder.Lists( p, w ).Where( x => x.In.Count == x.Want.Count && (Only == null || Only.Contains( KindOrder.KeyOf( x ) )) && !KindOrder.Right( x, x.In ) ).ToList();
+				var InWas = Before.ToDictionary( x => KindOrder.KeyOf( x ), x => x.In.Select( t => (int[])t.Clone() ).ToList() );
+				Console.WriteLine( "{0}: {1}", sWorld, KindOrder.Search( p, w, nMax, null, null, 1, null, new HashSet<string>( InWas.Keys ) ) ); KindOrder.Found = null;
+				var Touched = new HashSet<int>();
+				foreach( KindOrder.ListIn L in Before ) {
+					string sKey = KindOrder.KeyOf( L ); List<int[]> P; if( !Solved.TryGetValue( sKey, out P ) ) continue;
+					List<int[]> In = InWas[sKey]; var Src = Enumerable.Range( 0, In.Count ).Select( k => Whence[L.FromM[k].M][L.From[k]] ).ToList();
+					if( Src.Any( s => s[0] != Src[0][0] || s[3] != 1 || s[2] != 0 ) || Mats[Src[0][0]].Layers[0].TwoSided != 0 ) { Console.WriteLine( "  {0}: holds pieces of cut triangles or two kinds: left ({1} of {2} whole)", sKey, Src.Count( s => s[3] == 1 ), Src.Count ); continue; }
+					List<string> K = Kinds[KindOf[Src[0][0]]]; int[] Slots = Src.Select( s => s[1] ).OrderBy( x => x ).ToArray(); var New = new List<string>(); var Used = new HashSet<int>();
+					foreach( int[] t in P ) {
+						int n = Enumerable.Range( 0, In.Count ).First( k => !Used.Contains( k ) && Decompile._RotKey( In[k][0], In[k][1], In[k][2] ) == Decompile._RotKey( t[0], t[1], t[2] ) ); Used.Add( n );
+						New.Add( _Turned( K[Src[n][1]], Array.IndexOf( In[n], t[0] ) ) );
+					}
+					int nMoved = Enumerable.Range( 0, New.Count ).Count( k => K[Slots[k]] != New[k] );
+					for( int k = 0; k < New.Count; k++ ) K[Slots[k]] = New[k];
+					Touched.Add( KindOf[Src[0][0]] ); Console.WriteLine( "  {0}: {1} of {2} items moved or turned", sKey, nMoved, New.Count );
+				}
+				for( int k = 0; k < Kinds.Count; k++ ) if( At[k] >= 0 ) asLines[At[k]] = "#! walk tris " + string.Join( " ", _Runs( Kinds[k] ) );
+				File.WriteAllLines( Path.Combine( asArgs[4], sWorld + ".txt" ), asLines.Where( x => x != null ) );
+			}
+			return 0;
+		}
+		static List<string> _Runs( List<string> L ) {
+			var Out = new List<string>();
+			for( int i = 0; i < L.Count; ) {
+				int j = i + 1; string x = L[i];
+				if( x[0] != 'P' && x[0] != 'N' ) {
+					char c = x[x.Length - 1]; int nDot = x.LastIndexOf( '.' ), n = int.Parse( x.Substring( nDot + 1, x.Length - nDot - 2 ) );
+					while( j < L.Count && L[j] == x.Substring( 0, nDot + 1 ) + (n + j - i) + c ) j++;
+					if( j - i > 1 ) x += "+" + (j - i);
+				}
+				Out.Add( x ); i = j;
+			}
+			return Out;
+		}
+
 		public static int Run( string[] asArgs ) {
+			bool bSolve = asArgs.Contains( "-solve" ); asArgs = asArgs.Where( x => x != "-solve" ).ToArray();
 			KindOrder.s_bSay = asArgs.Contains( "-v" ); asArgs = asArgs.Where( x => x != "-v" ).ToArray(); Directory.CreateDirectory( asArgs[3] );
 			var Want = new HashSet<string>( asArgs.Skip( 4 ), StringComparer.OrdinalIgnoreCase );
 			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
@@ -59,7 +140,12 @@ namespace Unpasm {
 				XbWorld w = XbWorld.Read( M, e ); KindOrder.Both.Clear();
 				ApeFile f = Cut( ApeFile.Read( File.ReadAllBytes( sFile ) ), M.Read( e ), KindOrder.Both );
 				using( var Tsv = new StreamWriter( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".tsv" ) ) ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base.ToLowerInvariant() ) );
-				Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Undrawn( f, w ) );
+				if( bSolve ) {
+					string sOut = Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".lines" ); File.Delete( sOut );
+					foreach( KindOrder.ListIn L in KindOrder.Lists( f, w ) ) if( L.In.Count == L.Want.Count && !KindOrder.Right( L, L.In ) ) File.AppendAllLines( sOut, KindOrder.OrderLine( L, L.In ).Select( x => "now " + x ) );
+					Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, 400, null, null, 1, x => File.AppendAllLines( sOut, x ) ) );
+				}
+				if( !bSolve ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Undrawn( f, w ) );
 			}
 			return 0;
 		}

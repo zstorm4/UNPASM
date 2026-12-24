@@ -495,8 +495,8 @@ namespace Unpasm {
 						List<Tuple<ListIn, int[]>> h;
 						if( !Of.TryGetValue( _Wound( v[0].Pos, v[1].Pos, v[2].Pos ), out h ) || h.Count == 0 ) continue;
 						// (of several on these corners the one with the source's texture coordinates and exact place)
-						int nAt = 0;
-						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + _Off( x.Pos, v[k].Pos ); } ); } ).First();
+						int nAt = 0; float nSign = nPass == 1 ? -1 : 1;
+						if( h.Count > 1 ) nAt = Enumerable.Range( 0, h.Count ).OrderBy( j => { var q = _Turned( h[j], v ); return Enumerable.Range( 0, 3 ).Sum( k => { var x = Mesh.GetVertex( h[j].Item1.C.VB, q[k] ); return (double)Math.Abs( x.U[0] - v[k].U[0] ) + Math.Abs( x.V[0] - v[k].V[0] ) + Math.Abs( x.Norm.X - v[k].Norm.X * nSign ) + Math.Abs( x.Norm.Y - v[k].Norm.Y * nSign ) + Math.Abs( x.Norm.Z - v[k].Norm.Z * nSign ) + _Off( x.Pos, v[k].Pos ); } ); } ).ThenBy( j => h[j].Item2.Max() ).First();		// (and its normals; twins alike in all of that differ by their charts alone, and pasm numbered the first one's vertices first: Hold volume 4, 25 and 68)
 						h[nAt].Item1.In.Add( _Turned( h[nAt], v ) );
 						h[nAt].Item1.From.Add( (int)(n / 3) ); h[nAt].Item1.FromM.Add( a );
 						h.RemoveAt( nAt );
@@ -683,6 +683,8 @@ namespace Unpasm {
 		// compiled list's triangles (its list and then its strips, as XbMesh.Triangles has them) in the source's order: n, a-b a run of them up or down,
 		// n.r from its corner r.  Several lines of one list follow on each other.  No value of the master is in it...
 		static int _VolOf( ApeSegment sg ) { int n; return sg.Name.StartsWith( "vol" ) && int.TryParse( sg.Name.Substring( 3 ).Split( '_' )[0], out n ) ? n : -1; }
+		public static string KeyOf( ListIn L ) { return _ListKey( L ); }
+		public static Action<string, List<int[]>> Found;		// (each list Search solves: its key and order)
 		static string _ListKey( ListIn L ) { return _VolOf( L.M.Sg ) + "." + L.M.Compiled + "." + L.Mesh.Materials[L.M.Compiled].Clusters.IndexOf( L.C ); }
 		public static List<string> OrderLine( ListIn L, List<int[]> P ) {
 			var By = new Dictionary<string, Queue<int>>();
@@ -1075,7 +1077,7 @@ namespace Unpasm {
 					if( !_PutList( L, P ) ) break;
 					int nNow = Score == null ? 0 : Score( nVolume );
 					if( s_bSay && Score != null ) Console.WriteLine( "        {0} triangles at retail's texels, {1} before", nNow, nBase );
-					if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; if( Lines != null ) Lines( OrderLine( L, P ) ); break; }
+					if( nNow >= nBase ) { bDone = true; nGain += nNow - nBase; if( Found != null ) Found( _ListKey( L ), P ); if( Lines != null ) Lines( OrderLine( L, P ) ); break; }
 					_PutList( L, Was );
 				}
 				StripOrder.TargetStrips = null; StripOrder.LoOverride = -1;

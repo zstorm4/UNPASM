@@ -467,7 +467,7 @@ namespace Unpasm {
 			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 ) {
 				foreach( Tri d in In[m] ) {
 					Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d || Moved( d, h ) ) continue;
-					var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); var Pc = Clip.Clip( t, PasmClip.FaceNormal( t ) ); if( Pc.Any( p => p.Cut ) ) continue;
+					var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); var Pc = Clip.Clip( t, PasmClip.FaceNormal( t ) ); if( Pc.Count == 0 || Pc.Any( p => p.Cut ) ) continue;
 					if( VolNorm == null ) {
 						VolNorm = new Dictionary<string, HashSet<string>>(); VolVec = new Dictionary<string, Vec3>();
 						foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {

@@ -4793,6 +4793,14 @@ namespace Unpasm {
 							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
 							var Say = new System.Text.StringBuilder();
 							Rec.Walk = WalkMaker.Make( r.Ape, ApeFile.Read( File.ReadAllBytes( sDes ) ), Say );
+							// (a kind of nothing but undrawn triangles with no collision has only the designers' word: left out where retail's volume keys
+							// agree better without it, Journey 2's "startstop")
+							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK -= 2 ) {
+								if( Rec.Walk[nK + 1].Split( ' ' ).Skip( 3 ).Any( x => x[0] != 'N' ) ) continue;
+								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
+								Func<List<string>, int> Keys = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
+								if( Keys( Less ) > Keys( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
+							}
 							Directory.CreateDirectory( Path.Combine( asArgs[2], "Walk" ) );
 							File.WriteAllLines( Path.Combine( asArgs[2], "Walk", sWorld + ".txt" ), Rec.Walk );
 							Rec.Walk = Rec.Walk.Select( x => x.Substring( 8 ) ).ToList(); Rec.OnlyWalk();

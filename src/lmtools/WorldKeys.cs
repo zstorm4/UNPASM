@@ -83,6 +83,18 @@ namespace Unpasm {
 			return L;
 		}
 
+		// How many of a compiled world's volume keys a source gives, at the base most of them agree on...
+		public static int Right( ApeFile f, XbWorld w, byte[] aWorld ) {
+			int nRoot; List<Node> T = _Tree( aWorld, out nRoot ); List<Tri> L = _Order( f );
+			var Last = new Dictionary<int, int>(); var Hit = new HashSet<int>();
+			for( int i = L.Count - 1; i >= 0 && Last.Count < w.Volumes.Count; i-- ) {
+				Hit.Clear(); _Walk( T, nRoot, w, L[i], Hit );
+				foreach( int v in Hit ) if( !Last.ContainsKey( v ) ) Last[v] = i;
+			}
+			var V = w.Volumes.Where( v => v.Key != 0 && Last.ContainsKey( v.ID ) ).ToList();
+			return V.Count == 0 ? 0 : V.GroupBy( v => (long)v.Key - Last[v.ID] ).Max( g => g.Count() );
+		}
+
 		public static int Run( string[] asArgs ) {
 			bool bSay = asArgs.Contains( "-v" );
 			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x != "-v" ), StringComparer.OrdinalIgnoreCase );

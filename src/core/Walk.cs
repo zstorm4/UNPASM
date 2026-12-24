@@ -5,11 +5,12 @@
 // counts or averages before the cut (basis vectors, edge links, the volumes' keys, the order the pieces come in) needs the triangles whole.
 // Lines of a data file say which pieces were one triangle and in which order the triangles stood; every position, normal, texture
 // coordinate and colour is still the master's: a triangle's corners are corners of its pieces.
-//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1>     a kind (one material of pasm's kong segment), made like that material
+//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1> [order]   a kind (one material of pasm's kong segment), made like that material
 //   #! walk tris <item> ...                                            its triangles in order
 // An item is <segment>.<material>.<triangle><start>[+n]: a triangle of the decompiled world (n of them one after another), its corners from
 // a = 0, b = 1, c = 2, or the back of it, corners turned and normals negated: x = 0 2 1, y = 2 1 0, z = 1 0 2; or P<v>,<v>,<v>: a triangle
 // pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
+// a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like;
 // or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
@@ -43,7 +44,7 @@ namespace Unpasm {
 				Neg[v] = n = (uint)One.Verts.Count; One.Verts.Add( c );
 				return n;
 			};
-			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nBare = 0, nNamed = 0;
+			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
 				if( a[0] == "kind" ) {
@@ -52,6 +53,7 @@ namespace Unpasm {
 					uint nFlags = uint.Parse( a[2], NumberStyles.HexNumber );
 					m.Flags = nFlags; m.Commands.Flags = (byte)nFlags;
 					foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.TwoSided = (byte)(a[3] == "1" ? 1 : 0); l.Commands.Flags = (byte)nFlags; l.Texnames[Decompile.LIGHTMAP_SLOT] = ""; }
+					if( a.Length > 4 ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
 					// (two kinds of the art's that compile alike stay two only by a name of their own in a texture slot nothing reads)
 					if( !Keys.Add( KindOrder.FullKey( m ) + "|" + nFlags ) && m.Layers.Count > 0 ) { m.Layers[0].Texnames[ApeLayer.TEXTURE_MAX - 1] = "walk" + One.Materials.Count; nNamed++; }
 					m.FirstIndex = (uint)One.Indices.Count; m.NumIndices = 0;
@@ -61,8 +63,16 @@ namespace Unpasm {
 				for( int i = 1; i < a.Length; i++ ) {
 					if( a[i][0] == 'P' ) {
 						foreach( string c in a[i].Substring( 1 ).Split( ',' ) ) {
-							bool bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':' );
-							One.Indices.Add( Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack ) );
+							bool bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':', '@' );
+							uint n = Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack );
+							if( r.Length > 2 ) {
+								float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+								BinWriter W = new BinWriter(); One.Verts[(int)n].Write( W );
+								ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
+								v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
+								n = (uint)One.Verts.Count; One.Verts.Add( v ); nGiven++;
+							}
+							One.Indices.Add( n );
 						}
 						m.NumIndices += 3; nCut++;
 						continue;
@@ -90,7 +100,7 @@ namespace Unpasm {
 			}
 			One.Verts = V;
 			f.Segments.Clear(); f.Segments.Add( One );
-			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut );
+			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces ({4} corners not in the master)", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut, nGiven );
 		}
 	}
 }

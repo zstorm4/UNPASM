@@ -694,8 +694,8 @@ namespace Unpasm {
 				if( bFree ) ChainNets = nNetsWas * 3 / 2;
 				_Link None = null;
 				try { foreach( _Link K in Chain ) if( K.L != null && None == null ) { sVars += " " + _ChainVars( Mesh, K, nRound + (bFree ? 8 : 0) ); if( K.Nets.Count == 0 ) None = K; } } finally { ChainNets = nNetsWas; }
-				// (a list left unsolved: its order is not legal, so it has none to begin from; the sum is left as it is)
-				if( None != null ) { _ComboNote( "{0} {1}: left, its list at {2} is not solved", Mesh.Name, sName, None.L.C.ListStart ); break; }
+				// (a list with no legal order as it stands, one left unsolved mostly: none to begin from; the sum is left as it is)
+				if( None != null ) { _ComboNote( "{0} {1}: left, its list at {2} has no legal order as it stands", Mesh.Name, sName, None.L.C.ListStart ); break; }
 				long nBest;
 				bool bPos = X != null && Mesh.Bones.Count > 0;
 				Action Back = () => {

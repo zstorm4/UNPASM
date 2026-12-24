@@ -4800,10 +4800,10 @@ namespace Unpasm {
 							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
 							var Say = new System.Text.StringBuilder();
 							int nOwn; ApeFile fDes = ApeFile.Read( File.ReadAllBytes( sDes ) );
-							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn );
+							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 							Func<List<string>, int> KeysOf = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
 							if( nOwn > 0 ) {
-								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn );
+								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
 								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
 								if( nFront > nEnd ) Rec.Walk = Front;

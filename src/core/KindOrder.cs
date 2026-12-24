@@ -767,16 +767,29 @@ namespace Unpasm {
 			int nAt = (int)a.M.FirstIndex + nTri * 3; uint[] v = { a.Sg.Indices[nAt + 1], a.Sg.Indices[nAt], a.Sg.Indices[nAt + 2] };
 			for( int c = 0; c < 3; c++ ) { BinWriter W = new BinWriter(); a.Sg.Verts[(int)v[c]].Write( W ); ApeVert x = ApeVert.Read( new ApeReader( W.ToArray() ) ); x.Norm = new Vec3( -x.Norm.X, -x.Norm.Y, -x.Norm.Z ); a.Sg.Verts.Add( x ); a.Sg.Indices[nAt + c] = (uint)(a.Sg.Verts.Count - 1); }
 		}
-		// Which face of a two-sided triangle the art has: pasm makes its backs after all the kind's fronts, and a triangle and its back lie in one collision packet
-		// (one box, one leaf), which keeps its triangles in their order: so the one that stands first there is the front...
+		// Which face of a two-sided triangle the art has: pasm makes a kind's backs after all its fronts, so each list of a two-sided material holds its fronts
+		// first and then the backs of the others: the first parts together hold every triangle once.  Where several cuts do, the one whose parts stand in the same
+		// order in both lists.  (Read from the lists as compiled: a list with strips has them in another order and is left as it is)...
 		public static string Fronts( ApeFile f, XbWorld w ) {
-			int nAll = 0, nTurned = 0, nNo = 0; var Coll = new Dictionary<XbMesh, Dictionary<string, XbCollTri>>(); var Of = new Dictionary<Mat, Dictionary<int, XbCollTri[]>>();
-			foreach( ListIn l in Lists( f, w ).Where( q => q.M.M.Layers[0].TwoSided != 0 ) ) {
-				Dictionary<string, XbCollTri> C; if( !Coll.TryGetValue( l.Mesh, out C ) ) { Coll[l.Mesh] = C = new Dictionary<string, XbCollTri>(); foreach( XbCollTri t in l.Mesh.CollTris ) C[t.VB + "/" + Decompile._RotKey( t.Idx[0], t.Idx[2], t.Idx[1] )] = t; }
-				for( int k = 0; k < l.In.Count; k++ ) { XbCollTri t; if( !C.TryGetValue( l.C.VB + "/" + Decompile._RotKey( l.In[k][0], l.In[k][1], l.In[k][2] ), out t ) ) continue; Dictionary<int, XbCollTri[]> h; if( !Of.TryGetValue( l.FromM[k], out h ) ) Of[l.FromM[k]] = h = new Dictionary<int, XbCollTri[]>(); XbCollTri[] q; if( !h.TryGetValue( l.From[k], out q ) ) h[l.From[k]] = q = new XbCollTri[2]; q[l.Back[k] ? 1 : 0] = t; }
+			int nAll = 0, nTurned = 0, nMats = 0; var No = new List<string>(); var Many = new List<string>();
+			foreach( var g in Lists( f, w ).Where( q => q.M.M.Layers[0].TwoSided != 0 ).GroupBy( q => q.M.Vol + "." + q.M.Compiled ) ) {
+				var Ls = g.ToList(); int nTris = Ls.Sum( l => l.In.Count ) / 2; nAll += nTris; nMats++; string sN = g.Key + " " + Ls[0].M.M.Layers[0].Texnames[0] + " (" + nTris + ")"; if( Ls.Count > 2 || Ls.Any( l => l.C.Strips.Count > 0 || l.In.Count != l.Want.Count ) ) { No.Add( sN + " strips" ); continue; }
+				// (each list's triangles as compiled: which one, by its material and number, and which side the source has as its back)
+				var Seq = new List<List<Tuple<string, bool>>>(); var MatOf = new Dictionary<string, Tuple<Mat, int>>();
+				foreach( ListIn l in Ls ) { var At = new Dictionary<string, Queue<int>>(); for( int k = 0; k < l.In.Count; k++ ) { string q = Decompile._RotKey( l.In[k][0], l.In[k][1], l.In[k][2] ); Queue<int> z; if( !At.TryGetValue( q, out z ) ) At[q] = z = new Queue<int>(); z.Enqueue( k ); } Seq.Add( l.Want.Select( t => { int k = At[Decompile._RotKey( t[0], t[1], t[2] )].Dequeue(); string n = l.FromM[k].Seg + "/" + l.FromM[k].Idx + "/" + l.From[k]; MatOf[n] = Tuple.Create( l.FromM[k], l.From[k] ); return Tuple.Create( n, l.Back[k] ); } ).ToList() ); }
+				if( Seq.Count == 1 ) Seq.Add( new List<Tuple<string, bool>>() ); int nBest = -1, nLeast = int.MaxValue, nFew = 0;
+				for( int s0 = 0; s0 <= Math.Min( nTris, Seq[0].Count ); s0++ ) {
+					int s1 = nTris - s0; if( s1 > Seq[1].Count ) continue; var In = new HashSet<string>(); if( !Seq[0].Take( s0 ).Concat( Seq[1].Take( s1 ) ).All( t => In.Add( t.Item1 ) ) ) continue;
+					// (the pairs that stand the other way round among the backs)
+					var F = new Dictionary<string, int>(); int n = 0; foreach( var t in Seq[0].Take( s0 ) ) F[t.Item1] = n++; n += 1000000; foreach( var t in Seq[1].Take( s1 ) ) F[t.Item1] = n++; int nInv = 0;
+					for( int l = 0; l < 2; l++ ) { var B = Seq[l].Skip( l == 0 ? s0 : s1 ).Select( t => F[t.Item1] ).ToList(); for( int a = 0; a < B.Count; a++ ) for( int b = a + 1; b < B.Count; b++ ) if( B[b] < B[a] && (B[a] < 1000000) == (B[b] < 1000000) ) nInv++; }
+					int nTurn = Seq[0].Take( s0 ).Concat( Seq[1].Take( s1 ) ).Count( t => t.Item2 );		// (of two as good the one that turns fewer)
+					if( nInv < nLeast || (nInv == nLeast && nTurn < nFew) ) { nLeast = nInv; nBest = s0; nFew = nTurn; }
+				}
+				if( nBest < 0 ) { No.Add( sN + " no cut" ); continue; } if( nLeast > 0 ) Many.Add( sN + " " + nBest + "+" + (nTris - nBest) + ": " + nLeast + " pairs in another order" );
+				foreach( var t in Seq[0].Take( nBest ).Concat( Seq[1].Take( nTris - nBest ) ) ) if( t.Item2 ) { _TurnOver( MatOf[t.Item1].Item1, MatOf[t.Item1].Item2 ); nTurned++; }
 			}
-			foreach( var m in Of ) foreach( var kv in m.Value ) { XbCollTri a = kv.Value[0], b = kv.Value[1]; nAll++; if( a == null || b == null || a.Tree != b.Tree || a.Node != b.Node || a.Packet != b.Packet || a.Order == b.Order ) { nNo++; continue; } if( b.Order < a.Order ) { nTurned++; _TurnOver( m.Key, kv.Key ); } }
-			return string.Format( "{0} two-sided triangles that collide, {1} turned over to the face that stands first in its collision packet, {2} not told", nAll, nTurned, nNo );
+			return string.Format( "{0} two-sided triangles in {1} materials, {2} turned over; not told: {3}; parts in another order: {4}", nAll, nMats, nTurned, No.Count == 0 ? "none" : string.Join( ", ", No ), Many.Count == 0 ? "none" : string.Join( ", ", Many ) );
 		}
 		public static string PutLists( ApeFile f, XbWorld w, List<string> Lines ) {
 			var Want = new Dictionary<string, List<string>>(); var Mix = new Dictionary<string, List<string>>(); var Flips = new List<string>();

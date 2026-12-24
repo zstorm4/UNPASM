@@ -3709,7 +3709,7 @@ namespace Unpasm {
 				}
 				}
 			} catch( Exception e ) {
-				Console.Error.WriteLine( "unpasm: " + e.Message );
+				Console.Error.WriteLine( "unpasm: " + (Environment.GetEnvironmentVariable( "UNPASM_TRACE" ) != null ? e.ToString() : e.Message) );
 				return 2;
 			}
 			_Usage();

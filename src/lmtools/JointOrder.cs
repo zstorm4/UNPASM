@@ -163,8 +163,9 @@ namespace Unpasm {
 			StripInvert.FirstUseStart = () => Decompile._FirstUseBest( Mesh, C );
 		}
 		// (the measures of a list made ready: its strips, first uses and collision packets)
+		static Dictionary<LJ, Tuple<object[], Dictionary<string, int[]>>> s_Kept = new Dictionary<LJ, Tuple<object[], Dictionary<string, int[]>>>();
 		static void _OpenList( LJ a ) {
-			if( s_Open == a ) return;
+			if( s_Open == a ) return; Tuple<object[], Dictionary<string, int[]>> Kept; if( s_Kept.TryGetValue( a, out Kept ) ) { StripOrder.Restore( Kept.Item1 ); s_Info = Kept.Item2; s_Open = a; return; }		// (opened before: its measures as they were)
 			_Setup( a );
 			StripOrder.OpenOnly = true;
 			StripOrder.Solve( a.ListFaces, a.StripFaces, 100, 1, a.P, a.L.Mesh.CollTris.Count > 0 ? _Chain( a.L.Mesh, a.L.C ) : null, null );
@@ -173,6 +174,7 @@ namespace Unpasm {
 			if( a.L.Mesh.CollTris.Count > 0 ) { var Ch = _Chain( a.L.Mesh, a.L.C )(); foreach( int[] t in a.L.Want ) { string k = Decompile._RotKey( t[0], t[1], t[2] ); if( s_Info.ContainsKey( k ) ) Twice.Add( k ); else s_Info[k] = Ch( t ); } }
 			foreach( string k in Twice ) s_Info[k] = null;
 			s_Open = a;
+			if( s_Kept.Count > 600 ) s_Kept.Clear(); s_Kept[a] = Tuple.Create( StripOrder.Snap(), s_Info );
 		}
 		// Does this order give retail's strips, indices, vertex numbers and collision data (bit by bit: 1 strips, 2 indices, 4 first uses, 8 collision)...
 		static int _Wrong( LJ a, List<int[]> P, bool bQuick ) {
@@ -1881,11 +1883,16 @@ namespace Unpasm {
 				// (the sum first, which is cheap: only an order that gives it is put to the stripper; and now and then another right order is gone on from)
 				var Cl = Mt.Clusters.Select( c => ByC[c] ).ToList(); var Xyz = Cl.ToDictionary( a => a, a => a.L.In.Select( t => t.SelectMany( i => { Vec3 v = Decompile._VPos( Mesh, a.L.C.VB, i ); return new[] { v.X, v.Y, v.Z }; } ).ToArray() ).ToArray() );
 				var KoOf = Cl.ToDictionary( a => a, a => a.K.ToArray() ); var RoOf = Cl.ToDictionary( a => a, a => a.K.Select( ( k, z ) => Math.Max( 0, Array.IndexOf( a.L.In[k], a.P[z][0] ) ) ).ToArray() ); int nCorners = Cl.Sum( a => a.K.Count ) * 3; float fInv = (float)(1f / (float)nCorners); Vec3 Av = Mt.AveragePos;
+				long[] anHit = new long[7]; int[] anLo = { int.MaxValue, int.MaxValue, int.MaxValue }, anHi = { int.MinValue, int.MinValue, int.MinValue };
+				double fDist = 0, fCur = double.MaxValue; double[] afUnit = new[] { Av.X, Av.Y, Av.Z }.Select( v => Math.Max( 1e-7, Math.Pow( 2, Math.Floor( Math.Log( Math.Max( 1e-3, Math.Abs( (double)v * nCorners ) ), 2 ) ) - 23 ) ) ).ToArray();
 				Func<LJ, int[], int[], bool> SumIs = ( aNew, Ko2, Ro2 ) => {
 					float fX = 0, fY = 0, fZ = 0;
 					foreach( LJ q in Cl ) { int[] Ks = q == aNew ? Ko2 : KoOf[q], Rs = q == aNew ? Ro2 : RoOf[q]; float[][] X = Xyz[q]; for( int z = 0; z < Ks.Length; z++ ) { float[] v = X[Ks[z]]; int e = Rs[z] * 3; for( int c = 0; c < 3; c++ ) { fX = (float)(fX + v[e]); fY = (float)(fY + v[e + 1]); fZ = (float)(fZ + v[e + 2]); e += 3; if( e == 9 ) e = 0; } } }
+					fDist = Math.Abs( fX - (double)Av.X * nCorners ) / afUnit[0] + Math.Abs( fY - (double)Av.Y * nCorners ) / afUnit[1] + Math.Abs( fZ - (double)Av.Z * nCorners ) / afUnit[2];
+					if( bSay && !bBox ) { int nX = FBits.Of( (float)(fX * fInv) ) - FBits.Of( Av.X ), nY = FBits.Of( (float)(fY * fInv) ) - FBits.Of( Av.Y ), nZ = FBits.Of( (float)(fZ * fInv) ) - FBits.Of( Av.Z ); anHit[0]++; if( nX == 0 ) anHit[1]++; if( nY == 0 ) anHit[2]++; if( nZ == 0 ) anHit[3]++; if( nX == 0 && nY == 0 ) anHit[4]++; if( nY == 0 && nZ == 0 ) anHit[5]++; if( nX == 0 && nZ == 0 ) anHit[6]++; anLo[0] = Math.Min( anLo[0], nX ); anLo[1] = Math.Min( anLo[1], nY ); anLo[2] = Math.Min( anLo[2], nZ ); anHi[0] = Math.Max( anHi[0], nX ); anHi[1] = Math.Max( anHi[1], nY ); anHi[2] = Math.Max( anHi[2], nZ ); }
 					return bBox || (float)(fX * fInv) == Av.X && (float)(fY * fInv) == Av.Y && (float)(fZ * fInv) == Av.Z;
 				};
+				double fTemp = 20;
 				for( long n = 0; Can.Count > 0 && n < nMax && !bDone; n++ ) {
 					// (in the second half cut triangles change places too: the lists that share them have to follow)
 					bool bCross = nOff > 0 && n > nMax / 2 && Mine.Count == 0;
@@ -1897,7 +1904,18 @@ namespace Unpasm {
 							if( bAll ) { St[b] = Tuple.Create( Ub, Enumerable.Range( 0, Ub.Count ).OrderBy( u => Ab[Ub[u].K[Cb[u]][0]] ).ToArray(), Cb, S0.Item4 ); KoOf[b] = b.K.ToArray(); RoOf[b] = b.K.Select( ( k, z ) => Math.Max( 0, Array.IndexOf( b.L.In[k], b.P[z][0] ) ) ).ToArray(); nShook++; } }
 					}
 					LJ a = Can[Rng.Next( Can.Count )]; var S = St[a]; List<Unit> U = S.Item1; int nU = U.Count; int[] O = (int[])S.Item2.Clone(), C = (int[])S.Item3.Clone(); Rule Ru = S.Item4; bool bMoved = false;
-					for( int nMv = 1 + Rng.Next( 3 ); nMv > 0; nMv-- ) {
+					// (mostly walks that keep the vertices' numbers and the packets as they are: a triangle passes its neighbour where the two may change places)
+					if( n % 8 != 0 ) {
+						int[] By = new int[Ru.V.Length * 3 + 1]; for( int i = 0; i < By.Length; i++ ) By[i] = -1; bool[] abNew = new bool[nU]; int nTop = 0;
+						foreach( int u in O ) foreach( int k in U[u].K[C[u]] ) for( int e = 0; e < 3; e++ ) { int v = Ru.V[k][e]; if( v >= 0 && By[v] < 0 ) { By[v] = u; abNew[u] = true; nTop++; } }
+						Func<int, int, bool> Swap = ( u, w ) => {		// (u right before w: w may go first)
+							if( abNew[u] && abNew[w] ) return false; if( U[u].Par >= 0 && U[w].Par >= 0 && !bCross && Both( a, U[u].Par, U[w].Par ) ) return false;
+							foreach( int k in U[w].K[C[w]] ) { if( abNew[u] ) for( int e = 0; e < 3; e++ ) { int v = Ru.V[k][e]; if( v >= 0 && By[v] == u ) return false; } if( Ru.Pk[k] >= 0 ) foreach( int j in U[u].K[C[u]] ) if( Ru.Pk[j] == Ru.Pk[k] ) return false; }
+							return true;
+						};
+						for( int nMv = 1 + Rng.Next( 6 ); nMv > 0; nMv-- ) { int p = Rng.Next( nU ), nDir = Rng.Next( 2 ) * 2 - 1, nGo = 1 + Rng.Next( Rng.Next( 3 ) == 0 ? nU : 12 ); for( int g0 = 0; g0 < nGo; g0++ ) { int q = p + nDir; if( q < 0 || q >= nU ) break; if( nDir > 0 ? !Swap( O[p], O[q] ) : !Swap( O[q], O[p] ) ) break; int t = O[p]; O[p] = O[q]; O[q] = t; p = q; bMoved = true; } }
+					}
+					else for( int nMv = 1 + Rng.Next( 3 ); nMv > 0; nMv-- ) {
 						if( Rng.Next( 5 ) == 0 ) { int u = Rng.Next( nU ); if( U[u].K.Count < 2 || U[u].Par >= 0 ) continue; C[u] = (C[u] + 1 + Rng.Next( U[u].K.Count - 1 )) % U[u].K.Count; bMoved = true; continue; }
 						int p = Rng.Next( nU ), q = Rng.Next( 3 ) > 0 ? Math.Max( 0, Math.Min( nU - 1, p + Rng.Next( 13 ) - 6 ) ) : Rng.Next( nU ); if( p == q ) continue; int t = O[p];
 						if( U[t].Par >= 0 ) { bool b = true; for( int z = Math.Min( p, q ); z <= Math.Max( p, q ) && b; z++ ) if( z != p && U[O[z]].Par >= 0 && !bCross && Both( a, U[t].Par, U[O[z]].Par ) ) b = false; if( !b ) continue; }
@@ -1905,11 +1923,12 @@ namespace Unpasm {
 					}
 					if( !bMoved ) continue;
 					int N = a.K.Count; int[] Ko = new int[N], R = new int[N], Ro = new int[N]; int nK = 0; foreach( int u in O ) for( int z = 0; z < U[u].K[C[u]].Length; z++ ) { int k = U[u].K[C[u]][z]; Ko[nK] = k; Ro[nK++] = R[k] = U[u].R[C[u]][z]; }
-					bool bGo = !bBox && n % (nMax > 1000000 ? 500 : 100) == 0; if( !bGo && !SumIs( a, Ko, Ro ) ) continue;
+					bool bIs = SumIs( a, Ko, Ro ), bGo = !bIs && !bBox && (fDist < fCur && Rng.Next( 3 ) == 0 || (n % 16 == 0 && fDist < fCur - fTemp * Math.Log( Math.Max( 1e-9, Rng.NextDouble() ) )) || n % 4000 == 0); if( !bGo && !bIs ) continue; double fThis = fDist;		// (it keeps near retail's sum, where the chance to meet it is better)
+					if( n % 200000 == 1999 ) fTemp = 1 << Rng.Next( 8 );
 					int[] R2 = (int[])R.Clone(); if( !Ru.Valid( Ko, R2 ) || !R2.SequenceEqual( R ) ) continue;
 					if( !bGo ) nHits++;
 					var P = Ko.Select( k => { int[] t = a.L.In[k]; return new[] { t[R[k]], t[(R[k] + 1) % 3], t[(R[k] + 2) % 3] }; } ).ToList(); nAsked++; if( _Wrong( a, P, true ) != 0 ) continue;
-					nRight++; St[a] = Tuple.Create( U, O, C, Ru ); a.P = P; a.K = Ko.ToList(); KoOf[a] = Ko; RoOf[a] = Ro; if( !bBox && _SumOff( Mesh, Mt, Now, out bB2 ) > 0 ) continue;
+					nRight++; fCur = fThis; St[a] = Tuple.Create( U, O, C, Ru ); a.P = P; a.K = Ko.ToList(); KoOf[a] = Ko; RoOf[a] = Ro; if( !bBox && _SumOff( Mesh, Mt, Now, out bB2 ) > 0 ) continue;
 					// (for the segment's sake orders well apart: a number of right ones gone through between two that are kept)
 					if( Mine.Count > 0 && ++nSteps < 30 ) continue; nSteps = 0;
 					// (the sum is retail's: so are the charts still?)
@@ -1925,6 +1944,7 @@ namespace Unpasm {
 				}
 				if( Mine.Count > 0 ) { foreach( var kv in Mine[0].L ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var kv in Mine[0].M ) { kv.Key.M = kv.Value; Lk.Put( kv.Key ); } bDone = true; if( nOff == 0 ) nPut--; }
 				nTotal += nAsked; if( bDone ) nPut++; else foreach( LJ a in Free ) { a.P = Keep[a].Item1; a.K = Keep[a].Item2; }
+				if( bSay && nOff > 0 && anHit[0] > 0 ) Console.WriteLine( "      sums {0}: x right {1}, y {2}, z {3}, x and y {4}, y and z {5}, x and z {6}; steps x {7}..{8}, y {9}..{10}, z {11}..{12}", anHit[0], anHit[1], anHit[2], anHit[3], anHit[4], anHit[5], anHit[6], anLo[0], anHi[0], anLo[1], anHi[1], anLo[2], anHi[2] );
 				if( bSay && (nOff > 0 || Mine.Count > 1) ) Console.WriteLine( "    sum {0} {1} ({2} triangles): off by {3}: {4}, {9} orders for it ({5} orders asked, {6} right, {7} met the sum, {8} of them right, {10} other starts; lost by charts {11}, by the other volumes {12})", g.Key, a0.L.M.Tex, g.Sum( a => a.K.Count ), nOff, bDone ? "put right" : "left", nAsked, nRight, nHits, nSumOk, Mine.Count, nShook, nLost[0], nLost[1] );
 			}
 			if( bSay ) foreach( var q in WhyF.OrderByDescending( q => q.Value ).Take( 12 ) ) Console.WriteLine( "      not followed: {0} x{1}", q.Key, q.Value ); WhyF.Clear();

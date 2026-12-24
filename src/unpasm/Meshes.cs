@@ -91,7 +91,7 @@ namespace Unpasm {
 						Recipe = new StandInRecipe { Placed = sPlaced, Base = sDrawn };
 					}
 					// (only where the master shows the bake had the mesh: a placeholder pasm skipped stays skipped)
-					if( !BakedInRetail.Contains( sPlaced ) ) {
+					if( !BakedInRetail.Contains( sPlaced ) && !Recipe.Cast ) {
 						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the master, drawn as {1}) has no baked lighting in any placement: no stand-in", sPlaced, Recipe );
 						continue;
 					}
@@ -101,7 +101,7 @@ namespace Unpasm {
 						continue;
 					}
 					Copies.Add( new KeyValuePair<string, MstEntry>( sPlaced, Master.Find( Recipe.Base + ".ape" ) ) );
-					if( Recipe.Attach.Count > 0 || Recipe.NoLights || Recipe.Cut ) {
+					if( !Recipe.Plain ) {
 						Recipes.Add( Recipe );
 					}
 				}
@@ -135,7 +135,7 @@ namespace Unpasm {
 						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
-							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ) );
+							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ), sName => XbMesh.Read( Master, Master.Find( sName + ".ape" ) ) );
 						}
 						// (lmpass.csv: this mesh's mask texture as its own copy, which pasm's lightmapper doesn't find)...
 						foreach( string[] p in LmPass.Where( p => p[0].Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) ) {

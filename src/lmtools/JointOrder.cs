@@ -523,6 +523,13 @@ namespace Unpasm {
 				var Rest = Enumerable.Range( 0, Tris ).Where( n => !In.Contains( n ) ).ToList();
 				if( Rest.Count > 0 ) Chains.Add( Rest );
 			}
+			// (its lists' orders, each the fronts alone; what is in no list by itself)
+			public List<List<int>> Fronts() {
+				var Out = new List<List<int>>(); var In = new HashSet<int>();
+				foreach( LJ a in Mine ) { var L = a.K.Select( k => a.T[k] - First ).Where( n => n >= 0 && n < Tris ).ToList(); foreach( int n in L ) In.Add( n ); if( L.Count > 0 ) Out.Add( L ); }
+				for( int n = 0; n < Tris; n++ ) if( !In.Contains( n ) ) Out.Add( new List<int> { n } );
+				return Out;
+			}
 			// (false: the wishes contradict the lists)
 			public bool Run() {
 				_Make(); List<int> HotNow = new List<int>(), HotBest = HotNow;
@@ -545,7 +552,9 @@ namespace Unpasm {
 							Free = Heads.Keys.OrderBy( n => n ).Take( 1 ).ToList();		// (lists that contradict each other)
 						}
 						int nPick = -1;
-						foreach( int n in Free ) { RChart c = _Chart( n, false ); if( c == null || Now.Begun.Contains( c ) ) { nPick = n; break; } }
+						// (with an order wished for, the first in it that may come, whether it begins a chart or not)
+						if( Prio != null ) foreach( int n in Free ) { RChart c = _Chart( n, false ); if( c == null || Now.Begun.Contains( c ) ) { nPick = n; break; } if( _Begins( n, false, Now ) ) { nPick = n; Now.Lay( c ); break; } }
+						if( nPick < 0 ) foreach( int n in Free ) { RChart c = _Chart( n, false ); if( c == null || Now.Begun.Contains( c ) ) { nPick = n; break; } }
 						if( nPick < 0 ) foreach( int n in Free ) if( _Begins( n, false, Now ) ) { nPick = n; Now.Lay( _Chart( n, false ) ); break; }
 						if( nPick < 0 ) {
 							// (none begins a chart that fits: which would, of this material's)
@@ -816,7 +825,7 @@ namespace Unpasm {
 		// What a list's order has to keep whatever the stripper makes of it: its own vertices first used in their order, each collision
 		// packet's triangles in the packet's order and from the packet's corners...
 		class Rule {
-			public int N; public int[] Fix, Pk, At; public int[][] V; int[] Last;
+			public int N; public int[] Fix, Pk, At; public int[][] V; public int[] Last;
 			public Rule( LJ a, int[][] F ) {
 				_OpenList( a ); int nLo = StripOrder.LastLo; N = F.Length; Fix = new int[N]; Pk = new int[N]; At = new int[N]; var PkNo = new Dictionary<int, int>();
 				for( int i = 0; i < N; i++ ) {
@@ -950,11 +959,50 @@ namespace Unpasm {
 			var Cost = Pairs.ToDictionary( t => t, t => Inv( t, null ) ); var ByMat = new Dictionary<Mat, List<Tuple<Mat, Mat, List<int>>>>();
 			foreach( var t in Pairs ) foreach( Mat m in new[] { t.Item1, t.Item2 } ) { List<Tuple<Mat, Mat, List<int>>> l; if( !ByMat.TryGetValue( m, out l ) ) ByMat[m] = l = new List<Tuple<Mat, Mat, List<int>>>(); l.Add( t ); }
 			var OffOf = new Dictionary<int, int>(); foreach( int v in All.Select( m => m.Vol ).Distinct() ) OffOf[v] = Lk.Off( v, All.First( m => m.Vol == v ).Of, null );
-			int nE = Cost.Values.Sum(), nE0 = nE, nPairs0 = Cost.Values.Count( c => c > 0 ); long nAsked = 0, nTook = 0;
-			for( long n = 0; n < nMax && nE > 0; n++ ) {
+			int nE = Cost.Values.Sum(), nE0 = nE, nPairs0 = Cost.Values.Count( c => c > 0 ), nCirc = -1, nCirc0 = -1, nPairs1 = 0, nE1 = 0, nKept = 0; long nAsked = 0, nTook = 0;
+			// (two by two the volumes can agree and three of them not: then each is held against one order made from all of them, made anew each round)
+			for( int nRound = 0; nRound < 40; nRound++ ) {
+				// (odd rounds: the lists alone make the order, and where they all agree each material's lists are laid together by it as far as the charts
+				// let them; even ones: the volumes' orders as they are then)
+				bool bLists = nRound % 2 == 1; var RankOf = new Dictionary<Mat, Dictionary<long, int>>();
+				if( nRound > 0 ) {
+					nCirc = 0; Pairs.Clear(); Cost.Clear(); ByMat.Clear();
+					foreach( var g in All.GroupBy( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) ) ) {
+						var To = new Dictionary<long, HashSet<long>>(); var In = new Dictionary<long, int>(); var Fst = new Dictionary<long, int>();
+						foreach( Mat m in g ) foreach( List<int> Seq in bLists ? m.Fronts() : new List<List<int>> { m.M } ) { long nLast = 0; bool b0 = true; foreach( int i in Seq ) { int p; long nd = Par.TryGetValue( m.First + i, out p ) ? -1L - p : m.First + i; if( !In.ContainsKey( nd ) ) { In[nd] = 0; To[nd] = new HashSet<long>(); Fst[nd] = Fst.Count; } if( !b0 && nd != nLast && To[nLast].Add( nd ) ) In[nd]++; nLast = nd; b0 = false; } }
+						var Free = new SortedDictionary<int, long>(); foreach( var kv in In ) if( kv.Value == 0 ) Free[Fst[kv.Key]] = kv.Key; var Rank = new Dictionary<int, int>(); var Rank2 = new Dictionary<long, int>(); var Done = new HashSet<long>(); int nHere = 0;
+						while( Done.Count < In.Count ) {
+							long nd; if( Free.Count > 0 ) { var f = Free.First(); nd = f.Value; Free.Remove( f.Key ); }
+							else { nHere++; var W = In.Where( q => !Done.Contains( q.Key ) ).ToList(); int nMin = W.Min( q => q.Value ); W = W.Where( q => q.Value == nMin ).ToList(); nd = W[Rng.Next( W.Count )].Key; }
+							if( !Done.Add( nd ) ) continue; Rank2[nd] = Done.Count; if( nd < 0 ) Rank[(int)(-1L - nd)] = Done.Count; foreach( long t in To[nd] ) if( --In[t] == 0 && !Done.Contains( t ) ) Free[Fst[t]] = t;
+						}
+						nCirc += nHere;
+						if( bLists ) foreach( Mat m in g ) RankOf[m] = Rank2;
+						if( nHere == 0 ) continue;
+						Mat One = new Mat(); At[One] = Rank; foreach( Mat m in g ) if( Own[m].Count > 1 ) Pairs.Add( Tuple.Create( m, One, Own[m].Keys.ToList() ) );
+					}
+					if( bSay ) Console.WriteLine( "    round {0}: {1} circles by {2}", nRound, nCirc, bLists ? "the lists alone" : "the volumes' orders" );
+					if( nRound == 2 ) nCirc0 = nCirc;
+					if( nCirc == 0 && !bLists ) break;
+					if( nCirc == 0 ) {
+						foreach( Mat m in All ) {
+							Dictionary<long, int> R; if( !RankOf.TryGetValue( m, out R ) || Own[m].Count == 0 ) continue;
+							var KeepM = m.M; int nF = m.Forced, nB = m.BackForced; Page KeepE = m.End; var KeepH = m.Hot; int[] KeepP = m.Prio; var KeepW = m.Wish.ToList(); var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList();
+							m.Prio = Enumerable.Range( 0, m.Tris ).Select( i => { int p; return R[Par.TryGetValue( m.First + i, out p ) ? -1L - p : m.First + i]; } ).ToArray(); m.Wish.Clear();
+							bool b = m.Run() && m.Forced + m.BackForced <= nF + nB; if( b ) { Lk.Put( m ); b = Lk.Off( m.Vol, m.Of, null ) <= OffOf[m.Vol]; }
+							if( !b ) { m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.End = KeepE; m.Hot = KeepH; m.Prio = KeepP; m.Wish = KeepW; for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; } Lk.Put( m ); nKept++; } else OffOf[m.Vol] = Lk.Off( m.Vol, m.Of, null );
+							Look( m );
+						}
+						if( bSay ) Console.WriteLine( "      laid together by it; {0} materials left as they were", nKept );
+						nKept = 0; continue;
+					}
+					foreach( var t in Pairs ) { Cost[t] = Inv( t, null ); ByMat[t.Item1] = new List<Tuple<Mat, Mat, List<int>>> { t }; }
+					nE = Cost.Values.Sum();
+				}
+			for( long n = 0; n < (nRound == 0 ? nMax : nMax / 20) && nE > 0; n++ ) {
 				var Off = Pairs.Where( t => Cost[t] > 0 ).ToList(); var tp = Off[Rng.Next( Off.Count )]; var Bad = new List<int[]>(); Inv( tp, Bad ); int[] pq = Bad[Rng.Next( Bad.Count )];
 				// (pq[0] is before pq[1] in Item1, after it in Item2)
-				bool b1 = Rng.Next( 2 ) == 0; Mat m = b1 ? tp.Item1 : tp.Item2; int nEarly = b1 ? pq[0] : pq[1], nLate = b1 ? pq[1] : pq[0];		// (in m nEarly stands before nLate and should not)
+				bool b1 = tp.Item2.x == null || Rng.Next( 2 ) == 0; Mat m = b1 ? tp.Item1 : tp.Item2; int nEarly = b1 ? pq[0] : pq[1], nLate = b1 ? pq[1] : pq[0];		// (in m nEarly stands before nLate and should not)
 				var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList(); var KeepW = m.Wish.ToList(); var KeepM = m.M; int nF = m.Forced, nB = m.BackForced, nMv = m.Y.Moved; Page KeepE = m.End; var KeepH = m.Hot; int[] KeepP = m.Prio;
 				int iE = m.First + Own[m][nEarly][0], iL = m.First + Own[m][nLate][0]; LJ a = m.Two ? null : m.Mine.FirstOrDefault( l => l.T.Contains( iE ) && l.T.Contains( iL ) ); bool bDone = false;
 				if( a == null ) {
@@ -991,8 +1039,205 @@ namespace Unpasm {
 				}
 				if( !bTake ) { for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; } m.Wish = KeepW; m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.Y.Moved = nMv; m.End = KeepE; m.Hot = KeepH; m.Prio = KeepP; Lk.Put( m ); }
 			}
-			Console.WriteLine( "{0}: triangles cut between volumes, pairs in another order there: {1} -> {2} ({3} -> {4} pairs of materials; {5} orders asked, {6} changes taken)", sWorld, nE0, nE, nPairs0, Cost.Values.Count( c => c > 0 ), nAsked, nTook );
-			if( bSay ) foreach( var t in Pairs.Where( t => Cost[t] > 0 ).OrderByDescending( t => Cost[t] ).Take( 20 ) ) Console.WriteLine( "    {0}.{1} and {2}.{3} {4}: {5} of {6} shared", t.Item1.Vol, t.Item1.Mtl, t.Item2.Vol, t.Item2.Mtl, x.F.Segments[t.Item1.Seg].Materials[t.Item1.Mtl].Layers[0].Texnames[0], Cost[t], t.Item3.Count );
+				if( nRound == 0 ) { nPairs1 = Cost.Values.Count( c => c > 0 ); nE1 = nE; }
+			}
+			Console.WriteLine( "{0}: triangles cut between volumes, pairs in another order there: {1} -> {2} ({3} -> {4} pairs of materials; {5} orders asked, {6} changes taken); circles in the one order {7} -> {8}", sWorld, nE0, nE1, nPairs0, nPairs1, nAsked, nTook, nCirc0, nCirc );
+			if( bSay ) foreach( var t in Pairs.Where( t => t.Item2.x != null && Cost[t] > 0 ).OrderByDescending( t => Cost[t] ).Take( 20 ) ) Console.WriteLine( "    {0}.{1} and {2}.{3} {4}: {5} of {6} shared", t.Item1.Vol, t.Item1.Mtl, t.Item2.Vol, t.Item2.Mtl, x.F.Segments[t.Item1.Seg].Materials[t.Item1.Mtl].Layers[0].Texnames[0], Cost[t], t.Item3.Count );
+		}
+
+		// The world's source as the art had it: one segment, each kind one material, its triangles whole and in the one order the volumes' orders are parts of...
+		class Whole { public ApeMaterial M; public List<int> Node = new List<int>(); public List<ApeVert[]> V = new List<ApeVert[]>(); public List<int> Par = new List<int>(); }
+		static ApeVert _Vert( ApeVert v ) { BinWriter W = new BinWriter(); v.Write( W ); return ApeVert.Read( new ApeReader( W.ToArray() ) ); }
+		static ApeFile _MakeWhole( World x, string sFile, string sWorld, bool bSay, out int nCircles ) {
+			var Ls = _Work( x ); var Par = _ParentOf( sFile, Ls ); nCircles = 0; var Fit = _CutCheck( x, sFile, sWorld, false ); s_Open = null;
+			foreach( int i in Par.Keys.ToList() ) { int f; if( Fit.TryGetValue( Par[i], out f ) && f < 0 ) Par.Remove( i ); }
+			var Key = new Dictionary<long, int>(); foreach( var kv in Par ) { LightPack.Tri t = x.T[kv.Key]; if( !t.Back ) Key[t.Seg * 1000000000L + t.Mtl * 1000000L + t.Index] = kv.Value; }
+			var Corner = File.ReadAllLines( sFile ).Select( l => l.Split( '\t' )[0].Split( ' ' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray() ).ToList();
+			// (the kinds as pasm first meets them; each segment's triangles of a kind a chain)
+			var Kinds = new List<string>(); var MatOf = new Dictionary<string, ApeMaterial>(); var Ch = new Dictionary<string, List<List<long>>>();
+			for( int s = 0; s < x.F.Segments.Count; s++ ) for( int m = 0; m < x.F.Segments[s].Materials.Count; m++ ) {
+				ApeMaterial a = x.F.Segments[s].Materials[m]; string k = KindOrder.FullKey( a ); if( !MatOf.ContainsKey( k ) ) { MatOf[k] = a; Kinds.Add( k ); Ch[k] = new List<List<long>>(); }
+				if( x.F.Segments[s].Name == "kinds" ) continue;
+				var L = new List<long>(); for( int n = 0; n < a.NumIndices / 3; n++ ) L.Add( s * 1000000000L + m * 1000000L + n ); if( L.Count > 0 ) Ch[k].Add( L );
+			}
+			ApeSegment One = new ApeSegment { Name = "world", Skinned = x.F.Segments[0].Skinned, Unused = x.F.Segments[0].Unused }; ApeFile Out = ApeFile.Read( x.F.Write() ); Out.Segments.Clear(); Out.Segments.Add( One );
+			int nWhole = 0, nPar = 0, nNoCorner = 0;
+			foreach( string k in Kinds ) {
+				// (each node with what must come before it; of those free the one of the volume gone on with, else the lowest volume's)
+				Func<long, long> Node = i => { int p; return Key.TryGetValue( i, out p ) ? -1L - p : i; };
+				var In = new Dictionary<long, int>(); var To = new Dictionary<long, HashSet<long>>(); var First = new Dictionary<long, int>(); var Pieces = new Dictionary<long, List<long>>(); int nAt = 0;
+				foreach( var L in Ch[k] ) { long nLast = long.MinValue; foreach( long i in L ) { long n = Node( i ); if( !First.ContainsKey( n ) ) { First[n] = nAt++; In[n] = 0; To[n] = new HashSet<long>(); Pieces[n] = new List<long>(); } Pieces[n].Add( i ); if( nLast != long.MinValue && nLast != n && To[nLast].Add( n ) ) In[n]++; nLast = n; } }
+				var Free = new SortedDictionary<int, long>(); foreach( var kv in In ) if( kv.Value == 0 ) Free[First[kv.Key]] = kv.Key;
+				var Order = new List<long>(); var Done = new HashSet<long>();
+				while( Order.Count < In.Count ) {
+					long n;
+					if( Free.Count == 0 ) { nCircles++; n = In.Where( q => !Done.Contains( q.Key ) ).OrderBy( q => q.Value ).ThenBy( q => First[q.Key] ).First().Key; } else { var f = Free.First(); n = f.Value; Free.Remove( f.Key ); }
+					if( !Done.Add( n ) ) continue;
+					Order.Add( n ); foreach( long t in To[n] ) if( --In[t] == 0 && !Done.Contains( t ) ) Free[First[t]] = t;
+				}
+				BinWriter Wm = new BinWriter(); MatOf[k].Write( Wm ); ApeMaterial M = ApeMaterial.Read( new ApeReader( Wm.ToArray() ) ); M.FirstIndex = (uint)One.Indices.Count; M.NumIndices = 0;
+				foreach( long n in Order ) {
+					ApeVert[] V = new ApeVert[3]; Func<long, int, ApeVert> Vx = ( i, c ) => { ApeSegment sg = x.F.Segments[(int)(i / 1000000000L)]; ApeMaterial a = sg.Materials[(int)(i / 1000000L % 1000)]; return sg.Verts[(int)sg.Indices[(int)a.FirstIndex + (int)(i % 1000000L) * 3 + c]]; };
+					if( n >= 0 ) { for( int c = 0; c < 3; c++ ) V[c] = Vx( n, c ); nWhole++; }
+					else {
+						float[] q0 = Corner[(int)(-1L - n)], q = new float[9]; nPar++; int nR, nBits; if( !Fit.TryGetValue( (int)(-1L - n), out nBits ) || nBits <= 0 ) nBits = 7; nR = (nBits & 1) != 0 ? 0 : (nBits & 2) != 0 ? 1 : 2;
+						for( int c = 0; c < 9; c++ ) q[c] = q0[(nR * 3 + c) % 9];
+						for( int c = 0; c < 3; c++ ) { double fBest = 0.01; foreach( long i in Pieces[n] ) for( int d = 0; d < 3; d++ ) { ApeVert v = Vx( i, d ); double f = Math.Abs( v.Pos.X - q[3 * c] ) + Math.Abs( v.Pos.Y - q[3 * c + 1] ) + Math.Abs( v.Pos.Z - q[3 * c + 2] ); if( f < fBest ) { fBest = f; V[c] = v; } } }
+						if( V.Any( v => v == null ) ) { nNoCorner++; foreach( long i in Pieces[n] ) for( int c = 0; c < 3; c++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( _Vert( Vx( i, c ) ) ); M.NumIndices++; } continue; }
+					}
+					for( int c = 0; c < 3; c++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( _Vert( V[c] ) ); M.NumIndices++; }
+				}
+				One.Materials.Add( M );
+			}
+			Console.WriteLine( "{0}: {1} kinds, {2} triangles never cut, {3} whole again ({4} with a corner in no piece here left cut), {5} times no order all volumes share", sWorld, Kinds.Count, nWhole, nPar - nNoCorner, nNoCorner, nCircles );
+			return Out;
+		}
+
+		// What pasm's clipper makes of a parent from each of its three corners: its pieces (by T) in the order they are filed, each with the corner it begins with...
+		class Cut3 { public int[][] I = new int[3][], R = new int[3][]; }
+		static Dictionary<int, Cut3> _Cuts( World x, List<LJ> All, string sFile, Dictionary<int, int> Par, string sWorld, bool bSay ) {
+			var Clip = new PasmClip( x.M.Read( x.M.Find( sWorld + ".wld" ) ) ); var Out = new Dictionary<int, Cut3>();
+			var Of = new Dictionary<int, Tuple<LJ, int>>(); foreach( LJ a in All ) for( int k = 0; k < a.T.Count; k++ ) if( a.T[k] >= 0 ) Of[a.T[k]] = Tuple.Create( a, k );
+			var Pcs = Par.GroupBy( kv => kv.Value ).ToDictionary( g => g.Key, g => g.Select( kv => kv.Key ).ToList() ); string[] asL = File.ReadAllLines( sFile ); int nBad = 0;
+			foreach( var kv in Pcs ) {
+				float[] q = asL[kv.Key].Split( '\t' )[0].Split( ' ' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); var C = new Cut3(); bool bOk = true;
+				for( int r = 0; r < 3 && bOk; r++ ) {
+					var t = Enumerable.Range( 0, 3 ).Select( c => { int e = (r + c) % 3; return new PasmClip.Vert { P = new Vec3( q[3 * e], q[3 * e + 1], q[3 * e + 2] ), A = new float[3] }; } ).ToArray();
+					List<PasmClip.Piece> Ps = Clip.Clip( t, PasmClip.FaceNormal( t ) ); var I = new List<int>(); var R = new List<int>(); var Left = new List<int>( kv.Value );
+					foreach( PasmClip.Piece p in Ps ) {
+						int nGot = -1, nTurn = 0;
+						foreach( int i in Left ) {
+							Tuple<LJ, int> h; if( !Of.TryGetValue( i, out h ) || h.Item1.Vol != p.Vol ) continue; int[] v = h.Item1.L.In[h.Item2];
+							for( int z = 0; z < 3 && nGot < 0; z++ ) if( Enumerable.Range( 0, 3 ).All( c => { Vec3 a = h.Item1.L.Mesh.GetVertex( h.Item1.L.C.VB, v[(z + c) % 3] ).Pos, b = p.V[c].P; return Math.Abs( a.X - b.X ) + Math.Abs( a.Y - b.Y ) + Math.Abs( a.Z - b.Z ) < 0.003; } ) ) { nGot = i; nTurn = z; }
+							if( nGot >= 0 ) break;
+						}
+						if( nGot < 0 ) continue; Left.Remove( nGot ); I.Add( nGot ); R.Add( nTurn );
+					}
+					if( Left.Count > 0 ) { bOk = false; if( bSay ) Console.WriteLine( "  parent {0}: from corner {1} the cut gives {2} pieces, {3} of its {4} not among them", kv.Key, r, Ps.Count, Left.Count, kv.Value.Count ); }
+					C.I[r] = I.ToArray(); C.R[r] = R.ToArray();
+				}
+				if( bOk ) Out[kv.Key] = C; else nBad++;
+			}
+			Console.WriteLine( "{0}: {1} parents, {2} cut otherwise than the clipper would", sWorld, Pcs.Count, nBad );
+			return Out;
+		}
+		static Dictionary<int, int> _CutCheck( World x, string sFile, string sWorld, bool bSay ) {
+			var All = _Work( x ); var Par = _ParentOf( sFile, All ); var Cu = _Cuts( x, All, sFile, Par, sWorld, bSay ); int[] anOk = new int[2], anAll = new int[2], anOrder = new int[2];
+			var Fit = new Dictionary<int, int>();		// (parent -> the corners every list so far lets it begin with, by bits)
+			foreach( LJ a in All ) {
+				s_Open = null; if( a.Strip ? _Wrong( a, a.P, true ) != 0 : !a.P.Zip( a.L.Want, ( p, q ) => p.SequenceEqual( q ) ).All( b => b ) ) continue;
+				var Seq = a.K.Select( ( k, z ) => new { i = a.T[k], r = Array.IndexOf( a.L.In[k], a.P[z][0] ) } ).Where( z => z.i >= 0 && Par.ContainsKey( z.i ) ).GroupBy( z => Par[z.i] );
+				foreach( var g in Seq ) {
+					Cut3 c; if( !Cu.TryGetValue( g.Key, out c ) ) continue; int w = a.Strip ? 1 : 0; anAll[w]++; int nBits = 0; bool bOrd = false; var Mine = new HashSet<int>( a.T );
+					for( int r = 0; r < 3; r++ ) { var S = c.I[r].Zip( c.R[r], ( i, t ) => new { i, r = t } ).Where( z => Mine.Contains( z.i ) ).ToList(); if( S.Select( z => z.i ).SequenceEqual( g.Select( z => z.i ) ) ) { bOrd = true; if( S.Select( z => z.r ).SequenceEqual( g.Select( z => z.r ) ) ) nBits |= 1 << r; } }
+					if( nBits != 0 ) anOk[w]++; else if( bSay && w == 0 ) Console.WriteLine( "  {0} parent {1}: as compiled {2}; the cut gives {3}", a.Key, g.Key, string.Join( " ", g.Select( z => z.i + "." + z.r ) ), string.Join( " | ", Enumerable.Range( 0, 3 ).Select( r => string.Join( " ", c.I[r].Zip( c.R[r], ( i, t ) => Mine.Contains( i ) ? i + "." + t : "-" ) ) ) ) );
+					if( bOrd ) anOrder[w]++;
+					int nWas; Fit[g.Key] = (Fit.TryGetValue( g.Key, out nWas ) ? nWas : 7) & nBits;
+				}
+			}
+			Console.WriteLine( "{0}: parents in the clipper's order and corners: {1} of {2} in lists not stripped ({3} in order), {4} of {5} in stripped ones ({6} in order); {7} parents with a corner all their lists agree on, {8} without", sWorld, anOk[0], anAll[0], anOrder[0], anOk[1], anAll[1], anOrder[1], Fit.Values.Count( b => b != 0 ), Fit.Values.Count( b => b == 0 ) );
+			foreach( int p in Par.Values.Distinct() ) if( !Cu.ContainsKey( p ) ) Fit[p] = -1;		// (not what the clipper makes: left cut)
+			return Fit;
+		}
+
+		// A list as the source had it: triangles whole and the pieces of cut ones, each cut one's pieces together and as the clipper files them from
+		// one of its three corners...
+		class Unit { public List<int[]> K = new List<int[]>(), R = new List<int[]>(); public int Par = -1; }
+		static List<Unit> _Units( LJ a, Rule Ru, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu ) {
+			var Out = new List<Unit>(); var Of = new Dictionary<int, int>(); for( int k = 0; k < a.T.Count; k++ ) if( a.T[k] >= 0 ) Of[a.T[k]] = k; var Done = new HashSet<int>();
+			for( int k = 0; k < a.L.In.Count; k++ ) {
+				if( Done.Contains( k ) ) continue; int p; Cut3 c; Unit u = new Unit();
+				if( a.T[k] >= 0 && Par.TryGetValue( a.T[k], out p ) && Cu.TryGetValue( p, out c ) ) {
+					u.Par = p; var All = new HashSet<string>();
+					for( int r = 0; r < 3; r++ ) {
+						var K = new List<int>(); var R = new List<int>(); for( int z = 0; z < c.I[r].Length; z++ ) { int q; if( Of.TryGetValue( c.I[r][z], out q ) ) { K.Add( q ); R.Add( c.R[r][z] ); } }
+						if( K.Zip( R, ( q, t ) => Ru.Fix[q] < 0 || Ru.Fix[q] == t ).All( b => b ) && All.Add( string.Join( ",", K ) + "/" + string.Join( ",", R ) ) ) { u.K.Add( K.ToArray() ); u.R.Add( R.ToArray() ); }
+					}
+					if( u.K.Count > 0 && u.K.All( q => q.Contains( k ) ) ) { foreach( int q in u.K[0] ) Done.Add( q ); Out.Add( u ); continue; }
+					u = new Unit();
+				}
+				Done.Add( k ); for( int r = 0; r < 3; r++ ) if( Ru.Fix[k] < 0 || Ru.Fix[k] == r ) { u.K.Add( new[] { k } ); u.R.Add( new[] { r } ); }
+				Out.Add( u );
+			}
+			return Out;
+		}
+		static List<int[]> _SolveUnits( LJ a, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, long nMax, int nSeed, out string sSay ) {
+			s_Open = null; Rule Ru = new Rule( a, a.L.In.ToArray() ); List<Unit> U = _Units( a, Ru, Par, Cu ); int N = a.K.Count, nU = U.Count; var Rng = new Random( nSeed ); int[] Last = new int[Ru.Last.Length]; long nAsked = 0; int nTop = 0, nInvert = 0;
+			// (does the unit come next as it is, nNext vertices in: what is in then, or -1; the packets' places kept in Last)
+			Func<Unit, int, int, bool, int> Next = ( u, c, nNext, bPut ) => {
+				int[] K = u.K[c], R = u.R[c]; var Mine = bPut ? null : new Dictionary<int, int>();
+				for( int z = 0; z < K.Length; z++ ) {
+					int k = K[z], pk = Ru.Pk[k];
+					if( pk >= 0 ) { int nL = Last[pk], h; if( !bPut && Mine.TryGetValue( pk, out h ) ) nL = h; if( Ru.At[k] < nL ) return -1; if( bPut ) Last[pk] = Ru.At[k]; else Mine[pk] = Ru.At[k]; }
+					for( int e = 0; e < 3; e++ ) { int v = Ru.V[k][(R[z] + e) % 3]; if( v > nNext ) return -1; if( v == nNext ) nNext++; }
+				}
+				return nNext;
+			};
+			// (each packet's triangles still to come: none may be passed over)
+			var PkAll = new Dictionary<int, List<int>>(); for( int k = 0; k < N; k++ ) if( Ru.Pk[k] >= 0 ) { List<int> l; if( !PkAll.TryGetValue( Ru.Pk[k], out l ) ) PkAll[Ru.Pk[k]] = l = new List<int>(); l.Add( k ); } foreach( var l in PkAll.Values ) l.Sort( ( p, q ) => Ru.At[p].CompareTo( Ru.At[q] ) );
+			Func<int[], int[], int[], bool> Lay = ( Rank, O, C ) => {
+				for( int p = 0; p < Last.Length; p++ ) Last[p] = -1;
+				var Left = Enumerable.Range( 0, nU ).OrderBy( u => Rank[u] ).ToList(); int nNext = 0, n = 0; bool[] abIn = new bool[N]; int[] anPk = new int[Last.Length];
+				while( Left.Count > 0 ) {
+					bool bGot = false;
+					for( int z = 0; z < Left.Count && !bGot; z++ ) {
+						Unit u = U[Left[z]];
+						for( int c0 = 0; c0 < u.K.Count && !bGot; c0++ ) {
+							int c = (C[Left[z]] + c0) % u.K.Count, nN = Next( u, c, nNext, false ); if( nN < 0 ) continue;
+							// (the packets' next ones)
+							bool b = true; var Mine = new HashSet<int>( u.K[c] ); foreach( int k in u.K[c] ) if( Ru.Pk[k] >= 0 ) { foreach( int q in PkAll[Ru.Pk[k]] ) { if( q == k ) break; if( !abIn[q] && !Mine.Contains( q ) ) { b = false; break; } } if( !b ) break; }
+							if( !b ) continue;
+							Next( u, c, nNext, true ); nNext = nN; foreach( int k in u.K[c] ) abIn[k] = true; O[n++] = Left[z]; C[Left[z]] = c; Left.RemoveAt( z ); bGot = true;
+						}
+					}
+					if( !bGot ) return false;
+				}
+				return true;
+			};
+			Func<int[], int[], bool> Ok = ( O, C ) => { for( int p = 0; p < Last.Length; p++ ) Last[p] = -1; int nNext = 0; foreach( int u in O ) { nNext = Next( U[u], C[u], nNext, true ); if( nNext < 0 ) return false; } return true; };
+			Func<int[], int[], List<int[]>> Make = ( O, C ) => { var P = new List<int[]>( N ); foreach( int u in O ) for( int z = 0; z < U[u].K[C[u]].Length; z++ ) { int[] t = a.L.In[U[u].K[C[u]][z]]; int r = U[u].R[C[u]][z]; P.Add( new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] } ); } return P; };
+			int[] At = new int[N]; for( int p = 0; p < N; p++ ) At[a.K[p]] = p; int[] Base = U.Select( u => u.K[0].Min( k => At[k] ) * 16 ).ToArray();
+			var WantAt = new Dictionary<string, int>(); for( int n = 0; n < N; n++ ) { int[] t = a.L.Want[n]; WantAt[Decompile._RotKey( t[0], t[1], t[2] )] = n; } int[] UnitOf = new int[N]; for( int u = 0; u < nU; u++ ) foreach( int k in U[u].K[0] ) { int[] t = a.L.In[k]; UnitOf[WantAt[Decompile._RotKey( t[0], t[1], t[2] )]] = u; }
+			int[] Comp = U.Select( u => u.K[0].Min( k => { int[] t = a.L.In[k]; return WantAt[Decompile._RotKey( t[0], t[1], t[2] )]; } ) * 16 ).ToArray();
+			sSay = nU + " units"; bool bBare = a.L.C.Strips.Count == 0; int nNoLay = 0;
+			for( int nStart = 0; nStart < 200 && nAsked < nMax; nStart++ ) {
+				int[] O = new int[nU], C = new int[nU], Rank = nStart % 2 == 0 ? (int[])Base.Clone() : (int[])Comp.Clone();
+				if( nStart > 1 ) for( int u = 0; u < nU; u++ ) { if( Rng.Next( 4 ) == 0 ) Rank[u] += Rng.Next( 16 * 8 * nStart ) - 8 * 8 * nStart; C[u] = Rng.Next( U[u].K.Count ); }
+				if( !Lay( Rank, O, C ) ) { nNoLay++; if( nNoLay > 60 ) break; continue; }
+				List<int[]> P = Make( O, C ); nAsked++; if( _Wrong( a, P, true ) == 0 ) { sSay += ", start " + nStart; return P; }
+				if( !bBare ) {
+					// (the object meshes' search from this order)
+					if( nInvert++ > 12 ) break;
+					int[] Ids = P.Select( t => WantAt[Decompile._RotKey( t[0], t[1], t[2] )] ).ToArray(), Rot = new int[N]; for( int n = 0; n < N; n++ ) Rot[Ids[n]] = Array.IndexOf( a.L.Want[Ids[n]], P[n][0] );
+					int[][] Info = a.L.Want.Select( t => { int[] h; return s_Info.TryGetValue( Decompile._RotKey( t[0], t[1], t[2] ), out h ) ? h : null; } ).ToArray(); bool bGood; string sNote; List<int[]> R = null;
+					StripInvert.StartPref = Ids; StripInvert.StartPrefRot = Rot;
+					try { R = StripInvert.Solve( a.ListFaces, a.StripFaces, StripOrder.TargetStrips, StripOrder.LastLo, Info, 1500, nSeed + nStart, null, out bGood, out sNote ); } finally { StripInvert.StartPref = null; StripInvert.StartPrefRot = null; }
+					s_Open = null; if( R != null && _Wrong( a, R, true ) == 0 ) { sSay += ", start " + nStart + " and the search"; return R; }
+					sSay = nU + " units; " + sNote; continue;
+				}
+				long nCur = StripOrder.ScoreNow( P ), nBest = nCur; long nSince = 0; double fT = 1.0; long nWhole = (long)N * 100000 + N;
+				for( long n = 0; nAsked < nMax && nSince < 6000 + 60 * nU && n < 40 * nMax; n++ ) {
+					int[] O2 = (int[])O.Clone(), C2 = (int[])C.Clone(); int w = Math.Min( N - 1, (int)(nCur / 100000) + (Rng.Next( 3 ) == 0 ? Rng.Next( 6 ) : 0) ), nHot = Array.IndexOf( O, UnitOf[w] ), nKind = Rng.Next( 10 );
+					int p0 = Rng.Next( 10 ) < 6 ? nHot : Rng.Next( nU ), q0 = nKind < 5 ? Math.Max( 0, Math.Min( nU - 1, p0 + Rng.Next( 17 ) - 8 ) ) : Rng.Next( nU );
+					if( nKind < 8 ) { if( p0 == q0 ) continue; int t = O2[p0]; if( p0 < q0 ) Array.Copy( O, p0 + 1, O2, p0, q0 - p0 ); else Array.Copy( O, q0, O2, q0 + 1, p0 - q0 ); O2[q0] = t; } else if( nKind == 8 ) { O2[p0] = O[q0]; O2[q0] = O[p0]; } else { int u = O[p0]; if( U[u].K.Count < 2 ) continue; C2[u] = (C2[u] + 1 + Rng.Next( U[u].K.Count - 1 )) % U[u].K.Count; }
+					if( Rng.Next( 4 ) == 0 ) { int u = O2[q0]; C2[u] = Rng.Next( U[u].K.Count ); }
+					if( !Ok( O2, C2 ) ) continue;
+					List<int[]> P2 = Make( O2, C2 ); long nNow = StripOrder.ScoreNow( P2 ); nAsked++; nSince++;
+					double fD = (nNow - nCur) / 100000.0; if( fD >= 0 || Rng.NextDouble() < Math.Exp( fD / fT ) ) { O = O2; C = C2; nCur = nNow; if( nCur >= nWhole && _Wrong( a, P2, true ) == 0 ) { sSay += ", start " + nStart + ", " + nAsked + " runs"; return P2; } }
+					if( nCur > nBest ) { nBest = nCur; nSince = 0; } fT = Math.Max( 0.12, fT * 0.9996 );
+				}
+				nTop = Math.Max( nTop, (int)(nBest / 100000) );
+			}
+			sSay += ", " + nAsked + " runs, " + nTop + " in place, " + nNoLay + " starts with no valid order"; return null;
+		}
+		static void _UnitsAll( World x, string sStore, string sFile, int nMaxT, long nRuns, string sWorld ) {
+			var All = _Work( x ); var Par = _ParentOf( sFile, All ); var Cu = _Cuts( x, All, sFile, Par, sWorld, false );
+			foreach( LJ a in All.Where( a => a.Strip ).OrderBy( a => a.K.Count ) ) {
+				s_Open = null; if( _Wrong( a, a.P, true ) == 0 || a.K.Count > nMaxT ) continue;
+				var W = System.Diagnostics.Stopwatch.StartNew(); string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, nRuns, a.K.Count, out sSay );
+				Console.WriteLine( "  {0} {1} {2}: {3} triangles, {4} strips: {5}, {6:0.0} s ({7})", sWorld, a.Key, a.L.M.Tex, a.K.Count, a.L.C.Strips.Count, P == null ? "left" : "SOLVED", W.Elapsed.TotalSeconds, sSay );
+				if( P != null && _Take( a, P ) ) File.AppendAllText( sStore, _Line( a ) + "\n" );
+			}
 		}
 
 		static void _MergeAll( Func<World> Open, XbWorld w, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay, string sFlips ) {
@@ -1145,6 +1390,9 @@ namespace Unpasm {
 				if( Opt( "-bare" ) > 0 ) s_nBare = long.Parse( asArgs[Opt( "-bare" ) + 1] );
 				if( Opt( "-tie" ) > 0 ) s_nTie = long.Parse( asArgs[Opt( "-tie" ) + 1] );
 				if( Opt( "-kin" ) > 0 ) s_sParents = asArgs[Opt( "-kin" ) + 1];
+				if( Opt( "-whole" ) > 0 ) { int nC; ApeFile Wh = _MakeWhole( x, asArgs[Opt( "-whole" ) + 1], sWorld, bAll, out nC ); string sO = asArgs[Opt( "-whole" ) + 2]; Directory.CreateDirectory( sO ); File.WriteAllBytes( Path.Combine( sO, sWorld + ".wld" ), Wh.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( sO, sWorld + ".aid" ), true ); return 0; }
+				if( Opt( "-units" ) > 0 ) { _UnitsAll( x, asArgs[Opt( "-units" ) + 1], asArgs[Opt( "-units" ) + 2], Opt( "-max" ) > 0 ? int.Parse( asArgs[Opt( "-max" ) + 1] ) : 300, Opt( "-runs" ) > 0 ? long.Parse( asArgs[Opt( "-runs" ) + 1] ) : 60000, sWorld ); return 0; }
+				if( Opt( "-cuts" ) > 0 ) { _CutCheck( x, asArgs[Opt( "-cuts" ) + 1], sWorld, bAll ); return 0; }
 				if( Opt( "-world" ) > 0 ) { _WorldCheck( x, asArgs[Opt( "-world" ) + 1], sWorld, bAll ); return 0; }
 				if( Opt( "-parents" ) > 0 ) { _ParentCheck( x, asArgs[Opt( "-parents" ) + 1], sWorld, bAll ); return 0; }
 				if( Opt( "-lines" ) > 0 ) {

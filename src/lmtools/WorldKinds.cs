@@ -65,6 +65,27 @@ namespace Unpasm {
 			return 0;
 		}
 
+		static void Leaves( string sWorld, XbWorld w ) {
+			int nLeaves = 0, nPkUp = 0, nPkDown = 0, nInUp = 0, nInDown = 0;
+			for( int v = 0; v < w.Meshes.Count; v++ ) {
+				XbMesh m = w.Meshes[v]; var Of = new Dictionary<string, int>();
+				for( int k = 0; k < m.Materials.Count; k++ ) for( int c = 0; c < m.Materials[k].Clusters.Count; c++ ) foreach( int[] t in m.Triangles( m.Materials[k].Clusters[c] ) ) { string q = m.Materials[k].Clusters[c].VB + "/" + Decompile._RotKey( t[0], t[1], t[2] ); if( !Of.ContainsKey( q ) ) Of[q] = k * 10 + c; else if( Of[q] != k * 10 + c ) Of[q] = -2; }
+				Func<XbCollTri, int> M = t => { int n; return Of.TryGetValue( t.VB + "/" + Decompile._RotKey( t.Idx[0], t.Idx[2], t.Idx[1] ), out n ) ? n : -1; };
+				foreach( var L in m.CollTris.GroupBy( t => new { t.Tree, t.Node } ) ) {
+					nLeaves++; int nPrev = -1; string s = "";
+					foreach( var P in L.GroupBy( t => t.Packet ).OrderBy( p => p.Key ) ) {
+						var S = P.OrderBy( t => t.Order ).Select( M ).ToList();
+						s += string.Format( " [{0:x}/{1:x} vb{2}:{3}]", P.First().Mask, P.First().Type, P.First().VB, string.Join( ",", S.Select( ( x, i ) => i > 0 && S[i - 1] == x ? "" : x.ToString() ).Where( x => x != "" ) ) );
+						for( int i = 1; i < S.Count; i++ ) if( S[i] >= 0 && S[i - 1] >= 0 && S[i] != S[i - 1] ) { if( S[i] > S[i - 1] ) nInUp++; else nInDown++; }
+						if( nPrev >= 0 && S[0] >= 0 && S[0] != nPrev ) { if( S[0] > nPrev ) nPkUp++; else nPkDown++; }
+						nPrev = S[0];
+					}
+					if( KindOrder.s_bSay ) Console.WriteLine( "  {0} leaf {1}:{2}", v, L.Key.Node, s );
+				}
+			}
+			Console.WriteLine( "{0}: {1} leaves; packets' first triangles by material: {2} up, {3} down; within packets {4} up, {5} down", sWorld, nLeaves, nPkUp, nPkDown, nInUp, nInDown );
+		}
+
 		public static int Run( string[] asArgs ) {
 			if( asArgs.Length == 3 && asArgs[1] == "-twice" ) return _Twice( asArgs[2] );
 			if( asArgs.Length == 4 && asArgs[1] == "-diff" ) return _Diff( asArgs[2], asArgs[3] );
@@ -72,6 +93,8 @@ namespace Unpasm {
 			int nOut = Array.IndexOf( asArgs, "-out" );
 			string sOut = nOut > 0 ? asArgs[nOut + 1] : null;
 			if( nOut > 0 ) { asArgs = asArgs.Where( ( x, i ) => i != nOut && i != nOut + 1 ).ToArray(); Directory.CreateDirectory( sOut ); }
+			bool bLeaf = asArgs.Contains( "-leaf" ); asArgs = asArgs.Where( x => x != "-leaf" ).ToArray();
+			bool bUndrawn = asArgs.Contains( "-undrawn" ); asArgs = asArgs.Where( x => x != "-undrawn" ).ToArray();
 			bool bCast = asArgs.Contains( "-forecast" );
 			asArgs = asArgs.Where( x => x != "-forecast" ).ToArray();
 			int nStrips = Array.IndexOf( asArgs, "-strips" );
@@ -100,6 +123,8 @@ namespace Unpasm {
 					XbWorld w = XbWorld.Read( M, e );
 					ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) );
 					if( Tsv != null ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base ) ); Tsv.Flush(); continue; }
+					if( bLeaf ) { Leaves( e.Base, w ); continue; }
+					if( bUndrawn ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Undrawn( f, w ) ); continue; }
 					if( bCast ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Forecast( f, w ) ); continue; }
 					if( sLines != null ) {
 						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No, bNoCharts ? null : LightPack.Scorer( f, Path.ChangeExtension( sFile, ".aid" ), M, w ), 12, L => File.AppendAllLines( sLines, L.Select( x => e.Base.ToLowerInvariant() + "\t" + x ) ), OnlyLists ) );

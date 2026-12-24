@@ -454,7 +454,7 @@ namespace Unpasm {
 			// A two-layer lerp shader on a material of one layer (the art names the shader itself): pasm made one texture
 			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00; in worlds too: Station 1 tess_grat01)...
 			if( OneLayerLerp && (_bObjectMesh || OneLayerWorlds) && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
-				&& Mtl.Layers[2] == null ) {
+				&& (Mtl.Layers[2] == null || (!_bObjectMesh && (nShader == APE_oBASE_LERP_tLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_vLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_pLAYER_ADD_rbENV))) ) {		// (in a world the third register holds the environment map there: Sneak 2's Corrosive in volume 35)
 				nLayers = 1;
 				OneLayerLerpCount++;
 			}
@@ -479,6 +479,8 @@ namespace Unpasm {
 				if( nShader == APE_oBASE_LERP_tLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_vLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_pLAYER_ADD_rbENV ) {
 					Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = _Tex( Mtl.Layers[2] );
 				}
+			} else if( !_bObjectMesh && Mtl.Layers[2] != null && (nShader == APE_oBASE_LERP_tLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_vLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_pLAYER_ADD_rbENV) ) {
+				Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = _Tex( Mtl.Layers[2] );
 			}
 			// The transparency mask (ZMASK): the texture whose alpha cuts or blends the surface (pasm's default is the
 			// diffuse texture, so only another texture needs naming)...

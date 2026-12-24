@@ -10,8 +10,10 @@
 // An item is <segment>.<material>.<triangle><start>[+n]: a triangle of the decompiled world (n of them one after another), its corners from
 // a = 0, b = 1, c = 2, or the back of it, corners turned and normals negated: x = 0 2 1, y = 2 1 0, z = 1 0 2; or P<v>,<v>,<v>: a triangle
 // pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
-// a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like;
+// a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like, and #r/g/b/a
+// for its colour; so has every corner of an undrawn triangle, of which the decompile knows only the places the collision data has;
 // or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
+//   #! walk corners <segment>:<vertex>@x/y/z/nx/ny/nz/u/v...#r/g/b/a ...   corners of that last sort in a table, before the kinds; an item then has =<number>
 //   #! walk alpha <255th>=<alpha> ... <segment>:<vertex>=<alpha> ...   the alphas as the art had them: for every vertex of that value, for one
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
@@ -55,10 +57,19 @@ namespace Unpasm {
 			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
 				string[] r = p.Split( ':', '=' ); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].A = float.Parse( r[2], CultureInfo.InvariantCulture );
 			}
-			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
+			var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
 				if( a[0] == "alpha" ) continue;
+				if( a[0] == "corners" ) {
+					foreach( string z in a.Skip( 1 ) ) {
+						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(), rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+						BinWriter W = new BinWriter(); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].Write( W ); ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
+						v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
+						v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; Table.Add( (uint)One.Verts.Count ); One.Verts.Add( v ); nGiven++;
+					}
+					continue;
+				}
 				if( a[0] == "kind" ) {
 					string[] r = a[1].Split( '.' );
 					m = Copy( f.Segments[int.Parse( r[0] )].Materials[int.Parse( r[1] )] );
@@ -75,13 +86,15 @@ namespace Unpasm {
 				for( int i = 1; i < a.Length; i++ ) {
 					if( a[i][0] == 'P' ) {
 						foreach( string c in a[i].Substring( 1 ).Split( ',' ) ) {
-							bool bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':', '@' );
+							if( c[0] == '=' ) { One.Indices.Add( Table[int.Parse( c.Substring( 1 ) )] ); continue; }
+							bool bBack = c[0] == '-'; string[] h = c.TrimStart( '-' ).Split( '#' ), r = h[0].Split( ':', '@' );
 							uint n = Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack );
 							if( r.Length > 2 ) {
 								float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
 								BinWriter W = new BinWriter(); One.Verts[(int)n].Write( W );
 								ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
 								v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
+								if( h.Length > 1 ) { float[] rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; }
 								n = (uint)One.Verts.Count; One.Verts.Add( v ); nGiven++;
 							}
 							One.Indices.Add( n );

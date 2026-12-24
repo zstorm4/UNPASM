@@ -59,7 +59,7 @@ namespace Unpasm {
 			public ApeFile Ape;
 			public string InstanceLighting;
 			public List<string> Warnings = new List<string>();
-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4, PortalRects, CellsFit, CellsFitted, CellsFitLeft, VolsFit, VolsFitLeft;
+			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4, PortalRects, CellsFit, CellsFitted, CellsFitLeft, VolsFit, VolsFitLeft, CellsGiven;
 		}
 
 		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
@@ -75,9 +75,41 @@ namespace Unpasm {
 		// CellFit (--nocellfit): a cell's corners moved by float steps until pasm's arithmetic gives the compiled cell sphere, the box of
 		// its cell tree node and its volume's sphere (PasmVis.Fit); off, the corners stay where three planes meet.
 		public static bool CellFit = true;
-		// PortalRects (--portalrects; off until a pasm build has shown it): the longest edge of a face that has not four corners, of which pasm made a portal, written
+		// (volumes whose cells a data file gives, "#! viscell": written as they are)...
+		public static Dictionary<int, List<CellGeom>> VisCells;
+
+		// A "#! viscell" line's cell, from its word n on...
+		public static CellGeom CellOf( string[] a, int n ) {
+			CellGeom g = new CellGeom();
+			Func<string, Vec3> V = s => {
+				float[] f = s.Split( ',' ).Select( x => float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+				return new Vec3( f[0], f[1], f[2] );
+			};
+			string sPart = "";
+			for( ; n < a.Length; n++ ) {
+				if( a[n] == "points" || a[n] == "edges" || a[n] == "faces" ) { sPart = a[n]; continue; }
+				if( sPart == "points" ) g.Pts.Add( V( a[n] ) );
+				else if( sPart == "edges" ) {
+					int[] e = a[n].Split( '-' ).Select( int.Parse ).ToArray();
+					g.Edges.Add( new[] { e[0], e[1], e.Length - 2, e.Length > 2 ? e[2] : 0, e.Length > 3 ? e[3] : 0 } );
+				} else if( sPart == "faces" ) {
+					string[] p = a[n].Split( ':' );
+					int[] anEdges = p[0].Split( ',' ).Select( int.Parse ).ToArray();
+					// (its corners round: each edge's end that the next edge has not yet named)
+					List<int> Ring = new List<int> { g.Edges[anEdges[0]][0], g.Edges[anEdges[0]][1] };
+					for( int nAt = Ring[1]; Ring.Count < anEdges.Length; Ring.Add( nAt ) ) {
+						int k = Array.FindIndex( anEdges, x => (g.Edges[x][0] == nAt && !Ring.Contains( g.Edges[x][1] )) || (g.Edges[x][1] == nAt && !Ring.Contains( g.Edges[x][0] )) );
+						if( k < 0 ) throw new FormatException( "#! viscell: a face's edges do not go round" );
+						nAt = g.Edges[anEdges[k]][0] == nAt ? g.Edges[anEdges[k]][1] : g.Edges[anEdges[k]][0];
+					}
+					g.Faces.Add( Ring.ToArray() ); g.FaceEdges.Add( anEdges ); g.Normals.Add( V( p[1] ) ); g.Centroids.Add( V( p[2] ) );
+				} else throw new FormatException( "#! viscell: " + a[n] );
+			}
+			return g;
+		}
+		// PortalRects (--noportalrects): the longest edge of a face that has not four corners, of which pasm made a portal, written
 		// the way the compiled portal runs (_PortalFaces' second part).
-		public static bool PortalRects = false;
+		public static bool PortalRects = true;
 
 		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
 		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
@@ -309,6 +341,9 @@ namespace Unpasm {
 			bool[] abAsCompiled = new bool[w.Volumes.Count];		// (the volume's cells are the compiled ones, one for one)
 			for( int v = 1; v < w.Volumes.Count; v++ ) {
 				XbVisVolume Volume = w.Volumes[v];
+				if( VisCells != null && VisCells.ContainsKey( v ) ) {
+					continue;		// (its geometry stays null through the steps below, which leave such a volume alone)
+				}
 				// (cells pasm cut in two where they crossed another volume's cell, put back together: written as two,
 				// pasm auto-portals the face between them and finds both sides in this volume.  _MergeSplitCells)
 				int nMerged;
@@ -329,6 +364,11 @@ namespace Unpasm {
 			// (the corners that give pasm's spheres and cell tree boxes: _FitCells)
 			if( CellFit && w.Nodes.Count > 0 ) {
 				_FitCells( w, aGeoms, abAsCompiled, Held, r );
+			}
+			for( int v = 1; VisCells != null && v < w.Volumes.Count; v++ ) {
+				if( aGeoms[v] != null ) continue;
+				aGeoms[v] = VisCells[v]; r.CellsGiven += aGeoms[v].Count;
+				aCells[v] = aGeoms[v].Select( g => { XbVisCell c = new XbVisCell(); c.Volume = v; bool bBox; c.Sphere = PasmVis.CellSphere( g.Pts, out bBox ); return c; } ).ToList();
 			}
 			for( int v = 1; v < w.Volumes.Count; v++ ) {
 				XbVisVolume Volume = w.Volumes[v];

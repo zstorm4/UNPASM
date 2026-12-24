@@ -211,7 +211,7 @@ namespace Unpasm {
 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
 							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
 							(DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1}{2})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "", r.PortalRects > 0 ? ", " + r.PortalRects + " more on the faces they box" : "" ) : "")
-								+ (r.CellsFit > 0 ? string.Format( "; cell corners: {0} of {1} cells give pasm's sphere and box ({2} after their corners were moved), {3} of {4} volumes' spheres", r.CellsFit - r.CellsFitLeft, r.CellsFit, r.CellsFitted, r.VolsFit - r.VolsFitLeft, r.VolsFit ) : "") );
+								+ (r.CellsFit > 0 ? string.Format( "; cell corners: {0} of {1} cells give pasm's sphere and box ({2} after their corners were moved), {3} of {4} volumes' spheres", r.CellsFit - r.CellsFitLeft, r.CellsFit, r.CellsFitted, r.VolsFit - r.VolsFitLeft, r.VolsFit ) : "") + (r.CellsGiven > 0 ? string.Format( "; {0} cells as the data file has them", r.CellsGiven ) : "") );
 						nWritten++;
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

@@ -143,6 +143,7 @@ namespace Unpasm {
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
+				case "wldkeys":	return WorldKeys.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -4730,6 +4731,7 @@ namespace Unpasm {
 			// (--kinds, --kindsdirect: every world as its data file's "#! kinds" / "#! kinds direct" would have it)
 			bool bKinds = Wanted.Remove( "--kinds" ), bKindsDirect = Wanted.Remove( "--kindsdirect" );
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
+			if( Wanted.Remove( "--novrrule" ) ) Decompile.VrRule = false;				// (vertex radiosity or painted by the count of colours, as before 12/24)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
 			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
 			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
@@ -4776,7 +4778,9 @@ namespace Unpasm {
 									Colors.ByOther.Count > 0 ? " (+ " + string.Join( ", ", Colors.ByOther.OrderByDescending( p => p.Value ).Select( p => p.Key + " " + p.Value ) ) + ")" : "",
 									Colors.FromMax, Colors.FromOther, Colors.FromNeighbor, Colors.FromMaterial, Colors.Unknown, Colors.Vertices, Colors.FlipV ? " (V flipped)" : "", Colors.Ambiguous > 0 ? string.Format( "; {0} not placed have a UV the scene colors two ways", Colors.Ambiguous ) : "", Colors.FromTriangle, Colors.Brighter, Colors.Checked, Colors.FromFit, Colors.ScenesRejected ) );
 						}
+						if( Colors.Primary == null ) Decompile.SetVrCorners( false );		// (Decompile.VrRule: vertex radiosity corners black)
 						if( bStoredColors ) r.Warnings.Insert( 0, string.Format( "{0} vertex radiosity vertices' art colors from the stored answer", LmData.ApplyColors( r.Ape, Rec.ColorLines ) ) );
+						Decompile.SetVrCorners( true );			// (Decompile.VrRule: painted corners as retail has them)
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );

@@ -109,7 +109,9 @@ namespace Unpasm {
 							Program.ArtWarn( true, 1, string.Format( "world {0}.wld: {1} vertex radiosity vertices' art colours from the art's scene {2}; without --art they keep retail's baked colours. pasm bakes light + these colours into its vertex-lit surfaces.",
 								sWorld, Colors.Vertices, Path.GetFileName( Colors.Primary.Path ) ) );
 						}
+						if( Colors.Primary == null ) Decompile.SetVrCorners( false );		// (Decompile.VrRule: vertex radiosity corners black)
 						if( bStoredColors ) r.Warnings.Insert( 0, string.Format( "{0} vertex radiosity vertices' art colors from the stored answer", LmData.ApplyColors( r.Ape, Rec.ColorLines ) ) );
+						Decompile.SetVrCorners( true );			// (Decompile.VrRule: painted corners as retail has them)
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );

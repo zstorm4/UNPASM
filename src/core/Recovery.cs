@@ -321,6 +321,7 @@ namespace Unpasm {
 				Decompile.VrTests = Rec != null && Rec.VrTests;
 #endif
 				Decompile.VrSplits.Clear();
+				Decompile.VrCorners.Clear();
 #if LMTOOLS
 				Decompile.TurnFold = (Rec != null && Rec.TurnFold) || Environment.GetEnvironmentVariable( "UNPASM_TURNFOLD" ) == "1";
 #else

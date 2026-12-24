@@ -33,6 +33,20 @@ namespace Unpasm {
 						}
 					}
 				}
+				// (undrawn ones have no triangles to pair with, but their corners are in the volume's buffers)
+				int nUn = 0, nUnAt = 0, nUnAll = 0; var At = new Dictionary<string, List<XbMesh.Vertex>>(); var Seen = new HashSet<string>(); var Used = new HashSet<string>(); var Vols = new Dictionary<int, XbMesh>();
+				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; Vols[(int)v.ID] = X; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
+					XbMesh.Vertex y = X.GetVertex( b, i ); string k = v.ID + "|" + _P( y.Pos ); List<XbMesh.Vertex> L; if( !At.TryGetValue( k, out L ) ) At[k] = L = new List<XbMesh.Vertex>(); L.Add( y ); } }
+				foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( ((m.Flags | m.Commands.Flags) & 1) != 0 ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
+					var t = Enumerable.Range( 0, 3 ).Select( k => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + i + k]] ).Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z, x.U[0], x.V[0], x.A } } ).ToArray();
+					foreach( PasmClip.Piece p in C.Clip( t, PasmClip.FaceNormal( t ) ) ) foreach( PasmClip.Vert x in p.V ) {
+						string k = p.Vol + "|" + _P( x.P ), k2 = k + "|" + string.Join( "/", x.A.Take( 5 ).Select( z => FBits.Of( z + 0f ).ToString( "x8" ) ) ); if( !Seen.Add( k2 ) ) continue;
+						nUn++; List<XbMesh.Vertex> L; if( !At.TryGetValue( k, out L ) ) { if( Say.Count < 24 ) Say.Add( string.Format( "  undrawn, no such place: vol {0} {1}{2}", p.Vol, x.P, x.Orig ? "" : " cut" ) ); continue; }
+						nUnAt++; if( L.Any( y => FBits.Of( y.Norm.X + 0f ) == FBits.Of( x.A[0] + 0f ) && FBits.Of( y.Norm.Y + 0f ) == FBits.Of( x.A[1] + 0f ) && FBits.Of( y.Norm.Z + 0f ) == FBits.Of( x.A[2] + 0f ) && FBits.Of( y.U[0] + 0f ) == FBits.Of( x.A[3] + 0f ) && FBits.Of( y.V[0] + 0f ) == FBits.Of( x.A[4] + 0f ) ) ) nUnAll++;
+						else if( Say.Count < 24 ) Say.Add( string.Format( "  undrawn, other normal or UV: vol {0} {1}{2} n {3} {4} {5} uv {6} {7}; retail n {8} uv {9} {10}", p.Vol, x.P, x.Orig ? "" : " cut", x.A[0], x.A[1], x.A[2], x.A[3], x.A[4], L[0].Norm, L[0].U[0], L[0].V[0] ) );
+					}
+				}
+				Console.WriteLine( "{0,-12} undrawn: {1} corners, {2} at a vertex of retail's, {3} of them with its normal and UV", e.Base, nUn, nUnAt, nUnAll );
 				Console.WriteLine( "{0,-12} {1} cut vertices: normals {2}, UVs {3}, alphas {4} right ({5} one off); vertex radiosity {6}, {7} of them wrong", e.Base, nCut, nN, nU, nA, nNear, nLit, nLitA ); foreach( string s in Say ) Console.WriteLine( s );
 			}
 			return 0;

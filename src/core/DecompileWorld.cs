@@ -736,11 +736,14 @@ namespace Unpasm {
 					bool bAny = false;
 					int nLow = Math.Min( Portal.Volume[0], Portal.Volume[1] );
 					foreach( int v in Portal.Volume.Distinct() ) {
-						if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null || (v == nLow) != (nPass == 0) ) {
+						// (a volume the data file gives has its portals' corners already: only asked whether one of its faces is the portal's)
+						bool bGiven = VisCells != null && VisCells.ContainsKey( v );
+						if( v < 1 || v >= aGeoms.Length || (aGeoms[v] == null && !bGiven) || (v == nLow) != (nPass == 0) ) {
 							continue;
 						}
-						for( int c = 0; c < aGeoms[v].Count; c++ ) {
-							CellGeom g = aGeoms[v][c];
+						List<CellGeom> Geoms = bGiven ? VisCells[v] : aGeoms[v];
+						for( int c = 0; c < Geoms.Count; c++ ) {
+							CellGeom g = Geoms[c];
 							for( int f = 0; f < g.Faces.Count; f++ ) {
 								int[] anFace = g.Faces[f];
 								if( anFace.Length != 4 ) {
@@ -765,6 +768,7 @@ namespace Unpasm {
 									continue;
 								}
 								bAny = true;
+								if( bGiven ) continue;
 								long nCell = (long)v << 40 | (long)c << 20;
 								for( int i = 0; i < 4; i++ ) {
 									if( Set.Add( nCell | (uint)anFace[anAt[i]] ) ) {

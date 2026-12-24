@@ -124,5 +124,151 @@ namespace Unpasm {
 			Console.WriteLine( "volume keys right: {0} of {1}", nRight, nAll );
 			return 0;
 		}
+
+		// _IntersectNodeAndPoint (fworld_coll.cpp 1255): the cell that holds a point, -1 none...
+		static float _Point( XbWorld w, int nNode, Vec3 p, out int nCell ) {
+			XbVisNode n = w.Nodes[nNode];
+			nCell = -1;
+			if( p.X <= n.Lo.X || p.X >= n.Hi.X || p.Y <= n.Lo.Y || p.Y >= n.Hi.Y || p.Z <= n.Lo.Z || p.Z >= n.Hi.Z ) return -1e30f;
+			if( n.Child1 < w.Nodes.Count ) {
+				int c1, c2 = -1; float f1 = _Point( w, n.Child1, p, out c1 ), f2 = 0;
+				if( n.Child2 < w.Nodes.Count ) f2 = _Point( w, n.Child2, p, out c2 );
+				if( c1 >= 0 && c2 >= 0 ) {
+					bool b1 = f1 < f2 || (f1 == f2 && w.Cells[c1].Sphere.Radius < w.Cells[c2].Sphere.Radius);
+					nCell = b1 ? c1 : c2; return b1 ? f1 : f2;
+				}
+				if( c1 >= 0 ) { nCell = c1; return f1; }
+				if( c2 >= 0 ) { nCell = c2; return f2; }
+			}
+			if( n.Cell >= w.Cells.Count ) return -1e30f;
+			float f = _InCell( w.Cells[n.Cell], p );
+			if( f < 0 ) return -1e30f;
+			nCell = n.Cell;
+			return f;
+		}
+		static float _Side( XbPlane q, Vec3 p ) { return (float)((double)(float)(p.X - q.Point.X) * q.Normal.X + (double)(float)(p.Y - q.Point.Y) * q.Normal.Y + (double)(float)(p.Z - q.Point.Z) * q.Normal.Z); }
+		static float _InCell( XbVisCell c, Vec3 p ) {
+			float fMin = 1e30f;
+			if( _Mag2( p, c.Sphere.Pos ) > c.Sphere.Radius * c.Sphere.Radius ) return -1e30f;
+			foreach( XbPlane q in c.Planes ) { float f = _Side( q, p ); if( f < 0 ) return -1e30f; if( f < fMin ) fMin = f; }
+			return fMin;
+		}
+		static IEnumerable<XbVisCell> _CellsOf( XbWorld w, int v ) { return Enumerable.Range( w.Volumes[v].CellFirst, w.Volumes[v].CellCount ).Select( c => w.Cells[c] ); }
+
+		class Poly { public List<Vec3> P; public bool Inside, Given; }
+
+		// AddClippedVert: a cut corner goes to one already made within 0.0001 of it...
+		static Vec3 _Pool( List<Vec3> Pool, Vec3 p ) {
+			foreach( Vec3 q in Pool ) if( PasmVis.Dist2( q, p ) <= 0.00000001f ) return q;
+			Pool.Add( p );
+			return p;
+		}
+		static bool _Same( Vec3 a, Vec3 b ) { return a.X == b.X && a.Y == b.Y && a.Z == b.Z; }
+		static void _Ring( List<Vec3> P ) { for( int i = P.Count - 1; i >= 0 && P.Count > 1; i-- ) if( _Same( P[i], P[(i + P.Count - 1) % P.Count] ) ) P.RemoveAt( i ); }
+
+		// The volumes a source triangle's pieces go to (KongTriClipper.cpp ClipTri 650, ClipAgainstClipVolumes 1042: the way there, up to where
+		// each piece has its cell): one volume = the triangle whole, more = it is cut...
+		static List<int> _Volumes( XbWorld w, int nRoot, Tri t, List<int> Hit, List<Vec3> Pool ) {
+			Vec3[] P = Enumerable.Range( 0, 3 ).Select( k => t.Sg.Verts[(int)t.Sg.Indices[(int)t.M.FirstIndex + t.At * 3 + k]].Pos ).ToArray();
+			if( Hit.Count == 0 ) return new List<int> { 0 };
+			int[] anCell = P.Select( p => { int c; _Point( w, nRoot, p, out c ); return c >= 0 && w.Cells[c].Volume != 0 ? c : -1; } ).ToArray();
+			if( Hit.Count == 1 && anCell.Any( c => c >= 0 ) ) return Hit;
+			bool bContain = false;
+			if( anCell[0] >= 0 && anCell[0] == anCell[1] && anCell[0] == anCell[2] ) {
+				foreach( int v in Hit ) foreach( XbVisCell c in _CellsOf( w, v ) ) if( c != w.Cells[anCell[0]] && c.Planes.Any( q => _InCell( w.Cells[anCell[0]], q.Point ) > 0.01f ) ) bContain = true;
+				if( !bContain ) return new List<int> { w.Cells[anCell[0]].Volume };
+			}
+			var Sorted = Hit.Select( ( v, i ) => Tuple.Create( v, i ) ).OrderBy( x => w.Volumes[x.Item1].Sphere.Radius ).ThenBy( x => x.Item2 ).Select( x => x.Item1 ).ToList();
+			var In = new HashSet<int>();
+			foreach( int o in Sorted ) foreach( int i in Sorted ) {
+				if( i == o || bContain ) continue;
+				if( _CellsOf( w, o ).Any( c => c.Planes.All( q => { float f = _CellsOf( w, i ).Select( x => _InCell( x, q.Point ) ).Where( x => x >= 0 ).DefaultIfEmpty( -1 ).Min(); return f >= 0.001f; } ) ) ) { In.Add( o ); bContain = true; }
+			}
+			var Order = Sorted.Where( v => In.Contains( v ) ).Concat( Sorted.Where( v => !In.Contains( v ) ) ).ToList();
+			var Polys = new List<Poly> { new Poly { P = P.ToList() } };
+			Pool.Clear(); Pool.AddRange( P );
+			var Out = new List<int>();
+			foreach( int v in Order ) {
+				bool bGot = false;
+				foreach( XbVisCell c in _CellsOf( w, v ) ) {
+					double fR = (double)t.S.Radius + c.Sphere.Radius;
+					if( PasmVis.Dist2( t.S.Pos, c.Sphere.Pos ) > fR * fR || c.Planes.Any( q => P.All( p => _Side( q, p ) <= -0.001f ) ) ) continue;
+					foreach( Poly p in Polys ) p.Inside = true;
+					foreach( XbPlane q in c.Planes ) {
+						var Next = new List<Poly>();
+						foreach( Poly p in Polys ) {
+							float[] af = p.P.Select( x => _Side( q, x ) ).ToArray();
+							if( p.P.Count < 3 ) { p.Inside = false; Next.Insert( 0, p ); continue; }
+							if( !af.Any( f => f < -0.001f ) ) { Next.Insert( 0, p ); continue; }
+							if( !af.Any( f => f > 0.001f ) ) { p.Inside = false; Next.Insert( 0, p ); continue; }
+							List<Vec3> Pos = new List<Vec3>(), Neg = new List<Vec3>();
+							for( int i = 0, h = af.Length - 1; i < af.Length; h = i++ ) {
+								if( (af[i] >= 0) != (af[h] >= 0) ) {
+									int a = af[i] >= 0 ? i : h, b = af[i] >= 0 ? h : i; float f = af[a] / (float)(af[a] - af[b]), g = (float)(1 - f);
+									Vec3 A = p.P[a], B = p.P[b];
+									Vec3 x = _Pool( Pool, new Vec3( (float)((float)(A.X * g) + (float)(B.X * f)), (float)((float)(A.Y * g) + (float)(B.Y * f)), (float)((float)(A.Z * g) + (float)(B.Z * f)) ) );
+									Pos.Add( x ); Neg.Add( x );
+								}
+								(af[i] >= 0 ? Pos : Neg).Add( _Pool( Pool, p.P[i] ) );
+							}
+							_Ring( Pos ); _Ring( Neg );
+							Next.Insert( 0, new Poly { P = Pos, Inside = p.Inside, Given = p.Given } );
+							Next.Insert( 0, new Poly { P = Neg, Inside = false, Given = p.Given } );
+						}
+						Polys = Next;
+					}
+					Polys.RemoveAll( p => p.P.Count < 3 );
+					foreach( Poly p in Polys ) if( p.Inside && !p.Given ) { p.Given = true; bGot = true; }
+				}
+				if( bGot ) Out.Add( v );
+			}
+			return Out.Count == 0 ? new List<int> { 0 } : Out;
+		}
+
+		// volfile <mst> <folder of .wld sources> [-v] [<world>[=<entry>]...]: which volume pasm's clipper files each source triangle in, by the
+		// compiled world's cells, against the volume of the segment it was written in: elsewhere, or cut again...
+		public static int VolFile( string[] asArgs ) {
+			bool bV = asArgs.Contains( "-v" );
+			var Only = asArgs.Skip( 3 ).Where( x => x != "-v" ).Select( x => x.ToLowerInvariant().Split( '=' ) ).ToDictionary( x => x[0], x => x[x.Length - 1] );
+			using( Mst M = new Mst( asArgs[1] ) ) {
+				foreach( string sFile in Directory.GetFiles( asArgs[2], "*.wld" ).OrderBy( x => x, StringComparer.OrdinalIgnoreCase ) ) {
+					string sName = Path.GetFileNameWithoutExtension( sFile ).ToLowerInvariant(), sEntry = sName;
+					if( Only.Count > 0 && !Only.TryGetValue( sName, out sEntry ) ) continue;
+					MstEntry e = M.Entries.FirstOrDefault( x => x.Ext == "wld" && string.Equals( x.Base, sEntry, StringComparison.OrdinalIgnoreCase ) );
+					if( e == null ) continue;
+					XbWorld w = XbWorld.Read( M, e );
+					int nFlat; List<Tri> L = _Order( ApeFile.Read( File.ReadAllBytes( sFile ) ), out nFlat );
+					int nRoot = Math.Max( 0, w.Nodes.FindIndex( n => n.Parent >= w.Nodes.Count ) );
+					int[] anKey = new int[w.Volumes.Count]; var Pool = new List<Vec3>();
+					int nElse = 0, nCut = 0, nNoSeg = 0; var By = new SortedDictionary<string, int>();
+					for( int i = 0; i < L.Count; i++ ) {
+						Tri t = L[i];
+						if( t.Back ) continue;
+						_Walk( w, nRoot, t.S, i + 1, anKey );
+						// (the volumes in the order the walk met them: the tree's)
+						var Hit = new List<int>(); _Met( w, nRoot, i + 1, anKey, Hit );
+						var m = System.Text.RegularExpressions.Regex.Match( t.Sg.Name, @"^vol(\d+)" );
+						if( !m.Success ) { nNoSeg++; continue; }
+						int nOwn = int.Parse( m.Groups[1].Value );
+						var V = _Volumes( w, nRoot, t, Hit, Pool );
+						if( V.Count == 1 && V[0] == nOwn ) continue;
+						if( V.Count == 1 ) nElse++; else nCut++;
+						string k = nOwn + (V.Count == 1 ? ">" : "|") + string.Join( "+", V ); int n; By[k] = (By.TryGetValue( k, out n ) ? n : 0) + 1;
+						if( bV ) Console.WriteLine( "  {0} material {1} triangle {2} ({3}): volume {4} -> {5}; {6}", t.Sg.Name, t.Sg.Materials.IndexOf( t.M ), t.At, t.M.Layers[0].Texnames[0], nOwn, string.Join( " + ", V ),
+							string.Join( " ", Enumerable.Range( 0, 3 ).Select( c => { Vec3 p = t.Sg.Verts[(int)t.Sg.Indices[(int)t.M.FirstIndex + t.At * 3 + c]].Pos; return string.Format( System.Globalization.CultureInfo.InvariantCulture, "({0:R}, {1:R}, {2:R})", p.X, p.Y, p.Z ); } ) ) );
+					}
+					Console.WriteLine( "{0,-14} {1} source triangles: {2} filed in another volume, {3} cut again{4}  {5}", sName, L.Count( t => !t.Back ), nElse, nCut, nNoSeg > 0 ? ", " + nNoSeg + " of no volume's segment" : "", string.Join( " ", By.Take( 14 ).Select( x => x.Key + ":" + x.Value ) ) );
+				}
+			}
+			return 0;
+		}
+
+		// (the volumes a walk flagged, in the order it did: the children before the node's own cell)
+		static void _Met( XbWorld w, int nNode, int nKey, int[] anKey, List<int> Hit ) {
+			XbVisNode n = w.Nodes[nNode];
+			if( n.Child1 < w.Nodes.Count ) _Met( w, n.Child1, nKey, anKey, Hit );
+			if( n.Child2 < w.Nodes.Count ) _Met( w, n.Child2, nKey, anKey, Hit );
+			if( n.Cell < w.Cells.Count && anKey[w.Cells[n.Cell].Volume] == nKey && !Hit.Contains( w.Cells[n.Cell].Volume ) ) Hit.Add( w.Cells[n.Cell].Volume );
+		}
 	}
 }

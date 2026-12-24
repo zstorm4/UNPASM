@@ -43,6 +43,8 @@ namespace Unpasm {
 		static Dictionary<ApeSegment, Func<List<List<ApeMaterial>>>> _MtlPlaces = new Dictionary<ApeSegment, Func<List<List<ApeMaterial>>>>();		// (_SegMaterialOrder's)
 		public static int ChainOrders = 4000;			// (orders of the materials gone through, for the nearest of them)
 		static Dictionary<ApeSegment, int> _MtlAlike = new Dictionary<ApeSegment, int>();		// (how many of them, the first, are alike in every LOD)
+		public static long ChainWork = 40000000;				// (triangles added to sums a mesh, in thousands; past it no round is begun: --chainwork n, 0 no limit)
+		static long s_nChainWork;
 		public static int ChainsFixed;
 #if LMTOOLS
 		public static bool SameLists( XbMesh A, XbMaterial a, XbMesh B, XbMaterial b ) { return _SameLists( A, a, B, b ); }
@@ -175,6 +177,7 @@ namespace Unpasm {
 					nTook++;
 				}
 			} );
+			s_nChainWork += (long)nAsked * N * 3;
 			nAsked = 0;
 			if( s_bOnlyNets ) return "";
 			for( int n = 0; n < K.Nets.Count; n++ ) nVars += _NetVars( Mesh, L, K.Nets[n], nSeed * 16 + n, ref nAsked, ref nLegal );
@@ -239,6 +242,7 @@ namespace Unpasm {
 				}
 			} );
 			nAskedAll += nAsked; nLegalAll += nLegal;
+			s_nChainWork += (long)nAsked * N * 3;		// (an order put to the stripper: some three sums a triangle, by the clock on gomdgrunt01 and gowt_rat)
 			return nVars;
 		}
 
@@ -442,6 +446,8 @@ namespace Unpasm {
 						T.From[p] = A.From.ToArray(); T.Var[p] = A.Var.ToArray();
 						if( p == N ) break;
 						if( aP[p + 1] == null ) aP[p + 1] = new _Place();
+						s_nChainWork += A.S.Count;
+						foreach( _Var V in T.At[p] ) s_nChainWork += (long)A.S.Count * V.An.Length;
 						for( int i = 0; i < A.S.Count; i++ ) { _S6 s = A.S[i]; _Add6( ref s, m, l, T.Base[p] ); if( !K.Hold ) s.A = s.B = s.C = 0; aP[p + 1].Put( ref s, i, 0, true ); }
 						for( int v = 0; v < T.At[p].Count; v++ ) {
 							_Var V = T.At[p][v];
@@ -539,7 +545,7 @@ namespace Unpasm {
 		// What is still off: each segment (or material) by its lists' chain, from the nearest order of the round before where none has the sum.  True: something put right...
 		static bool _ChainPass( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs ) {
 			bool bAny = false;
-			_NetsKept.Clear();
+			_NetsKept.Clear(); s_nChainWork = 0;
 #if LMTOOLS
 			// (lab, UNPASM_CHAINDUMP=<folder>: every list as a text: its faces as they stand by the VB's vertices, their places, packets, and the average wanted)
 			if( Environment.GetEnvironmentVariable( "UNPASM_CHAINDUMP" ) != null ) {
@@ -591,7 +597,10 @@ namespace Unpasm {
 				#if LMTOOLS
 				if( kv.Key != null && Environment.GetEnvironmentVariable( "UNPASM_CHAINPLACEFIRST" ) != null && _ChainPlacePass( Mesh, f, Ctxs, kv.Key ) ) { bAny = true; continue; }		// (lab)
 #endif
-				if( (!bOnlyFree && _ChainOne( Mesh, f, Ctxs, kv.Key, kv.Value, false )) || (kv.Key != null && ((!bOnlyFree && _ChainPlacePass( Mesh, f, Ctxs, kv.Key )) || _ChainOne( Mesh, f, Ctxs, kv.Key, null, true ))) ) { bAny = true; ChainsFixed++; }
+				// (one round with the materials as they stand, one in each of their other orders, which use the same orders of the lists' stretches; then the rounds left; then free)
+				if( kv.Key == null ? _ChainOne( Mesh, f, Ctxs, null, kv.Value, false, 0, ChainRounds )
+					: (!bOnlyFree && (_ChainOne( Mesh, f, Ctxs, kv.Key, null, false, 0, 1 ) || _ChainPlacePass( Mesh, f, Ctxs, kv.Key ) || _ChainOne( Mesh, f, Ctxs, kv.Key, null, false, 1, ChainRounds )))
+					|| _ChainOne( Mesh, f, Ctxs, kv.Key, null, true, 0, ChainRounds ) ) { bAny = true; ChainsFixed++; }
 			}
 			return bAny;
 		}
@@ -624,7 +633,7 @@ namespace Unpasm {
 				string sKey = Key() + string.Format( " ({0:F1} off)", kvO.Key );
 				if( !_CutsHold( Mesh, X ) ) { Put( Was ); continue; }
 				nAsked++;
-				bool bDone = !_SphereOff( Mesh, X ) || _ChainOne( Mesh, f, Ctxs, X, null, false );
+				bool bDone = !_SphereOff( Mesh, X ) || _ChainOne( Mesh, f, Ctxs, X, null, false, 0, 1 );
 				_ComboNote( "{0} seg {1}: its materials in the order {2}: {3}", Mesh.Name, X.Seg, sKey, bDone ? "right" : "not right" );
 				if( bDone ) return true;
 				Put( Was );
@@ -633,7 +642,7 @@ namespace Unpasm {
 			return false;
 		}
 		// (one of them, X or M.  bFree: the materials of X's lists that have others elsewhere not held, but put right by those others after)
-		static bool _ChainOne( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, _SegCtx X, XbMaterial M, bool bFree ) {
+		static bool _ChainOne( XbMesh Mesh, ApeFile f, List<_SegCtx> Ctxs, _SegCtx X, XbMaterial M, bool bFree, int nFrom, int nTo ) {
 			string sName = (X != null ? "seg " + X.Seg : "material " + Mesh.Materials.IndexOf( M )) + (bFree ? " (its materials free)" : "");
 			int w = X != null ? 0 : 1;
 			uint[][] aIdx = Ctxs.Select( x => x.Ape.Indices.ToArray() ).ToArray();
@@ -653,7 +662,8 @@ namespace Unpasm {
 			// (a segment whose materials can be let go: two rounds with them held, then its materials' places, then free; free from half as many orders of each list again, and all rounds)
 			bool bCanFree = X != null && !bFree && X.Redos.Any( q => Mesh.Materials.Any( m => m.Clusters.Contains( q.Cluster ) && m.Clusters.Any( c => c.Seg != X.Seg ) ) );
 			int nNetsWas = ChainNets;
-			for( int nRound = 0; nRound < (bCanFree ? Math.Min( 2, ChainRounds ) : ChainRounds) && !bDone; nRound++ ) {
+			for( int nRound = nFrom; nRound < (bCanFree ? Math.Min( 2, nTo ) : nTo) && !bDone; nRound++ ) {
+				if( ChainWork > 0 && s_nChainWork / 1000 > ChainWork ) { _ComboNote( "{0} {1}: no more rounds, {2} million triangles summed", Mesh.Name, sName, s_nChainWork / 1000000 ); break; }
 				uint[][] aNow = Ctxs.Select( x => x.Ape.Indices.ToArray() ).ToArray();
 				Dictionary<XbCluster, List<int[]>> NowFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );
 				List<_Link> Chain = new List<_Link>();
@@ -718,13 +728,13 @@ namespace Unpasm {
 					if( !bDone ) Back();
 					return bDone;
 				}, out nBest );
-				_ComboNote( "{0} {1}: chain round {2}, stretches' orders{3}: {4} steps off, {5}{6}", Mesh.Name, sName, nRound, sVars, nBest, bDone ? "right" : Got == null ? "none legal" : "taken", nFits > 0 ? ", " + nFits + " tried with positions" : "" );
+				_ComboNote( "{0} {1}: chain round {2}, stretches' orders{3}: {4} steps off, {5}{6}; {7} million triangles summed so far", Mesh.Name, sName, nRound, sVars, nBest, bDone ? "right" : Got == null ? "none legal" : "taken", nFits > 0 ? ", " + nFits + " tried with positions" : "", s_nChainWork / 1000000 );
 				if( bDone ) break;
-				if( Got == null && nRound < 2 ) continue;		// (none legal: once more, other ways drawn)
+				if( Got == null && nRound < 2 && nRound + 1 < nTo ) continue;		// (none legal: once more, other ways drawn)
 				if( Got == null || nBest >= nWas || !Write( Got ) ) break;
 				nWas = nBest;
 			}
-			if( bDone && bFree ) foreach( XbMaterial m in Loose ) if( _MtlOff( Mesh, m ) && !_ChainOne( Mesh, f, Ctxs, null, m, false ) ) { bDone = false; break; }
+			if( bDone && bFree ) foreach( XbMaterial m in Loose ) if( _MtlOff( Mesh, m ) && !_ChainOne( Mesh, f, Ctxs, null, m, false, 0, ChainRounds ) ) { bDone = false; break; }
 			if( bDone && bFree && (Loose.Any( m => _MtlSumRight( Mesh, m, null, null ) != 1 ) || OnSeg.Any( x => _SphereOff( Mesh, x ) ) || _SphereOff( Mesh, X )) ) bDone = false;
 			if( bDone ) { _ComboNote( "{0} {1}: put right by its chain", Mesh.Name, sName ); return true; }
 			PutPos();

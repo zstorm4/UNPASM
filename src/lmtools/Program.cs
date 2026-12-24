@@ -5451,6 +5451,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--chainwalk" && i + 1 < asArgs.Length ) { Decompile.ChainWalk = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--chainruns" && i + 1 < asArgs.Length ) { Decompile.ChainRuns = int.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--nosisters" ) { Decompile.Sisters = false; continue; }		// (a list's order not asked of the meshes made from the same model: Sisters.cs)...
+				if( asArgs[i] == "--chainwork" && i + 1 < asArgs.Length ) { Decompile.ChainWork = long.Parse( asArgs[++i] ); continue; }
 				if( asArgs[i] == "--nosumchain" ) { Decompile.SumChain = false; continue; }		// (a sum still off not looked for among all the combinations of its lists' local changes: SumChain.cs)...
 				if( asArgs[i] == "--nouseorder" ) { UseOrder.On = false; continue; }		// (a list no search solves not tried by the order its vertices' numbers tell: UseOrder.cs)
 				if( asArgs[i] == "--nonodrawplaces" ) { Decompile.NoDrawPlaces = false; continue; }		// (a segment's undrawn material not tried at the other places its leaves' packets allow: PrimOrder.cs)

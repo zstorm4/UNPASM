@@ -340,7 +340,7 @@ namespace Unpasm {
 						bDone = !_SphereOff( Mesh, x );
 					}
 					if( !bDone ) { _ComboSegments( Mesh, f, new List<_SegCtx> { x }, new HashSet<int> { x.Seg }, null ); bDone = !_SphereOff( Mesh, x ); }
-					if( !bDone && SumChain ) bDone = _ChainOne( Mesh, f, Ctxs, x, null, false );
+					if( !bDone && SumChain ) bDone = _ChainOne( Mesh, f, Ctxs, x, null, false, 0, 1 );
 					_ComboNote( "{0} seg {1}: its undrawn material at place {2} of {3} in place of {4} (sum {5} steps off there): {6}", Mesh.Name, x.Seg, p, Was.Count, nWas, sSteps, bDone ? "right" : "not right" );
 					if( !bDone ) Undo();
 				}

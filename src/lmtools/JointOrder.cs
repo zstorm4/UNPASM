@@ -1171,7 +1171,7 @@ namespace Unpasm {
 			}
 			return Out;
 		}
-		static List<int[]> _SolveUnits( LJ a, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, long nMax, int nSeed, out string sSay ) {
+		static List<int[]> _SolveUnits( LJ a, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, long nMax, int nSeed, out string sSay, Func<int, int> RankOf = null ) {
 			s_Open = null; Rule Ru = new Rule( a, a.L.In.ToArray() ); List<Unit> U = _Units( a, Ru, Par, Cu ); int N = a.K.Count, nU = U.Count; var Rng = new Random( nSeed ); int[] Last = new int[Ru.Last.Length]; long nAsked = 0; int nTop = 0, nInvert = 0;
 			// (does the unit come next as it is, nNext vertices in: what is in then, or -1; the packets' places kept in Last)
 			Func<Unit, int, int, bool, int> Next = ( u, c, nNext, bPut ) => {
@@ -1206,12 +1206,12 @@ namespace Unpasm {
 			};
 			Func<int[], int[], bool> Ok = ( O, C ) => { for( int p = 0; p < Last.Length; p++ ) Last[p] = -1; int nNext = 0; foreach( int u in O ) { nNext = Next( U[u], C[u], nNext, true ); if( nNext < 0 ) return false; } return true; };
 			Func<int[], int[], List<int[]>> Make = ( O, C ) => { var P = new List<int[]>( N ); foreach( int u in O ) for( int z = 0; z < U[u].K[C[u]].Length; z++ ) { int[] t = a.L.In[U[u].K[C[u]][z]]; int r = U[u].R[C[u]][z]; P.Add( new[] { t[r], t[(r + 1) % 3], t[(r + 2) % 3] } ); } return P; };
-			int[] At = new int[N]; for( int p = 0; p < N; p++ ) At[a.K[p]] = p; int[] Base = U.Select( u => u.K[0].Min( k => At[k] ) * 16 ).ToArray();
+			int[] At = new int[N]; for( int p = 0; p < N; p++ ) At[a.K[p]] = p; int[] Base = U.Select( u => u.K[0].Min( k => RankOf != null ? RankOf( k ) : At[k] ) * 16 ).ToArray();
 			var WantAt = new Dictionary<string, int>(); for( int n = 0; n < N; n++ ) { int[] t = a.L.Want[n]; WantAt[Decompile._RotKey( t[0], t[1], t[2] )] = n; } int[] UnitOf = new int[N]; for( int u = 0; u < nU; u++ ) foreach( int k in U[u].K[0] ) { int[] t = a.L.In[k]; UnitOf[WantAt[Decompile._RotKey( t[0], t[1], t[2] )]] = u; }
 			int[] Comp = U.Select( u => u.K[0].Min( k => { int[] t = a.L.In[k]; return WantAt[Decompile._RotKey( t[0], t[1], t[2] )]; } ) * 16 ).ToArray();
 			sSay = nU + " units"; bool bBare = a.L.C.Strips.Count == 0; int nNoLay = 0;
 			for( int nStart = 0; nStart < 200 && nAsked < nMax; nStart++ ) {
-				int[] O = new int[nU], C = new int[nU], Rank = nStart % 2 == 0 ? (int[])Base.Clone() : (int[])Comp.Clone();
+				int[] O = new int[nU], C = new int[nU], Rank = nStart % 2 == 0 || RankOf != null ? (int[])Base.Clone() : (int[])Comp.Clone();
 				if( nStart > 1 ) for( int u = 0; u < nU; u++ ) { if( Rng.Next( 4 ) == 0 ) Rank[u] += Rng.Next( 16 * 8 * nStart ) - 8 * 8 * nStart; C[u] = Rng.Next( U[u].K.Count ); }
 				if( !Lay( Rank, O, C ) ) { nNoLay++; if( nNoLay > 60 ) break; continue; }
 				List<int[]> P = Make( O, C ); nAsked++; if( _Wrong( a, P, true ) == 0 ) { sSay += ", start " + nStart; return P; }
@@ -1260,6 +1260,60 @@ namespace Unpasm {
 				if( P != null && _Take( a, P ) ) File.AppendAllText( sStore, _Line( a ) + "\n" );
 			}
 		}
+
+		// One order of the world's triangles a kind, made from the lists' (or the volumes') own; a list that goes against it is made anew by it, its units
+		// taken in that order wherever the list lets them; until none does...
+		static Dictionary<long, int> _Rank( World x, IEnumerable<List<int>> Chains, Dictionary<int, int> Par, Dictionary<long, int> Was, Random Rng, out int nCircles ) {
+			var To = new Dictionary<long, HashSet<long>>(); var In = new Dictionary<long, int>(); var Fst = new Dictionary<long, int>(); nCircles = 0;
+			foreach( List<int> Seq in Chains ) { long nLast = 0; bool b0 = true; foreach( int i in Seq ) { int p; long nd = Par.TryGetValue( i, out p ) ? -1L - p : i; if( !In.ContainsKey( nd ) ) { In[nd] = 0; To[nd] = new HashSet<long>(); int f; Fst[nd] = Was != null && Was.TryGetValue( nd, out f ) ? f : 1000000 + Fst.Count; } if( !b0 && nd != nLast && To[nLast].Add( nd ) ) In[nd]++; nLast = nd; b0 = false; } }
+			var Free = new SortedSet<Tuple<int, long>>(); foreach( var kv in In ) if( kv.Value == 0 ) Free.Add( Tuple.Create( Fst[kv.Key], kv.Key ) ); var Rank = new Dictionary<long, int>();
+			while( Rank.Count < In.Count ) {
+				long nd; if( Free.Count > 0 ) { var f = Free.Min; Free.Remove( f ); nd = f.Item2; }
+				else {
+					// (a circle: the one that fewest hold back; of several one drawn)
+					nCircles++; int nMin = int.MaxValue; var W = new List<long>(); foreach( var kv in In ) if( !Rank.ContainsKey( kv.Key ) ) { if( kv.Value < nMin ) { nMin = kv.Value; W.Clear(); } if( kv.Value == nMin ) W.Add( kv.Key ); } nd = W[Rng.Next( W.Count )];
+				}
+				if( Rank.ContainsKey( nd ) ) continue; Rank[nd] = Rank.Count; foreach( long t in To[nd] ) if( --In[t] == 0 && !Rank.ContainsKey( t ) ) Free.Add( Tuple.Create( Fst[t], t ) );
+			}
+			return Rank;
+		}
+		static void _Globe( World x, List<Mat> All, List<LJ> Ls, Links Lk, string sFile, int nRounds, string sWorld, bool bSay ) {
+			var Par = _ParentOf( sFile, Ls ); var Cu = _Cuts( x, Ls, sFile, Par, sWorld, false ); var Rng = new Random( 5 );
+			var OffOf = new Dictionary<int, int>(); foreach( int v in All.Select( m => m.Vol ).Distinct() ) OffOf[v] = Lk.Off( v, All.First( m => m.Vol == v ).Of, null );
+			foreach( var g in All.GroupBy( m => KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ) ) ) {
+				var Ms = g.ToList(); if( Ms.Count < 2 ) continue; string sTex = x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl].Layers[0].Texnames[0];
+				Func<IEnumerable<List<int>>> ByLists = () => Ms.SelectMany( m => m.Fronts().Select( L => L.Select( n => m.First + n ).ToList() ) ), ByVols = () => Ms.Select( m => m.M.Select( n => m.First + n ).ToList() );
+				Dictionary<long, int> Rank = null; int nC = 0, nC0 = -1, nBest = int.MaxValue, nRemade = 0; var Lists = Ms.SelectMany( m => m.Mine ).Where( a => a.Strip && a.Right ).Distinct().ToList(); var BestP = new Dictionary<LJ, Tuple<List<int[]>, List<int>>>();
+				for( int nRound = 0; nRound < nRounds; nRound++ ) {
+					Rank = _Rank( x, ByLists(), Par, nRound % 5 == 4 ? null : Rank, Rng, out nC ); if( nC0 < 0 ) nC0 = nC;
+					if( nC < nBest ) { nBest = nC; foreach( LJ a in Lists ) BestP[a] = Tuple.Create( a.P, a.K ); }
+					if( nC == 0 ) break;
+					Func<int, int> RankOf = i => { int p; return Rank[Par.TryGetValue( i, out p ) ? -1L - p : i]; };
+					foreach( LJ a in Lists.OrderBy( q => Rng.Next() ) ) {
+						bool bGoes = false; int nLast = -1; foreach( int k in a.K ) { int r = RankOf( a.T[k] ); if( r < nLast ) { bGoes = true; break; } nLast = r; } if( !bGoes ) continue;
+						string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 400, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ) ); if( P == null ) continue;
+						nRemade++; _Take( a, P );
+					}
+				}
+				foreach( LJ a in Lists ) { a.P = BestP[a].Item1; a.K = BestP[a].Item2; }
+				// (the lists of a material laid together by the order, as far as the charts let them)
+				int nV0 = -1, nV = 0, nVBest = int.MaxValue; var BestM = new Dictionary<Mat, int[]>(); int nLeft = 0; Rank = _Rank( x, ByLists(), Par, null, Rng, out nC );
+				for( int nRound = 0; nRound < nRounds; nRound++ ) {
+					nLeft = 0;
+					foreach( Mat m in Ms ) {
+						var KeepM = m.M; int nF = m.Forced, nB = m.BackForced; Page KeepE = m.End; var KeepH = m.Hot; int[] KeepP = m.Prio; var KeepW = m.Wish.ToList(); var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList();
+						m.Prio = Enumerable.Range( 0, m.Tris ).Select( i => { int p, r; return Rank.TryGetValue( Par.TryGetValue( m.First + i, out p ) ? -1L - p : m.First + i, out r ) ? r : i; } ).ToArray(); m.Wish.Clear();
+						bool b = m.Run() && m.Forced + m.BackForced <= nF + nB; if( b ) { Lk.Put( m ); b = Lk.Off( m.Vol, m.Of, null ) <= OffOf[m.Vol]; }
+						if( !b ) { nLeft++; m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.End = KeepE; m.Hot = KeepH; m.Prio = KeepP; m.Wish = KeepW; for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; } Lk.Put( m ); } else OffOf[m.Vol] = Lk.Off( m.Vol, m.Of, null );
+					}
+					Rank = _Rank( x, ByVols(), Par, Rank, Rng, out nV ); if( nV0 < 0 ) nV0 = nV; if( nV == 0 ) break;
+				}
+				if( bSay || nC > 0 || nV > 0 ) Console.WriteLine( "    {0}: {1} volumes; circles by the lists {2} -> {3} ({4} lists made anew), by the volumes {5} -> {6} ({7} materials not laid by it)", sTex, Ms.Count, nC0, nC, nRemade, nV0, nV, nLeft );
+				m_nCirc[0] += nC; m_nCirc[1] += nV;
+			}
+			Console.WriteLine( "{0}: one order of the world's triangles: {1} circles by the lists, {2} by the volumes", sWorld, m_nCirc[0], m_nCirc[1] ); m_nCirc = new int[2];
+		}
+		static int[] m_nCirc = new int[2];
 
 		static void _MergeAll( Func<World> Open, XbWorld w, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay, string sFlips ) {
 			var Flips = new List<string>(); var Best = new Dictionary<int, int>(); var Try = new Dictionary<int, List<string>>();
@@ -1360,7 +1414,7 @@ namespace Unpasm {
 				Console.WriteLine( "{0} vol {1:00}: {2} charts, {3} materials: {4} charts out of place ({5} by backs), {6} moves inside lists, {7} lists over two materials out of order", sWorld, nVol, C.Count, Y.Mats, Y.Forced + Y.BackForced, Y.BackForced, Y.Moved, Y.Mixed );
 			}
 			if( bTie ) {
-				_Tie( x, AllMs, All, Lk, s_sParents, s_nTie, sWorld, bSay ); foreach( Mat m in AllMs ) m.Write();
+				if( s_nTie > 200 ) _Tie( x, AllMs, All, Lk, s_sParents, s_nTie, sWorld, bSay ); else _Globe( x, AllMs, All, Lk, s_sParents, (int)s_nTie, sWorld, bSay ); foreach( Mat m in AllMs ) m.Write();
 				// (the lists' orders kept for the next time)
 				foreach( LJ a in All.Where( a => a.Strip && a.Right ) ) Have[a.Key] = _Line( a ).Split( new[] { ' ' }, 4 )[3];
 				File.WriteAllLines( sStore, Have.OrderBy( h => h.Key, StringComparer.Ordinal ).Select( h => "#! listorder " + h.Key + " " + h.Value ) );

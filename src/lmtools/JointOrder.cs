@@ -1889,7 +1889,7 @@ namespace Unpasm {
 				if( All.Any( a => a.Mended ) ) { foreach( LJ a in All.Where( a => a.Mended ) ) { string l = _Line( a ); Have[a.Key] = l.Split( new[] { ' ' }, 4 )[3]; } File.WriteAllLines( sStore, Have.OrderBy( h => h.Key, StringComparer.Ordinal ).Select( h => "#! listorder " + h.Key + " " + h.Value ) ); }
 			}
 			Console.WriteLine( "{0}: {1} lists, {2} from the store ({3} do not fit); not right: {4} stripped, {5} others", sWorld, All.Count, nPut, nBadLine, All.Count( a => a.Strip && !a.Right ), All.Count( a => !a.Strip && !a.Right ) );
-			var AllMs = new List<Mat>(); bool bTie = s_nTie > 0 && s_sParents != null && sOut != null && nOnlyVol < 0;
+			var AllMs = new List<Mat>(); bool bTie = s_nTie > 0 && s_sParents != null && sOut != null && (nOnlyVol < 0 || s_nSums > 0);
 			int[][] E = LightPack.Neighbours( x.T ); Links Lk = new Links( x );
 			foreach( int nVol in x.T.Select( t => t.Vol ).Distinct().OrderBy( v => v ).ToList() ) {
 				if( nOnlyVol >= 0 && nVol != nOnlyVol ) continue;

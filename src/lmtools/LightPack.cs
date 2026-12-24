@@ -80,6 +80,7 @@ namespace Unpasm {
 		public class Chart {
 			public List<int> Tris = new List<int>();
 			public int W, H, U, V;					// box in lumels (after the 6 minimum) and its place
+			public float SU = 1, SV = 1;			// what pasm squeezes or stretches it by: a box wider than the page, or under 6 (LightingSolution.cpp 2480)
 			public int AxU, AxV;					// world axes along the page's u and v
 			public float[] Min = new float[3];
 		}
@@ -305,6 +306,7 @@ namespace Unpasm {
 					if( nAt < 0 || nBest + h > H ) { bFit = false; break; }
 					for( int k = 0; k < w; k++ ) Top[nAt + k] = nBest + h;
 					C.U = nAt; C.V = nBest;
+					C.SU = C.W > W ? (float)W / C.W : C.W < 6 ? 6f / C.W : 1; C.SV = C.H > H ? (float)H / C.H : C.H < 6 ? 6f / C.H : 1;
 				}
 				if( bFit ) return true;
 				if( W >= PAGE_MAX && H >= PAGE_MAX ) return false;
@@ -316,8 +318,8 @@ namespace Unpasm {
 		public static double[] Texels( Tri t, Chart C, double fLumel ) {
 			double[] r = new double[6];
 			for( int c = 0; c < 3; c++ ) {
-				r[2 * c] = ((double)t.P[3 * c + C.AxU] - C.Min[C.AxU]) / fLumel + C.U + 0.5;
-				r[2 * c + 1] = ((double)t.P[3 * c + C.AxV] - C.Min[C.AxV]) / fLumel + C.V + 0.5;
+				r[2 * c] = ((double)t.P[3 * c + C.AxU] - C.Min[C.AxU]) * C.SU / fLumel + C.U + 0.5;
+				r[2 * c + 1] = ((double)t.P[3 * c + C.AxV] - C.Min[C.AxV]) * C.SV / fLumel + C.V + 0.5;
 			}
 			return r;
 		}

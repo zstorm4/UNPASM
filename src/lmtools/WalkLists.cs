@@ -57,6 +57,21 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// The pieces as lmpack takes a world: the backs are there already, no material is two-sided; a first segment holds the kinds in the
+		// source's order, as KindOrder.Apply's.  (a: the source, each of its materials tagged a kind of its own before the cut: Tag)...
+		public static void Tag( ApeFile a ) { int k = 0; foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) m.Layers[0].Texnames[Decompile.LIGHTMAP_SLOT] = "k" + k++; }
+		public static ApeFile ForPack( ApeFile a, ApeFile f, string sFile ) {
+			var Seeds = new ApeSegment { Name = "kinds", Unused = f.Segments[0].Unused }; Seeds.Verts.Add( f.Segments[0].Verts[0] );
+			foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) { ApeMaterial q = LmWalk.Copy( m ); q.FirstIndex = (uint)Seeds.Indices.Count; q.NumIndices = 3; Seeds.Indices.AddRange( new uint[3] ); Seeds.Materials.Add( q ); }
+			ApeFile o = ApeFile.Read( File.ReadAllBytes( sFile ) ); o.Segments.Clear(); o.Segments.Add( Seeds ); o.Segments.AddRange( f.Segments );
+			foreach( ApeMaterial m in o.Segments.SelectMany( s => s.Materials ) ) {
+				foreach( ApeLayer l in m.Layers ) l.TwoSided = 0;
+				// (KongDef.cpp 1842: a surface that glows evenly, over 0.9 in each colour with no mask, takes no lightmap)
+				ApeLayer b = m.Layers[0]; if( b.Commands.UseEmissiveColor != 0 && b.SelfIllumRGB.X > 0.9f && b.SelfIllumRGB.Y > 0.9f && b.SelfIllumRGB.Z > 0.9f && string.IsNullOrEmpty( b.Texnames[2] ) && m.Commands.ShaderNum != 4 ) { m.Flags |= 4; m.Commands.Flags |= 4; }
+			}
+			return o;
+		}
+
 		// Every item of a data file's "#! walk tris" lines on its own: a run opened, a triangle or a P item from corner r...
 		static List<string> _Items( string sLine ) {
 			var Out = new List<string>();
@@ -76,16 +91,17 @@ namespace Unpasm {
 		}
 
 		// walkfix <mst> <folder of .wld> <folder of data files> <out folder> <world> [<volume.material.list>,...] [-max n]: the lists all of whose triangles are
-		// there, in an order that does not give the compiled one, searched, and the walk's items put in the order found: only items that are one
-		// uncut triangle of that list alone, in the places those items have among the kind's others...
+		// there, in an order that does not give the compiled one, searched, and the walk's items put in the order found: in
+		// the places those items have among the kind's others; kept where more of the world's lists are right with it...
 		public static int Fix( string[] asArgs ) {
 			int nX = Array.IndexOf( asArgs, "-max" ), nMax = nX > 0 ? int.Parse( asArgs[nX + 1] ) : 400; if( nX > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nX && i != nX + 1 ).ToArray();
+			bool bNoCharts = asArgs.Contains( "-nocharts" ); asArgs = asArgs.Where( x => x != "-nocharts" ).ToArray(); int nT = Array.IndexOf( asArgs, "-tries" ), nTries = nT > 0 ? int.Parse( asArgs[nT + 1] ) : 12; if( nT > 0 ) asArgs = asArgs.Where( ( x, i ) => i != nT && i != nT + 1 ).ToArray();
 			KindOrder.s_bSay = asArgs.Contains( "-v" ); asArgs = asArgs.Where( x => x != "-v" ).ToArray();
 			string sWorld = asArgs[5].ToLowerInvariant(); HashSet<string> Only = asArgs.Length > 6 ? new HashSet<string>( asArgs[6].Split( ',' ) ) : null; Directory.CreateDirectory( asArgs[4] );
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				MstEntry e = M.Entries.First( x => x.Ext == "wld" && x.Base.ToLowerInvariant() == sWorld ); XbWorld w = XbWorld.Read( M, e );
 				ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[2], sWorld + ".wld" ) ) ); var Whence = new Dictionary<ApeMaterial, List<int[]>>(); KindOrder.Both.Clear();
-				ApeFile p = Cut( f, M.Read( e ), KindOrder.Both, Whence );
+				Tag( f ); ApeFile p = Cut( f, M.Read( e ), KindOrder.Both, Whence );
 				// (the kinds' lines, one a material of the source)
 				string[] asLines = File.ReadAllLines( Path.Combine( asArgs[3], sWorld + ".txt" ) ); var Kinds = new List<List<string>>(); var At = new List<int>(); int nKind = -1;
 				for( int i = 0; i < asLines.Length; i++ ) {
@@ -96,22 +112,43 @@ namespace Unpasm {
 				for( int k = 0; k < Kinds.Count; k++ ) if( Kinds[k].Count > 0 && KindOf.Count < Mats.Count && Kinds[k].Count == Mats[KindOf.Count].NumIndices / 3 ) KindOf.Add( k ); else nOff++;
 				if( KindOf.Count != Mats.Count ) throw new Exception( string.Format( "{0}: the data file's kinds are not the world's materials ({1} of {2} found)", sWorld, KindOf.Count, Mats.Count ) );
 				var Solved = new Dictionary<string, List<int[]>>(); KindOrder.Found = ( k, P ) => Solved[k] = P;
-				var Before = KindOrder.Lists( p, w ).Where( x => x.In.Count == x.Want.Count && (Only == null || Only.Contains( KindOrder.KeyOf( x ) )) && !KindOrder.Right( x, x.In ) ).ToList();
+				var Before = KindOrder.Lists( p, w ).Where( x => x.In.Count == x.Want.Count && (Only == null || Only.Contains( KindOrder.KeyOf( x ) )) && !KindOrder.Right( x, x.In ) && x.M.M.Layers[0].TwoSided == 0 ).ToList(); string sWldFile = Path.Combine( asArgs[2], sWorld + ".wld" );
+				p = ForPack( f, p, sWldFile ); Func<int, int> Score = bNoCharts ? null : LightPack.Scorer( p, Path.ChangeExtension( sWldFile, ".aid" ), M, w );		// (the segments themselves: what the search puts in a list the layout sees)
 				var InWas = Before.ToDictionary( x => KindOrder.KeyOf( x ), x => x.In.Select( t => (int[])t.Clone() ).ToList() );
-				Console.WriteLine( "{0}: {1}", sWorld, KindOrder.Search( p, w, nMax, null, null, 1, null, new HashSet<string>( InWas.Keys ) ) ); KindOrder.Found = null;
-				var Touched = new HashSet<int>();
+				Console.WriteLine( "{0}: {1}", sWorld, KindOrder.Search( p, w, nMax, null, Score, nTries, null, new HashSet<string>( InWas.Keys ) ) ); KindOrder.Found = null;
+				int nWas = -1;
 				foreach( KindOrder.ListIn L in Before ) {
 					string sKey = KindOrder.KeyOf( L ); List<int[]> P; if( !Solved.TryGetValue( sKey, out P ) ) continue;
 					List<int[]> In = InWas[sKey]; var Src = Enumerable.Range( 0, In.Count ).Select( k => Whence[L.FromM[k].M][L.From[k]] ).ToList();
-					if( Src.Any( s => s[0] != Src[0][0] || s[3] != 1 || s[2] != 0 ) || Mats[Src[0][0]].Layers[0].TwoSided != 0 ) { Console.WriteLine( "  {0}: holds pieces of cut triangles or two kinds: left ({1} of {2} whole)", sKey, Src.Count( s => s[3] == 1 ), Src.Count ); continue; }
-					List<string> K = Kinds[KindOf[Src[0][0]]]; int[] Slots = Src.Select( s => s[1] ).OrderBy( x => x ).ToArray(); var New = new List<string>(); var Used = new HashSet<int>();
+					if( Src.Any( s => s[0] != Src[0][0] || s[2] != 0 ) ) { Console.WriteLine( "  {0}: of two kinds: left", sKey ); continue; }
+					// (the source triangles as the order found first comes to them, each with the corner it starts at where it is whole; the pieces of a cut one
+					// follow on each other as pasm files them, so the order they give is checked once more)
+					var Of = Enumerable.Range( 0, In.Count ).GroupBy( k => Src[k][1] ).ToDictionary( g => g.Key, g => g.ToList() ); var Order = new List<int>(); var Turned = new Dictionary<int, int>(); var Used = new HashSet<int>();
 					foreach( int[] t in P ) {
 						int n = Enumerable.Range( 0, In.Count ).First( k => !Used.Contains( k ) && Decompile._RotKey( In[k][0], In[k][1], In[k][2] ) == Decompile._RotKey( t[0], t[1], t[2] ) ); Used.Add( n );
-						New.Add( _Turned( K[Src[n][1]], Array.IndexOf( In[n], t[0] ) ) );
+						if( !Order.Contains( Src[n][1] ) ) Order.Add( Src[n][1] );
+						if( Src[n][3] == 1 ) Turned[Src[n][1]] = Array.IndexOf( In[n], t[0] );
 					}
-					int nMoved = Enumerable.Range( 0, New.Count ).Count( k => K[Slots[k]] != New[k] );
+					Func<int, List<int[]>> Pieces = x => Of[x].Select( k => { int r; Turned.TryGetValue( x, out r ); return new[] { In[k][r], In[k][(r + 1) % 3], In[k][(r + 2) % 3] }; } ).ToList();
+					Func<List<int>, bool> Good = O => KindOrder.Right( L, O.SelectMany( Pieces ).ToList() );
+					if( !Good( Order ) ) {
+						// (one triangle, then two, put elsewhere)
+						List<int> Best = null;
+						for( int a = 0; a < Order.Count && Best == null; a++ ) for( int b = 0; b < Order.Count && Best == null; b++ ) { if( a == b ) continue; var O = new List<int>( Order ); O.RemoveAt( a ); O.Insert( b, Order[a] ); if( Good( O ) ) Best = O; }
+						if( Best == null ) { Console.WriteLine( "  {0}: the order found parts the pieces of cut triangles ({1} of {2} whole): left", sKey, Src.Count( s => s[3] == 1 ), Src.Count ); continue; }
+						Order = Best;
+					}
+					List<string> K = Kinds[KindOf[Src[0][0]]]; int[] Slots = Order.OrderBy( x => x ).ToArray(); var New = Order.Select( x => { int r; Turned.TryGetValue( x, out r ); return _Turned( K[x], r ); } ).ToList();
+					int nMoved = Enumerable.Range( 0, New.Count ).Count( k => K[Slots[k]] != New[k] ), nFirst = (int)Mats[Src[0][0]].FirstIndex; ApeSegment sgF = f.Segments.First( z => z.Materials.Contains( Mats[Src[0][0]] ) );
+					var Idx = Order.Select( x => { int r; Turned.TryGetValue( x, out r ); return Enumerable.Range( 0, 3 ).Select( c => sgF.Indices[nFirst + x * 3 + (r + c) % 3] ).ToArray(); } ).ToList();
+					// (and all the kind's lists asked again, cut anew: a triangle that lies in two volumes stands in both their lists)
+					Func<int> Lists = () => { KindOrder.Both.Clear(); int nRight = 0; foreach( KindOrder.ListIn x in KindOrder.Lists( Cut( f, M.Read( e ), KindOrder.Both ), w ) ) if( x.In.Count == x.Want.Count && KindOrder.Right( x, x.In ) ) nRight++; return nRight; };
+					if( nWas < 0 ) nWas = Lists();
+					uint[] anWas = sgF.Indices.ToArray(); for( int k = 0; k < Slots.Length; k++ ) for( int c = 0; c < 3; c++ ) sgF.Indices[nFirst + Slots[k] * 3 + c] = Idx[k][c];
+					int nNow = Lists();
+					if( nNow <= nWas ) { for( int k = 0; k < anWas.Length; k++ ) sgF.Indices[k] = anWas[k]; Console.WriteLine( "  {0}: right here, but with it {1} lists of the world are right, {2} without: left", sKey, nNow, nWas ); continue; }
 					for( int k = 0; k < New.Count; k++ ) K[Slots[k]] = New[k];
-					Touched.Add( KindOf[Src[0][0]] ); Console.WriteLine( "  {0}: {1} of {2} items moved or turned", sKey, nMoved, New.Count );
+					Console.WriteLine( "  {0}: {1} of {2} items moved or turned; {3} -> {4} lists of the world right", sKey, nMoved, New.Count, nWas, nNow ); nWas = nNow;
 				}
 				for( int k = 0; k < Kinds.Count; k++ ) if( At[k] >= 0 ) asLines[At[k]] = "#! walk tris " + string.Join( " ", _Runs( Kinds[k] ) );
 				File.WriteAllLines( Path.Combine( asArgs[4], sWorld + ".txt" ), asLines.Where( x => x != null ) );
@@ -141,19 +178,11 @@ namespace Unpasm {
 				string sFile = Path.Combine( asArgs[2], e.Base.ToLowerInvariant() + ".wld" ); if( !File.Exists( sFile ) ) continue;
 				XbWorld w = XbWorld.Read( M, e ); KindOrder.Both.Clear();
 				ApeFile a = ApeFile.Read( File.ReadAllBytes( sFile ) );
-				if( bWld ) { int k = 0; foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) m.Layers[0].Texnames[Decompile.LIGHTMAP_SLOT] = "k" + k++; }		// (each a kind of its own, as the walk has them)
+				if( bWld ) Tag( a );		// (each a kind of its own, as the walk has them)
 				ApeFile f = Cut( a, M.Read( e ), KindOrder.Both );
 				using( var Tsv = new StreamWriter( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".tsv" ) ) ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base.ToLowerInvariant() ) );
 				if( bWld ) {
-					// (the backs are there already; a first segment holds the kinds in the source's order, as KindOrder.Apply's)
-					var Seeds = new ApeSegment { Name = "kinds", Unused = f.Segments[0].Unused }; Seeds.Verts.Add( f.Segments[0].Verts[0] );
-					foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) { ApeMaterial q = LmWalk.Copy( m ); q.FirstIndex = (uint)Seeds.Indices.Count; q.NumIndices = 3; Seeds.Indices.AddRange( new uint[3] ); Seeds.Materials.Add( q ); }
-					ApeFile o = ApeFile.Read( File.ReadAllBytes( sFile ) ); o.Segments.Clear(); o.Segments.Add( Seeds ); o.Segments.AddRange( f.Segments );
-					foreach( ApeMaterial m in o.Segments.SelectMany( s => s.Materials ) ) {
-						foreach( ApeLayer l in m.Layers ) l.TwoSided = 0;
-						// (KongDef.cpp 1842: a surface that glows evenly, over 0.9 in each colour with no mask, takes no lightmap)
-						ApeLayer b = m.Layers[0]; if( b.Commands.UseEmissiveColor != 0 && b.SelfIllumRGB.X > 0.9f && b.SelfIllumRGB.Y > 0.9f && b.SelfIllumRGB.Z > 0.9f && string.IsNullOrEmpty( b.Texnames[2] ) && m.Commands.ShaderNum != 4 ) { m.Flags |= 4; m.Commands.Flags |= 4; }
-					}
+					ApeFile o = ForPack( a, f, sFile );
 					File.WriteAllBytes( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".wld" ), o.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".aid" ), true );
 				}
 				// (-v: a list's triangles the source files under another kind, or has not at all)

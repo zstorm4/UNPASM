@@ -1250,7 +1250,9 @@ namespace Unpasm {
 					foreach( string k in Kinds ) { Tl.After[k] = new HashSet<string>(); Tl.Soft[k] = new HashSet<string>(); }
 					// (pasm links opaque kinds before translucent ones, in each group a higher order number first; but the master keeps the number only as the kinds'
 					// places in the volumes, so between two that never meet it is not known: the volumes alone say here, and all go in with the number 0 in that order)
-					Func<string, long> Grp = k => KindOrder.IsTranslucent( MatOf[k] ) ? 1L << 40 : 0; Func<string, bool> Und = k => ((MatOf[k].Flags | MatOf[k].Commands.Flags) & 1u) != 0;
+					// (but where the number is all that keeps two kinds apart it is the art's, and stays, with what it says of their order)
+					bool bNums; { var Kept = MatOf.Values.Select( m => Tuple.Create( m, m.Commands.OrderNum, m.Layers.Select( l => l.Commands.OrderNum ).ToArray() ) ).ToList(); foreach( var q in Kept ) { q.Item1.Commands.OrderNum = 0; foreach( var l in q.Item1.Layers ) l.Commands.OrderNum = 0; } bNums = MatOf.Values.Select( m => KindOrder.FullKey( m ) ).Distinct().Count() < MatOf.Count; foreach( var q in Kept ) { q.Item1.Commands.OrderNum = q.Item2; for( int l = 0; l < q.Item3.Length; l++ ) q.Item1.Layers[l].Commands.OrderNum = q.Item3[l]; } if( bNums ) Console.WriteLine( "{0}: two kinds are apart by their order numbers alone: the numbers stay", sWorld ); }
+					Func<string, long> Grp = k => (KindOrder.IsTranslucent( MatOf[k] ) ? 1L << 40 : 0) - (bNums ? MatOf[k].Commands.OrderNum : 0); Func<string, bool> Und = k => ((MatOf[k].Flags | MatOf[k].Commands.Flags) & 1u) != 0;
 					foreach( string k in Kinds ) foreach( string q in Kinds ) if( Grp( q ) < Grp( k ) ) (Und( q ) != Und( k ) ? Tl.Soft : Tl.After)[k].Add( q );
 					if( bSay ) foreach( string k in Kinds.Where( Und ) ) { var Hs = Orders[k].Select( n => { Vec3[] q = At( n ); return string.Join( ",", Tl.Tch.Of( q[0], q[1], q[2] ).Where( v => Tl.Far.ContainsKey( v ) ).OrderBy( v => v ) ); } ).GroupBy( h => h ).OrderByDescending( g => g.Key.Length == 0 ? 0 : g.Key.Split( ',' ).Max( v => Tl.Far[int.Parse( v )] ) ); Console.WriteLine( "      kind {0} touches: {1}", k, string.Join( " ", Hs.Select( g => "[" + g.Key + "]x" + g.Count() ) ) ); }
 					if( bSay ) foreach( string k in Kinds.Where( Und ) ) Console.WriteLine( "      undrawn kind {0}: shader {1}, order {2}, place {3} of {4}, {5} triangles, {6} translucent drawn kinds", MatOf[k].Layers[0].Texnames[0], MatOf[k].Commands.ShaderNum, MatOf[k].Commands.OrderNum, Kinds.IndexOf( k ), Kinds.Count, Orders[k].Count, Kinds.Count( q => KindOrder.IsTranslucent( MatOf[q] ) && !Und( q ) ) );
@@ -1260,7 +1262,7 @@ namespace Unpasm {
 					foreach( int nSoft in new[] { 0, 2, 4, 6, 20, 200 } ) {
 						if( bGood ) break; Tl.Tos = nWay == 0 ? Tos : TosL;
 						var Got = new List<string>(); var New = new Dictionary<string, List<long>>(); Tl.Steps = 0; bGood = Tl.Find( Linked, Got, New, 0, nSoft ); if( !bGood ) continue;
-						if( MatOf.Values.Any( m => m.Commands.OrderNum != 0 ) ) { Console.WriteLine( "{0}: {1} kinds' order numbers left out", sWorld, MatOf.Values.Count( m => m.Commands.OrderNum != 0 ) ); foreach( ApeMaterial m in MatOf.Values ) { m.Commands.OrderNum = 0; foreach( var l in m.Layers ) l.Commands.OrderNum = 0; } }
+						if( !bNums && MatOf.Values.Any( m => m.Commands.OrderNum != 0 ) ) { Console.WriteLine( "{0}: {1} kinds' order numbers left out", sWorld, MatOf.Values.Count( m => m.Commands.OrderNum != 0 ) ); foreach( ApeMaterial m in MatOf.Values ) { m.Commands.OrderNum = 0; foreach( var l in m.Layers ) l.Commands.OrderNum = 0; } }
 						foreach( var kv in New ) Orders[kv.Key] = kv.Value; Kinds = Linked.Where( k => !Got.Contains( k ) ).Concat( Got ).ToList();
 						Console.WriteLine( "{0}: the volumes' keys: the last {1} triangles in their order, over the last {2} kinds ({3} guesses at undrawn kinds' places given up{4})", sWorld, Tl.Max + 1, Got.Count, nSoft, nWay == 0 ? "" : "; by the lists alone, the charts to be asked" );
 					}
@@ -1355,6 +1357,15 @@ namespace Unpasm {
 					if( bOrd ) anOrder[w]++;
 					int nWas; Fit[g.Key] = (Fit.TryGetValue( g.Key, out nWas ) ? nWas : 7) & nBits;
 				}
+			}
+			// (a two-sided triangle's back is cut by itself, begun at the corner after its front's: what its pieces say of the front's first corner)
+			if( File.Exists( sFile + ".backs" ) ) {
+				var ParB = _ParentOf( sFile + ".backs", All ); var CuB = _Cuts( x, All, sFile + ".backs", ParB, sWorld, false ); int nAsked = 0, nTold = 0, nAgainst = 0;
+				foreach( var kv in _Bits( All.Where( a => a.Two ).ToList(), ParB, CuB ) ) {
+					int nF = 7; foreach( int b in kv.Value.Values ) { int m = 0; for( int r = 0; r < 3; r++ ) if( (b & (1 << ((3 - r) % 3))) != 0 ) m |= 1 << r; nF &= m; }
+					int nWas; if( !Fit.TryGetValue( kv.Key, out nWas ) || nWas < 0 ) nWas = 7; nAsked++; if( (nWas & nF) == 0 ) { nAgainst++; if( bSay ) Console.WriteLine( "  parent {0}: its fronts' pieces ask for corner {1}, its backs' for {2}", kv.Key, nWas, nF ); } else { if( (nWas & nF) != nWas ) nTold++; Fit[kv.Key] = nWas & nF; }
+				}
+				Console.WriteLine( "{0}: first corners by the backs' pieces: {1} two-sided cut triangles, {2} narrowed, {3} against their fronts", sWorld, nAsked, nTold, nAgainst );
 			}
 			Console.WriteLine( "{0}: parents in the clipper's order and corners: {1} of {2} in lists not stripped ({3} in order), {4} of {5} in stripped ones ({6} in order); {7} parents with a corner all their lists agree on, {8} without", sWorld, anOk[0], anAll[0], anOrder[0], anOk[1], anAll[1], anOrder[1], Fit.Values.Count( b => b != 0 ), Fit.Values.Count( b => b == 0 ) );
 			{ int nEx = 0, nSome = 0; foreach( var kv in Cu ) { int f; if( !Fit.TryGetValue( kv.Key, out f ) || f <= 0 ) f = 7; int e = 0; for( int r = 0; r < 3; r++ ) if( (f & (1 << r)) != 0 && kv.Value.I[r] != null && kv.Value.Exact[r] ) e |= 1 << r; if( e != 0 ) { nEx++; Fit[kv.Key] = e; } else { bool bAny = kv.Value.Exact.Any( z => z ); if( bAny ) nSome++; if( bSay ) Console.WriteLine( "  parent {0}: no corner gives its pieces to the bit{1}: {2}", kv.Key, bAny ? " but one its lists rule out" : "", File.ReadLines( sFile ).Skip( kv.Key ).First() ); } } Console.WriteLine( "{0}: {1} of {2} parents give their pieces to the bit from a corner their lists allow ({3} from another only)", sWorld, nEx, Cu.Count, nSome ); }

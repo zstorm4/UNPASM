@@ -33,6 +33,9 @@ namespace Unpasm {
 		public const string LETTERS = "abcxyz";
 
 		// (a decompiled value's 255th; the art's own is cut short exactly, on the x87: 0.4 gives 101)
+		// (a zero below zero is another float to pasm's vertex merge, and the .NET Framework reads "-0" as 0: Journey 3 volume 30's UVs)
+		static float _F( string s ) { return s == "-0" ? -0f : float.Parse( s, CultureInfo.InvariantCulture ); }
+
 		public static int Byte( float f ) { return (int)((double)f * 255.0 + 0.001); }
 
 		public static ApeMaterial Copy( ApeMaterial m ) { BinWriter W = new BinWriter(); m.Write( W ); return ApeMaterial.Read( new ApeReader( W.ToArray() ) ); }
@@ -57,7 +60,7 @@ namespace Unpasm {
 			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Rgb[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
 			if( Rgb.Count > 0 ) foreach( ApeSegment sg in f.Segments ) foreach( ApeVert v in sg.Verts ) { v.R = Art( v.R ); v.G = Art( v.G ); v.B = Art( v.B ); }
 			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
-				string[] h = p.Split( ':', '=' ); float[] g = h[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); ApeVert v = f.Segments[int.Parse( h[0] )].Verts[int.Parse( h[1] )]; v.R = g[0]; v.G = g[1]; v.B = g[2];
+				string[] h = p.Split( ':', '=' ); float[] g = h[2].Split( '/' ).Select( _F ).ToArray(); ApeVert v = f.Segments[int.Parse( h[0] )].Verts[int.Parse( h[1] )]; v.R = g[0]; v.G = g[1]; v.B = g[2];
 			}
 			// (alpha before anything else: pasm's cut lies between the source's floats, and the master holds the corners' whole 255ths, cut short)
 			var Alpha = new Dictionary<int, float>(); int nAlpha = 0;
@@ -72,7 +75,7 @@ namespace Unpasm {
 				if( a[0] == "alpha" || a[0] == "rgb" ) continue;
 				if( a[0] == "corners" ) {
 					foreach( string z in a.Skip( 1 ) ) {
-						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(), rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( _F ).ToArray(), rgba = h[1].Split( '/' ).Select( _F ).ToArray();
 						BinWriter W = new BinWriter(); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].Write( W ); ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
 						v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
 						v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; Table.Add( (uint)One.Verts.Count ); One.Verts.Add( v ); nGiven++;
@@ -104,11 +107,11 @@ namespace Unpasm {
 							bool bBack = c[0] == '-'; string[] h = c.TrimStart( '-' ).Split( '#' ), r = h[0].Split( ':', '@' );
 							uint n = Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack );
 							if( r.Length > 2 ) {
-								float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+								float[] g = r[2].Split( '/' ).Select( _F ).ToArray();
 								BinWriter W = new BinWriter(); One.Verts[(int)n].Write( W );
 								ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
 								v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
-								if( h.Length > 1 ) { float[] rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; }
+								if( h.Length > 1 ) { float[] rgba = h[1].Split( '/' ).Select( _F ).ToArray(); v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; }
 								n = (uint)One.Verts.Count; One.Verts.Add( v ); nGiven++;
 							}
 							One.Indices.Add( n );
@@ -117,7 +120,7 @@ namespace Unpasm {
 						continue;
 					}
 					if( a[i][0] == 'N' ) {
-						float[] c = a[i].Substring( 1 ).Split( ',' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+						float[] c = a[i].Substring( 1 ).Split( ',' ).Select( _F ).ToArray();
 						for( int k = 0; k < 3; k++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( new ApeVert { Pos = new Vec3( c[k * 3], c[k * 3 + 1], c[k * 3 + 2] ), Norm = new Vec3( 0, 1, 0 ), R = 0, G = 0, B = 0 } ); }
 						m.NumIndices += 3; nBare++;
 						continue;

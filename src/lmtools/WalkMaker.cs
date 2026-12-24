@@ -26,7 +26,7 @@ namespace Unpasm {
 		static ApeVert Copy( ApeVert v ) { BinWriter W = new BinWriter(); v.Write( W ); return ApeVert.Read( new ApeReader( W.ToArray() ) ); }
 		static string _Lit( ApeVert o, int nLayers ) {
 			int n = Math.Max( 1, Math.Min( 4, nLayers ) ); while( n > 1 && o.U[n - 1] == 0 && o.V[n - 1] == 0 ) n--;		// (past the layers the art's file holds nothing sensible)
-			Func<IEnumerable<float>, string> S = z => string.Join( "/", z.Select( x => x.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) );
+			Func<IEnumerable<float>, string> S = z => string.Join( "/", z.Select( x => x == 0 && 1 / x < 0 ? "-0" : x.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) );
 			return S( new[] { o.Pos.X, o.Pos.Y, o.Pos.Z, o.Norm.X, o.Norm.Y, o.Norm.Z }.Concat( Enumerable.Range( 0, n ).SelectMany( z => new[] { o.U[z], o.V[z] } ) ) ) + "#" + S( new[] { o.R, o.G, o.B, o.A } );
 		}
 		// A triangle with a corner where the master has no vertex at all: not a face pasm dropped, one that was changed...
@@ -444,6 +444,26 @@ namespace Unpasm {
 				}
 				if( s_bSay && Off( d.V ) != 0 ) Say.AppendFormat( "  cut normals not retail's: {0} at {1}\n", d.Tex, string.Join( " ", d.V.Select( v => v.Pos.ToString() ) ) );
 			}
+			// (an undrawn one keeps its corners in the buffers of its volume, so where the master has one normal alone at a corner's place and UV, that is it: Trace's clip_vehicle32,
+			// smoothed with a wall retail changed)
+			int nBareN = 0; Dictionary<string, HashSet<string>> VolNorm = null; Dictionary<string, Vec3> VolVec = null;
+			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 ) {
+				foreach( Tri d in In[m] ) {
+					Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d || Moved( d, h ) ) continue;
+					var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); var Pc = Clip.Clip( t, PasmClip.FaceNormal( t ) ); if( Pc.Any( p => p.Cut ) ) continue;
+					if( VolNorm == null ) {
+						VolNorm = new Dictionary<string, HashSet<string>>(); VolVec = new Dictionary<string, Vec3>();
+						foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
+							XbMesh.Vertex y = X.GetVertex( b, i ); string k = v.ID + _Bits( "", new[] { y.Pos } ) + "|" + FBits.Of( y.U[0] + 0f ) + "|" + FBits.Of( y.V[0] + 0f ), q = _Bits( "", new[] { y.Norm } ); HashSet<string> L; if( !VolNorm.TryGetValue( k, out L ) ) VolNorm[k] = L = new HashSet<string>(); L.Add( q ); VolVec[q] = y.Norm; } }
+					}
+					bool bOff = false; var V = d.V.ToArray();
+					for( int k = 0; k < 3; k++ ) {
+						HashSet<string> L; if( !VolNorm.TryGetValue( Pc[0].Vol + _Bits( "", new[] { V[k].Pos } ) + "|" + FBits.Of( V[k].U[0] + 0f ) + "|" + FBits.Of( V[k].V[0] + 0f ), out L ) || L.Count != 1 || L.Contains( _Bits( "", new[] { V[k].Norm } ) ) ) continue;
+						V[k] = Copy( V[k] ); V[k].Norm = VolVec[L.First()]; bOff = true;
+					}
+					if( bOff ) { d.V = V; Item[d] = Whole( m, d, h ); nBareN++; if( s_bSay ) Say.AppendFormat( "  undrawn, retail's normals: {0} at {1}\n", d.Tex, string.Join( " ", d.V.Select( v => v.Pos.ToString() ) ) ); }
+				}
+			}
 			// (and an alpha: where the corner's own piece was too thin to keep, a neighbour's vertex stands for it, and only the cuts show the art's (Mines 3 volume 22:
 			// 252.69 for 255)
 			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) == 0 ) foreach( Tri d in In[m] ) {
@@ -569,8 +589,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own; {27} undrawn ones not retail's, {28} of its own there, {29} normals turned; {30} by the art's normals, {31} by the cuts'; UV sets filled at {32} corners, wrong at {33}; {34} alphas by the cuts; {35} theirs a hair larger", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count, nTheirs, nSwap, nFlip, nNorm, nCutN, nFill, nNoFill, nCutA, nHair );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own; {27} undrawn ones not retail's, {28} of its own there, {29} normals turned; {30} by the art's normals, {31} by the cuts'; UV sets filled at {32} corners, wrong at {33}; {34} alphas by the cuts; {35} theirs a hair larger; {36} undrawn with retail's normals", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count, nTheirs, nSwap, nFlip, nNorm, nCutN, nFill, nNoFill, nCutA, nHair, nBareN );
 			nOwnTris = nOwn;
 			return Out;
 		}

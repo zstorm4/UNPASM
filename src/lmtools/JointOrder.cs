@@ -1613,14 +1613,16 @@ namespace Unpasm {
 				var Ms = g.ToList(); if( Ms.Count < 2 ) continue; string sTex = x.F.Segments[Ms[0].Seg].Materials[Ms[0].Mtl].Layers[0].Texnames[0];
 				Func<IEnumerable<List<int>>> ByLists = () => Ms.SelectMany( m => m.Fronts().Select( L => L.Select( n => m.First + n ).ToList() ) ), ByVols = () => Ms.Select( m => m.M.Select( n => m.First + n ).ToList() );
 				Dictionary<long, int> Rank = null; int nC = 0, nC0 = -1, nBest = int.MaxValue, nRemade = 0; var Lists = Ms.SelectMany( m => m.Mine ).Where( a => a.Strip && !a.Two && a.Right ).Distinct().ToList(); var BestP = new Dictionary<LJ, Tuple<List<int[]>, List<int>>>();
-				for( int nRound = 0; nRound < nRounds; nRound++ ) {
+				int nSince = 0; var Clock = System.Diagnostics.Stopwatch.StartNew();
+				for( int nRound = 0; nRound < nRounds && nSince < 60; nRound++ ) {
 					Rank = _Rank( x, ByLists(), Par, nRound % 5 == 4 ? null : Rank, Rng, out nC ); if( nC0 < 0 ) nC0 = nC;
-					if( nC < nBest ) { nBest = nC; foreach( LJ a in Lists ) BestP[a] = Tuple.Create( a.P, a.K ); }
-					if( nC == 0 ) break;
+					nSince++; if( nC < nBest ) { nBest = nC; nSince = 0; foreach( LJ a in Lists ) BestP[a] = Tuple.Create( a.P, a.K ); }
+					if( nC == 0 ) break; if( bSay && nRound % 20 == 19 ) Console.WriteLine( "      {0}: round {1}, {2} circles, best {3}, {4} lists made anew, {5:0} s", sTex, nRound + 1, nC, nBest, nRemade, Clock.Elapsed.TotalSeconds );
 					Func<int, int> RankOf = i => { int p; return Rank[Par.TryGetValue( i, out p ) ? -1L - p : i]; };
 					foreach( LJ a in Lists.OrderBy( q => Rng.Next() ) ) {
 						bool bGoes = false; int nLast = -1; foreach( int k in a.K ) { int r = RankOf( a.T[k] ); if( r < nLast ) { bGoes = true; break; } nLast = r; } if( !bGoes ) continue;
-						string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 400, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ) ); if( P == null ) continue;
+						// (first with the cut triangles held to the order, then with it as a wish)
+						string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 60, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ), k => a.T[k] >= 0 && Par.ContainsKey( a.T[k] ) ? RankOf( a.T[k] ) : -1 ); if( P == null && nRound % 2 == 1 ) P = _SolveUnits( a, Par, Cu, 400, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ) ); if( P == null ) continue;
 						nRemade++; _Take( a, P );
 					}
 				}

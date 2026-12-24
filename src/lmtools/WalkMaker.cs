@@ -91,10 +91,8 @@ namespace Unpasm {
 				for( int k = 0; k < 3; k++ ) { double[] e = _D( d.V[(k + 1) % 3].Pos, d.V[k].Pos ); if( _Dot( _X( e, _D( p, d.V[k].Pos ) ), d.N ) / Math.Max( Math.Sqrt( _Dot( e, e ) ), 1e-9 ) < -tol ) return false; }
 				return true;
 			};
-			int nOther = 0, nInside = 0;
+			int nInside = 0;
 			for( int nPass = 0; nPass < 6; nPass++ ) {
-				// (before the last: a retail triangle on two corners of one of theirs and reaching out of it is another cut of the same quad,
-				// as retail has it: Dry Town's dirt, turned after the designers' file was kept)
 				if( nPass == 5 ) foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( !Item.ContainsKey( d ) ) {
 					// (the same triangle the other way round, against its own normals: retail has the object turned inside out since, Research 4's door
 					// frame in volume 36; one turned that lies with its normals was turned by the stripper, and the designers' way round stands)
@@ -103,14 +101,7 @@ namespace Unpasm {
 					if( b != null ) {
 						int kb = Enumerable.Range( 0, 3 ).OrderBy( k => _Far( b.V[k].Pos, d.V[0].Pos ) ).First();
 						b.Used = true; From[d] = b; Item[d] = b.Seg + "." + b.Mtl + "." + b.At + LmWalk.LETTERS[kb]; nInside++;
-						continue;
 					}
-					Tri o = d.V.SelectMany( v => AtPlace( v.Pos ) ).Distinct().FirstOrDefault( x => !x.Used && x.Tex == d.Tex && _Dot( x.N, d.N ) > 0.9 && !_Zero( x ) && x.Area > 0.1 && x.Area > 0.2 * d.Area && x.Area < 5 * d.Area
-						&& d.V.Count( v => x.V.Any( z => _Far( v.Pos, z.Pos ) < 0.01 ) ) == 2 && x.V.Count( z => !In3( d, new Vec3( (float)(z.Pos.X - d.N[0] * _Dot( _D( z.Pos, d.V[0].Pos ), d.N )), (float)(z.Pos.Y - d.N[1] * _Dot( _D( z.Pos, d.V[0].Pos ), d.N )), (float)(z.Pos.Z - d.N[2] * _Dot( _D( z.Pos, d.V[0].Pos ), d.N )) ), 0.1 ) ) == 1 );
-					if( o == null ) continue;
-					int k0 = Enumerable.Range( 0, 3 ).OrderBy( k => _Far( o.V[k].Pos, d.V[0].Pos ) ).First();
-					o.Used = true; From[d] = o; Item[d] = o.Seg + "." + o.Mtl + "." + o.At + LmWalk.LETTERS[k0]; nOther++;
-					if( s_bSay ) Say.AppendFormat( "  another cut: {0} area {1:F2}, retail's {2} area {3:F2}\n", d.Tex, d.Area, Item[d], o.Area );
 				}
 				foreach( ApeMaterial m in Made ) {
 				if( nPass == 4 && (_Flags( m ) & 1) == 0 ) continue;
@@ -269,8 +260,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} cut otherwise in retail, {17} retail's own, {18} the other way round; alphas {19} values, {20} vertices on their own", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOther, nOwn, nInside, A1.Count, A2.Count );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own", Made.Count, anPass[0], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count );
 			nOwnTris = nOwn;
 			return Out;
 		}

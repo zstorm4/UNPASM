@@ -888,10 +888,12 @@ namespace Unpasm {
 		// used, and the collision data's packets and first corners...
 		static int _LoOf( ListIn L ) {		// (the first vertex the list brought into its buffer)
 			int nLo = 0, nOwn = L.Want.Max( t => t.Max() );
+			bool bMine = true;		// (a list of its own material before it brought in all its vertices, where it has none past that one's: none is its own; W3)
 			foreach( XbMaterial m in L.Mesh.Materials ) foreach( XbCluster c in m.Clusters ) {
+				if( c == L.C ) bMine = false;
 				if( c == L.C || c.VB != L.C.VB ) continue;
 				int nTop = L.Mesh.Triangles( c ).Max( t => t.Max() );
-				if( nTop < nOwn && nTop + 1 > nLo ) nLo = nTop + 1;
+				if( (nTop < nOwn || (bMine && L.Mesh.Materials[L.M.Compiled] == m)) && nTop + 1 > nLo ) nLo = nTop + 1;
 			}
 			return nLo;
 		}

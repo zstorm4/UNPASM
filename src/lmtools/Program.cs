@@ -4727,6 +4727,10 @@ namespace Unpasm {
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
 			bool bRefit = Wanted.Remove( "--refit" );
+			// (--makewalk <folder>: "#! walk" lines from the designers' source there, and the world made with them: WalkMaker.cs)
+			int nMakeWalk = Array.IndexOf( asArgs, "--makewalk" );
+			string sMakeWalk = nMakeWalk > 0 ? asArgs[nMakeWalk + 1] : null;
+			if( sMakeWalk != null ) { Wanted.Remove( "--makewalk" ); Wanted.Remove( sMakeWalk ); WalkMaker.s_bSay = Wanted.Remove( "-v" ); }
 			if( Wanted.Remove( "--nostepkey" ) ) ApeTris.StepKey = false;				// (a triangle "#! apetris -step" moved keyed for "#! order" by its corners as moved, as before 12/23)
 			// (--kinds, --kindsdirect: every world as its data file's "#! kinds" / "#! kinds direct" would have it)
 			bool bKinds = Wanted.Remove( "--kinds" ), bKindsDirect = Wanted.Remove( "--kindsdirect" );
@@ -4784,6 +4788,24 @@ namespace Unpasm {
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
+						if( sMakeWalk != null && Rec != null ) {
+							string sDes = Path.Combine( sMakeWalk, sWorld + ".wld" );
+							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
+							var Say = new System.Text.StringBuilder();
+							Rec.Walk = WalkMaker.Make( r.Ape, ApeFile.Read( File.ReadAllBytes( sDes ) ), Say );
+							Directory.CreateDirectory( Path.Combine( asArgs[2], "Walk" ) );
+							File.WriteAllLines( Path.Combine( asArgs[2], "Walk", sWorld + ".txt" ), Rec.Walk );
+							Rec.Walk = Rec.Walk.Select( x => x.Substring( 8 ) ).ToList(); Rec.OnlyWalk();
+							Console.WriteLine( "{0,-14} {1}", sWorld, Say );
+						}
+						double fMetricBefore = -1;
+						if( Rec != null && Rec.Walk.Count > 0 ) {
+							// (the budget stays the pieces' area metric, which is what pasm sums over its own cut triangles)
+							int nTrisWalk;
+							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisWalk );
+							VrSplits.Clear();
+							r.Warnings.Insert( 0, LmWalk.Apply( r.Ape, Rec.Walk ) );
+						}
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
 						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
@@ -4833,7 +4855,6 @@ namespace Unpasm {
 						if( sTies != null ) r.Warnings.Insert( 0, sTies );
 						// (and, where the answer says so ("#! snapcells"), each vertex stepped back to its own side of the vis cell planes,
 						// last of all; the budget below is the unsnapped source's, as worker 2's candidate had it)
-						double fMetricBefore = -1;
 						if( Rec != null && Rec.SnapCells != null ) {
 							int nTrisBefore;
 							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisBefore );

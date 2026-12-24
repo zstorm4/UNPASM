@@ -115,6 +115,14 @@ namespace Unpasm {
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
+						double fMetricBefore = -1;
+						if( Rec != null && Rec.Walk.Count > 0 ) {
+							// (the budget stays the pieces' area metric, which is what pasm sums over its own cut triangles)
+							int nTrisWalk;
+							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisWalk );
+							VrSplits.Clear();
+							r.Warnings.Insert( 0, LmWalk.Apply( r.Ape, Rec.Walk ) );
+						}
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
 						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
@@ -158,7 +166,6 @@ namespace Unpasm {
 						if( Rec != null && Rec.Order.Count > 0 ) r.Warnings.Insert( 0, LmData.ApplyOrder( r.Ape, w, Rec.Order, false, Rec.MtlOrder, BeforeEdits ) );
 						// (and, where the answer says so ("#! snapcells"), each vertex stepped back to its own side of the vis cell planes,
 						// last of all; the budget below is the unsnapped source's, as worker 2's candidate had it)
-						double fMetricBefore = -1;
 						if( Rec != null && Rec.SnapCells != null ) {
 							int nTrisBefore;
 							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisBefore );

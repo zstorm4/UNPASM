@@ -1,0 +1,96 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// Walk.cs - "#! walk": a world's source triangles as pasm first took them: whole, in one segment, kind after kind
+//////////////////////////////////////////////////////////////////////////////////////
+// pasm cuts a world's triangles at the vis cells itself (KongTriClipper.cpp) and the compiled world holds the pieces.  Everything pasm
+// counts or averages before the cut (basis vectors, edge links, the volumes' keys, the order the pieces come in) needs the triangles whole.
+// Lines of a data file say which pieces were one triangle and in which order the triangles stood; every position, normal, texture
+// coordinate and colour is still the master's: a triangle's corners are corners of its pieces.
+//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1>     a kind (one material of pasm's kong segment), made like that material
+//   #! walk tris <item> ...                                            its triangles in order
+// An item is <segment>.<material>.<triangle><start>[+n]: a triangle of the decompiled world (n of them one after another), its corners from
+// a = 0, b = 1, c = 2, or the back of it, corners turned and normals negated: x = 0 2 1, y = 2 1 0, z = 1 0 2; or P<v>,<v>,<v>: a triangle
+// pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
+// or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
+// The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
+// "#! snapcells" are left out: they say the same of the pieces...
+//////////////////////////////////////////////////////////////////////////////////////
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Unpasm {
+
+	static class LmWalk {
+		public static readonly int[][] Turns = { new[] { 0, 1, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 } };
+		public const string LETTERS = "abcxyz";
+
+		public static ApeMaterial Copy( ApeMaterial m ) { BinWriter W = new BinWriter(); m.Write( W ); return ApeMaterial.Read( new ApeReader( W.ToArray() ) ); }
+
+		public static string Apply( ApeFile f, List<string> Lines ) {
+			ApeSegment One = new ApeSegment { Name = f.Segments[0].Name, Skinned = f.Segments[0].Skinned, Unused = f.Segments[0].Unused };
+			var Off = new List<uint>(); uint nOff = 0;
+			foreach( ApeSegment sg in f.Segments ) { Off.Add( nOff ); One.Verts.AddRange( sg.Verts ); nOff += (uint)sg.Verts.Count; }
+			var Neg = new Dictionary<uint, uint>();
+			Func<uint, bool, uint> Vert = ( v, bBack ) => {
+				uint n;
+				if( !bBack ) return v;
+				if( Neg.TryGetValue( v, out n ) ) return n;
+				BinWriter W = new BinWriter(); One.Verts[(int)v].Write( W );
+				ApeVert c = ApeVert.Read( new ApeReader( W.ToArray() ) );
+				c.Norm = new Vec3( -c.Norm.X, -c.Norm.Y, -c.Norm.Z );
+				Neg[v] = n = (uint)One.Verts.Count; One.Verts.Add( c );
+				return n;
+			};
+			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nBare = 0, nNamed = 0;
+			foreach( string s in Lines ) {
+				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
+				if( a[0] == "kind" ) {
+					string[] r = a[1].Split( '.' );
+					m = Copy( f.Segments[int.Parse( r[0] )].Materials[int.Parse( r[1] )] );
+					uint nFlags = uint.Parse( a[2], NumberStyles.HexNumber );
+					m.Flags = nFlags; m.Commands.Flags = (byte)nFlags;
+					foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.TwoSided = (byte)(a[3] == "1" ? 1 : 0); l.Commands.Flags = (byte)nFlags; l.Texnames[Decompile.LIGHTMAP_SLOT] = ""; }
+					// (two kinds of the art's that compile alike stay two only by a name of their own in a texture slot nothing reads)
+					if( !Keys.Add( KindOrder.FullKey( m ) + "|" + nFlags ) && m.Layers.Count > 0 ) { m.Layers[0].Texnames[ApeLayer.TEXTURE_MAX - 1] = "walk" + One.Materials.Count; nNamed++; }
+					m.FirstIndex = (uint)One.Indices.Count; m.NumIndices = 0;
+					One.Materials.Add( m );
+					continue;
+				}
+				for( int i = 1; i < a.Length; i++ ) {
+					if( a[i][0] == 'P' ) {
+						foreach( string c in a[i].Substring( 1 ).Split( ',' ) ) {
+							bool bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':' );
+							One.Indices.Add( Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack ) );
+						}
+						m.NumIndices += 3; nCut++;
+						continue;
+					}
+					if( a[i][0] == 'N' ) {
+						float[] c = a[i].Substring( 1 ).Split( ',' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+						for( int k = 0; k < 3; k++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( new ApeVert { Pos = new Vec3( c[k * 3], c[k * 3 + 1], c[k * 3 + 2] ), Norm = new Vec3( 0, 1, 0 ), R = 0, G = 0, B = 0 } ); }
+						m.NumIndices += 3; nBare++;
+						continue;
+					}
+					int nPlus = a[i].IndexOf( '+' ), nRun = nPlus < 0 ? 1 : int.Parse( a[i].Substring( nPlus + 1 ) ); string b = nPlus < 0 ? a[i] : a[i].Substring( 0, nPlus );
+					int nTurn = LETTERS.IndexOf( b[b.Length - 1] ); string[] q = b.Substring( 0, b.Length - 1 ).Split( '.' );
+					int nSeg = int.Parse( q[0] ); ApeSegment sg = f.Segments[nSeg]; ApeMaterial From = sg.Materials[int.Parse( q[1] )]; int nTri = int.Parse( q[2] );
+					if( (nTri + nRun) * 3 > From.NumIndices ) throw new Exception( "walk: no triangle " + a[i] );
+					for( int t = nTri; t < nTri + nRun; t++ ) for( int k = 0; k < 3; k++ ) One.Indices.Add( Vert( Off[nSeg] + sg.Indices[(int)From.FirstIndex + t * 3 + Turns[nTurn][k]], nTurn > 2 ) );
+					m.NumIndices += (uint)nRun * 3; nWhole += nRun;
+				}
+			}
+			// (a vertex no triangle uses is left out)
+			var New = new Dictionary<uint, uint>(); var V = new List<ApeVert>();
+			for( int i = 0; i < One.Indices.Count; i++ ) {
+				uint n;
+				if( !New.TryGetValue( One.Indices[i], out n ) ) { New[One.Indices[i]] = n = (uint)V.Count; V.Add( One.Verts[(int)One.Indices[i]] ); }
+				One.Indices[i] = n;
+			}
+			One.Verts = V;
+			f.Segments.Clear(); f.Segments.Add( One );
+			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut );
+		}
+	}
+}

@@ -169,6 +169,11 @@ namespace Unpasm {
 		// its fronts, in the order given, each front t's (v1, v0, v2) turned r corners on; LmData.WriteBacks; opt-in, worker 4 12/08)...
 		public List<string> Backs = new List<string>();
 		// ("#! uncut" [oneseg]: the cut pieces put back together, LmUncut; opt-in, worker 1 prototype 12/08)...
+		// ("#! walk": the source's triangles whole and in pasm's own first order, core\Walk.cs; in place of every line that edits or orders pieces)...
+		public List<string> Walk = new List<string>();
+		public void OnlyWalk() {
+			TriEdits.Clear(); Order.Clear(); MtlOrder.Clear(); Backs.Clear(); SnapCells = null; U1Tag = Kinds = KindsDirect = Uncut = false;
+		}
 		public bool Uncut, UncutOneSeg, UncutTopo, UncutV2, UncutV3, UncutSameVol;
 		public List<string> UncutVeto = new List<string>();
 		public List<string> UncutSet = new List<string>();
@@ -302,6 +307,8 @@ namespace Unpasm {
 				L.AddRange( a[1].Split( ',' ).Where( t => t.Length > 0 ).Select( int.Parse ) );
 			}
 			R.UncutOneSeg = asLines.Any( x => x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
+			R.Walk = asLines.Where( x => x.StartsWith( "#! walk " ) ).Select( x => x.Substring( 8 ).Trim() ).ToList();
+			if( R.Walk.Count > 0 ) R.OnlyWalk();
 			string sNote = asLines.Where( x => x.StartsWith( "#! from " ) ).Select( x => x.Substring( 8 ) ).FirstOrDefault() ?? "";
 			R.Report.Insert( 0, string.Format( IC, "stored answer ({0}): {1} lightmap-only lights ({2} suns, {3} spots), floor {4}/{5}/{6}, sky {7}; {8} world materials *nolmblock, {9} objects *nolmuse",
 				sNote, R.Lights.Count( l => l.Type != 3 ), R.Lights.Count( l => l.Type == 2 ), R.Lights.Count( l => l.Type == 0 ), R.Floor[0], R.Floor[1], R.Floor[2], SkyH != null ? "yes" : "none", R.MtlFlags.Count, R.NoLMUse.Count ) );

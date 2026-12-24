@@ -47,6 +47,12 @@ namespace Unpasm {
 		// (a further test on a move: compiled segment, vertex, position; PasmLmUV.Allows keeps the lightmap UVs pasm makes from
 		// segment 0's positions as the master has them)
 		public static Func<int, int, float[], bool> Allow;
+		// The segments left, by all that a fit goes by (_FitKey): ComboOrder asks for a fit after each order it writes, which goes over
+		// every segment still off, and brings the same orders back round after round.  The draws are seeded by the segment, so the same
+		// segment from the same positions is left again: grdislim_00, 123 of its 157 fits (--nofitmemo)...
+		public static bool FitMemo = true;
+		public static int FitsKnown;			// (left without being tried again)
+		static HashSet<string> _LeftFits = new HashSet<string>();
 
 		class _Seg {
 			public int S;
@@ -80,6 +86,29 @@ namespace Unpasm {
 			if( ia < 0 ) ia = int.MinValue - ia;
 			if( ib < 0 ) ib = int.MinValue - ib;
 			return ia - ib;
+		}
+		// (everything the fit of one segment reads, in one hash: corners, positions, what is held, the candidates _MeshBox and _MeshRadius
+		// have listed already, its bone, its sphere, the mesh's box and bound)
+		static string _FitKey( XbMesh Mesh, _Seg g ) {
+			using( System.IO.MemoryStream Mem = new System.IO.MemoryStream() ) using( System.IO.BinaryWriter B = new System.IO.BinaryWriter( Mem ) ) {
+				Action<Vec3> V = v => { B.Write( v.X ); B.Write( v.Y ); B.Write( v.Z ); };
+				B.Write( Mesh.Name ); B.Write( g.S ); B.Write( g.Seq.Length );
+				foreach( int i in g.Seq ) B.Write( i );
+				foreach( int i in g.Used ) {
+					foreach( float f in g.P[i] ) B.Write( f );
+					V( g.Bone[i] );
+					B.Write( g.Frozen[i] );
+					B.Write( g.Cand[i] == null ? -1 : g.Cand[i].Count );
+					if( g.Cand[i] != null ) foreach( float[] q in g.Cand[i] ) foreach( float f in q ) B.Write( f );
+				}
+				V( g.M2B.Right ); V( g.M2B.Up ); V( g.M2B.Front ); V( g.M2B.Pos );
+				V( Mesh.Segs[g.S].Sphere.Pos ); B.Write( Mesh.Segs[g.S].Sphere.Radius );
+				foreach( float f in _afBoxMin ) B.Write( f );
+				foreach( float f in _afBoxMax ) B.Write( f );
+				B.Write( _bMeshBound ); V( _cMesh ); B.Write( _fMeshR );
+				B.Flush();
+				using( System.Security.Cryptography.SHA256 Sha = System.Security.Cryptography.SHA256.Create() ) return Convert.ToBase64String( Sha.ComputeHash( Mem.ToArray() ) );
+			}
 		}
 		static double _Ulp( float f ) { float a = Math.Abs( f ); return a < 1e-30f ? 1.4e-45 : (double)_Step( a, 1 ) - a; }
 		// (the radius pasm makes of a greatest squared distance: fsqrt, times 1.001)
@@ -306,6 +335,15 @@ namespace Unpasm {
 #if LMTOOLS
 				if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: {2} off by centre steps {3} {4} {5} radius {6}", Mesh.Name, g.S, bBox ? "box" : "average", _Steps( c.X, W.Pos.X ), _Steps( c.Y, W.Pos.Y ), _Steps( c.Z, W.Pos.Z ), _Steps( fR, W.Radius ) );
 #endif
+				// (not with Allow: what it lets through hangs on more than the segment)
+				string sKey = FitMemo && Allow == null ? _FitKey( Mesh, g ) : null;
+				if( sKey != null && _LeftFits.Contains( sKey ) ) {
+					FitsKnown++; Left++;
+#if LMTOOLS
+					if( _bDiag ) Console.WriteLine( "  spherefit: {0} seg {1}: left before from the same positions ({2} so far)", Mesh.Name, g.S, FitsKnown );
+#endif
+					continue;
+				}
 				string sHow = null;
 				if( _Average( g, W ) ) sHow = "average";
 				else { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); g.Cand = new List<float[]>[g.P.Length]; if( _Box( g, W, false ) ) sHow = "box"; }
@@ -378,7 +416,7 @@ namespace Unpasm {
 				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _RadiusDiag( Mesh, g, W ); }
 				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _Feasible( Mesh, g, W ); }
 #endif
-				if( !bDone ) { g.P = Was; Left++; continue; }
+				if( !bDone ) { g.P = Was; Left++; if( sKey != null ) _LeftFits.Add( sKey ); continue; }
 				Fitted++;
 				foreach( int i in g.Used ) g.Ape.Verts[i].Pos = new Vec3( g.P[i][0], g.P[i][1], g.P[i][2] );
 			}

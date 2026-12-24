@@ -23,6 +23,7 @@ namespace Unpasm {
 		static double[] _X( double[] u, double[] v ) { return new[] { u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] }; }
 		static double _Far( Vec3 a, Vec3 b ) { double[] d = _D( a, b ); return Math.Sqrt( _Dot( d, d ) ); }
 		static string _Bits( string sKey, Vec3[] p ) { return sKey + "|" + string.Join( "|", p.Select( v => FBits.Of( v.X + 0f ).ToString( "x8" ) + FBits.Of( v.Y + 0f ).ToString( "x8" ) + FBits.Of( v.Z + 0f ).ToString( "x8" ) ).OrderBy( z => z, StringComparer.Ordinal ) ); }
+		static ApeVert Copy( ApeVert v ) { BinWriter W = new BinWriter(); v.Write( W ); return ApeVert.Read( new ApeReader( W.ToArray() ) ); }
 		static string _Lit( ApeVert o, int nLayers ) {
 			int n = Math.Max( 1, Math.Min( 4, nLayers ) ); while( n > 1 && o.U[n - 1] == 0 && o.V[n - 1] == 0 ) n--;		// (past the layers the art's file holds nothing sensible)
 			Func<IEnumerable<float>, string> S = z => string.Join( "/", z.Select( x => x.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) );
@@ -191,7 +192,7 @@ namespace Unpasm {
 				}
 			}
 			}
-			int nBare = 0, nSkirt = 0, nTint = 0;
+			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0;
 			// the lines...
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
@@ -276,27 +277,111 @@ namespace Unpasm {
 			int nSliver = 0;
 			foreach( Tri d in Cut ) foreach( Tri x in Near( d ).Where( x => x.Tex == d.Tex && x.V.All( v => In3( d, v.Pos, 0.1 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => (x.Tex == d.Tex || (_Flags( x.M ) & 1) != 0) && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
+			// (an undrawn one that collides has all its cut corners in the buffers of its volumes; one that has not was changed after the art's file was kept, Trace's
+			// "clip_vehicle32": the master's own undrawn triangles there that none of theirs covers stand in its place)
+			int nSwap = 0, nTheirs = 0; var AtPos = new Dictionary<string, List<Vec3>>();
+			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
+				XbMesh.Vertex y = X.GetVertex( b, i ); string k = _Bits( "", new[] { y.Pos } ); foreach( string z in new[] { k, v.ID + k } ) { List<Vec3> L; if( !AtPos.TryGetValue( z, out L ) ) AtPos[z] = L = new List<Vec3>(); L.Add( y.Norm ); } } }
+			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 && m.Commands.NoColl == 0 ) {
+				var Gone = new List<Tri>(); var Vols = new HashSet<int>();
+				foreach( Tri d in In[m] ) {
+					if( !Item.ContainsKey( d ) ) continue; var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
+					var Off = Clip.Clip( t, PasmClip.FaceNormal( t ) ).Where( p => p.V.Any( x => !AtPos.ContainsKey( p.Vol + _Bits( "", new[] { x.P } ) ) ) ).ToList(); if( Off.Count == 0 ) continue;
+					Gone.Add( d ); foreach( PasmClip.Piece p in Off ) Vols.Add( p.Vol );
+				}
+				if( Gone.Count == 0 ) continue;
+				int nAt = In[m].IndexOf( Gone[0] ); foreach( Tri d in Gone ) { Item.Remove( d ); In[m].Remove( d ); nTheirs++; if( s_bSay ) Say.AppendFormat( "  not retail's: undrawn at {0}\n", string.Join( " ", d.V.Select( v => v.Pos.ToString() ) ) ); }
+				var Kept = Made.Where( z => (_Flags( z ) & 1) != 0 ).SelectMany( z => In[z] ).Where( d => Item.ContainsKey( d ) ).ToList();
+				foreach( Tri x in P.Where( x => (_Flags( x.M ) & 1) != 0 && x.M.Commands.NoColl == 0 && Vols.Contains( (int)w.Volumes.First( v => v.WorldGeo == x.Seg ).ID ) ).ToList() ) {
+					if( Kept.Any( d => _Dot( x.N, d.N ) > 0.9 && x.V.All( v => In3( d, v.Pos, 0.05 ) ) ) ) continue;
+					Item[x] = x.Seg + "." + x.Mtl + "." + x.At + "a"; From[x] = x; x.Used = true; In[m].Insert( nAt++, x ); nSwap++; if( s_bSay ) Say.AppendFormat( "  retail's own undrawn: {0} at {1}\n", Item[x], string.Join( " ", x.V.Select( v => v.Pos.ToString() ) ) );
+				}
+			}
 			BareKinds.Clear(); var Bare = new HashSet<Tri>();
 			// (an undrawn one is in pasm's buffers with its normals, UVs and colours like any other, and the decompile makes it up from the collision's places:
 			// the art's own corners, Droid's terrain skirts)
 			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 ) foreach( Tri d in In[m] ) {
 				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
 				if( Item[d][0] == 'N' ) Bare.Add( d );
+				// (its normals as the master has them where those are the art's turned about, City 3's clip_docks)
+				foreach( ApeVert o in d.V ) {
+					List<Vec3> L; if( !AtPos.TryGetValue( _Bits( "", new[] { o.Pos } ), out L ) ) continue; Func<float, bool> Has = s => L.Any( n => Math.Abs( n.X - s * o.Norm.X ) + Math.Abs( n.Y - s * o.Norm.Y ) + Math.Abs( n.Z - s * o.Norm.Z ) < 1e-5 );
+					if( !Has( 1 ) && Has( -1 ) ) { o.Norm = L.First( n => Math.Abs( n.X + o.Norm.X ) + Math.Abs( n.Y + o.Norm.Y ) + Math.Abs( n.Z + o.Norm.Z ) < 1e-5 ); nFlip++; }
+				}
 				Item[d] = "P" + string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => h.Seg + ":" + h.I[k] + "@" + _Lit( d.V[k], (int)m.LayersUsed ) ) ); nSkirt++;
 			}
+			// (the vertex of the master's a triangle's corner is now, and the triangle with its corners written out: the art's, but a colour or alpha that is another
+			// 255th than the master's is the master's, a radiosity colour apart, which there is with the light)
+			Func<Tri, Tri, int, ApeVert> Now = ( d, h, k ) => {
+				string sI = Item[d]; if( sI[0] != 'P' ) return h.V.OrderBy( v => _Far( v.Pos, d.V[k].Pos ) ).First();
+				string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) return null;
+				string[] r = c.TrimStart( '-' ).Split( ':' ); return f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )];
+			};
+			Func<ApeMaterial, Tri, Tri, string> Whole = ( m, d, h ) => {
+				var S = new string[3];
+				for( int k = 0; k < 3; k++ ) {
+					ApeVert o = Copy( d.V[k] ), y = Now( d, h, k );
+					if( y != null ) {
+						if( (_Flags( m ) & 0x80) == 0 && ((int)((double)o.R * 255.0) != LmWalk.Byte( y.R ) || (int)((double)o.G * 255.0) != LmWalk.Byte( y.G ) || (int)((double)o.B * 255.0) != LmWalk.Byte( y.B )) ) { o.R = y.R; o.G = y.G; o.B = y.B; }
+						if( (int)((double)o.A * 255.0) != LmWalk.Byte( y.A ) ) o.A = y.A;
+					}
+					S[k] = h.Seg + ":" + h.I[k] + "@" + _Lit( o, (int)m.LayersUsed );
+				}
+				return "P" + string.Join( ",", S );
+			};
 			// (pasm adds the art's colour to the light it bakes on a vertex radiosity corner, so of two vertices at one place that differ in nothing else it has to be
 			// the right one: Mines 3's white corners among black ones)
-			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 0x81) == 0x80 ) foreach( Tri d in In[m] ) {
-				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
+			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) == 0 ) foreach( Tri d in In[m] ) {
+				bool bVr = (_Flags( m ) & 0x80) != 0; Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
 				string sI = Item[d]; bool bOff = false;
 				for( int k = 0; k < 3 && !bOff; k++ ) {
-					ApeVert o = d.V[k], y = null;
-					if( sI[0] == 'P' ) { string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) continue; string[] r = c.TrimStart( '-' ).Split( ':' ); y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )]; }
+					ApeVert o = d.V[k], y = null; bool bBack = sI[0] != 'P' && LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2;
+					if( sI[0] == 'P' ) { string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) continue; bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':' ); y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )]; }
 					else y = h.V.OrderBy( v => _Far( v.Pos, o.Pos ) ).First();
-					bOff = Math.Abs( y.R - o.R ) > 0.006 || Math.Abs( y.G - o.G ) > 0.006 || Math.Abs( y.B - o.B ) > 0.006;
+					if( bVr ) bOff = Math.Abs( y.R - o.R ) > 0.006 || Math.Abs( y.G - o.G ) > 0.006 || Math.Abs( y.B - o.B ) > 0.006;
+					// (and the normal, of which a place and UV may have several: the art's, where the master has it there; found by W1 with clipattr)
+					float s = bBack ? -1 : 1; List<Vec3> L; Func<Vec3, Vec3, float, float> Off3 = ( n, a, g ) => Math.Abs( n.X - g * a.X ) + Math.Abs( n.Y - g * a.Y ) + Math.Abs( n.Z - g * a.Z );
+					if( !bOff && Off3( y.Norm, o.Norm, s ) > 1e-4 && AtPos.TryGetValue( _Bits( "", new[] { o.Pos } ), out L ) && L.Any( n => Off3( n, o.Norm, 1 ) < 1e-6 ) ) { bOff = true; nNorm++; }
 				}
 				if( !bOff ) continue;
-				Item[d] = "P" + string.Join( ",", Enumerable.Range( 0, 3 ).Select( k => h.Seg + ":" + h.I[k] + "@" + _Lit( d.V[k], (int)m.LayersUsed ) ) ); nTint++;
+				Item[d] = Whole( m, d, h ); nTint++;
+			}
+			// (a normal the artists changed after the file was kept shows at the cuts, Mines 2's flat faces: one the master has at that corner, or that of another corner,
+			// is taken if every cut vertex is then in the master)
+			// (judged by the compiled triangle itself: a neighbour may have the art's normal at the same places)
+			var Comp = new Dictionary<string, List<XbMesh.Vertex[]>>();
+			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbMaterial xm in X.Materials ) foreach( XbCluster c in xm.Clusters ) foreach( int[] t in X.Triangles( c ) ) {
+				var q = t.Select( i => X.GetVertex( c.VB, i ) ).ToArray(); string k = _Bits( v.ID + "|" + (xm.Layers[0] == null ? "" : (xm.Layers[0].Name ?? "").ToLowerInvariant()), q.Select( y => y.Pos ).ToArray() );
+				List<XbMesh.Vertex[]> L; if( !Comp.TryGetValue( k, out L ) ) Comp[k] = L = new List<XbMesh.Vertex[]>(); L.Add( q ); } }
+			if( Clip != null ) foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) {
+				bool bDrawn = (_Flags( m ) & 1) == 0; Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
+				Func<ApeVert[], int> Off = V => {
+					var t = V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); int n = 0;
+					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) if( p.Cut && bDrawn ) {
+						List<XbMesh.Vertex[]> C; if( !Comp.TryGetValue( _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ), out C ) ) continue;
+						n += C.Min( q => p.V.Count( x => !x.Orig && !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && Math.Abs( y.Norm.X - x.A[0] ) + Math.Abs( y.Norm.Y - x.A[1] ) + Math.Abs( y.Norm.Z - x.A[2] ) < 1e-7 ) ) );
+					} else if( p.Cut ) foreach( PasmClip.Vert x in p.V ) {
+						List<Vec3> L; if( x.Orig || !AtPos.TryGetValue( p.Vol + _Bits( "", new[] { x.P } ), out L ) ) continue;
+						if( !L.Any( z => Math.Abs( z.X - x.A[0] ) + Math.Abs( z.Y - x.A[1] ) + Math.Abs( z.Z - x.A[2] ) < 3e-7 ) ) n++;
+					}
+					return n;
+				};
+				if( Off( d.V ) == 0 ) {
+					// (the art's are right: so must be those of the vertices taken for it, where the corner itself went with a piece too thin to keep)
+					var N = d.V.ToArray(); bool bSame = true;
+					for( int k = 0; k < 3; k++ ) {
+						string sI = Item[d]; ApeVert y = Now( d, h, k ); if( y == null ) continue; float s = (sI[0] == 'P' ? sI.Substring( 1 ).Split( ',' )[k][0] == '-' : LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2) ? -1 : 1;
+						Vec3 a = d.V[k].Norm; if( Math.Abs( s * y.Norm.X - a.X ) + Math.Abs( s * y.Norm.Y - a.Y ) + Math.Abs( s * y.Norm.Z - a.Z ) < 1e-7 ) continue;
+						bSame = false; N[k] = Copy( N[k] ); N[k].Norm = new Vec3( s * y.Norm.X, s * y.Norm.Y, s * y.Norm.Z );
+					}
+					if( !bSame && Off( N ) > 0 ) { Item[d] = Whole( m, d, h ); nNorm++; }
+					continue;
+				}
+				for( int k = 0; k < 3; k++ ) {
+					var Try = new List<Vec3> { d.V[(k + 1) % 3].Norm, d.V[(k + 2) % 3].Norm }; List<Vec3> L; if( AtPos.TryGetValue( _Bits( "", new[] { d.V[k].Pos } ), out L ) ) Try.AddRange( L );
+					foreach( Vec3 z in Try ) { var V = d.V.ToArray(); V[k] = Copy( V[k] ); V[k].Norm = z; if( Off( V ) != 0 ) continue; d.V = V; Item[d] = Whole( m, d, h ); nCutN++; k = 3; break; }
+				}
+				if( s_bSay && Off( d.V ) != 0 ) Say.AppendFormat( "  cut normals not retail's: {0} at {1}\n", d.Tex, string.Join( " ", d.V.Select( v => v.Pos.ToString() ) ) );
 			}
 			foreach( ApeMaterial m in Made ) {
 				var L = In[m].Where( d => Item.ContainsKey( d ) ).ToList();
@@ -386,8 +471,8 @@ namespace Unpasm {
 				nLeft += g.Count(); if( (_Flags( x0.M ) & 1) == 0 ) nLeftDrawn += g.Count();
 				if( s_bSay ) Say.AppendLine( "  left: " + g.Key + " " + x0.Tex + " flags " + _Flags( x0.M ).ToString( "x" ) + " " + g.Count() + " triangles, area " + g.Sum( x => x.Area ).ToString( "F2" ) );
 			}
-			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
-				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count );
+			Say.AppendFormat( "walk made: {0} kinds; {1} triangles whole ({2} by the back), {3} cut, {4} whole by place alone; {5} of the designers' not found{6}, {7} kinds empty; {8} pieces left ({9} drawn), {10} slivers of cut ones, {11} undrawn ones by place, {12} by their corners alone ({13} corners not in the master); {14} pieces left out, area {15:F1}; {16} retail's own, {17} the other way round; alphas {18} values, {19} vertices on their own; {20} of theirs not retail's, {21} whole ones and {22} pieces of its own there; {23} undrawn ones by the art's corners, {24} for their colours; colours {25} values, {26} vertices on their own; {27} undrawn ones not retail's, {28} of its own there, {29} normals turned; {30} by the art's normals, {31} by the cuts'", Made.Count, anPass[0] + anPass[6], nTurned, anPass[1] + anPass[3] + anPass[4] + anPass[5], anPass[2], nMiss,
+				nMiss > 0 ? " (" + string.Join( ", ", MissTex.OrderByDescending( x => x.Value ).Take( 6 ).Select( x => x.Key + " " + x.Value ) ) + ")" : "", nEmpty, nLeft, nLeftDrawn, nSliver, nBare, anPass[5], nLiteral, nOut, fOut, nOwn, nInside, A1.Count, A2.Count, nReject, nParent, nPiece, nSkirt, nTint, C1.Count, C2.Count, nTheirs, nSwap, nFlip, nNorm, nCutN );
 			nOwnTris = nOwn;
 			return Out;
 		}

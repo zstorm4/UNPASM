@@ -27,6 +27,7 @@ namespace Unpasm {
 						foreach( PasmClip.Vert x in p.V ) {
 							if( x.Orig ) continue; XbMesh.Vertex y = L[0].First( z => _P( z.Pos ) == _P( x.P ) ); nCut++;
 							if( FBits.Of( y.Norm.X + 0f ) == FBits.Of( x.A[0] + 0f ) && FBits.Of( y.Norm.Y + 0f ) == FBits.Of( x.A[1] + 0f ) && FBits.Of( y.Norm.Z + 0f ) == FBits.Of( x.A[2] + 0f ) ) nN++;
+							else if( Say.Count < 24 ) Say.Add( string.Format( "  normal: vol {0} {1} {2} at {3} made {4:R} {5:R} {6:R} retail {7:R} {8:R} {9:R}; of {10}", p.Vol, sg.Materials.IndexOf( m ), m.Layers[0].Texnames[0], x.P, x.A[0], x.A[1], x.A[2], y.Norm.X, y.Norm.Y, y.Norm.Z, string.Join( " ", o.Select( z => string.Format( "({0:F2} {1:F2} {2:F2} n {3:R} {4:R} {5:R})", z.Pos.X, z.Pos.Y, z.Pos.Z, z.Norm.X, z.Norm.Y, z.Norm.Z ) ) ) ) );
 							if( FBits.Of( y.U[0] + 0f ) == FBits.Of( x.A[3] + 0f ) && FBits.Of( y.V[0] + 0f ) == FBits.Of( x.A[4] + 0f ) ) nU++;
 							int a = (int)((double)x.A[5] * 255.0) & 255, b = (int)(y.ARGB >> 24); if( a == b ) nA++; else { if( Math.Abs( a - b ) == 1 ) nNear++; if( bVr ) nLitA++; if( Say.Count < 12 && a != 255 || Say.Count < 6 ) Say.Add( string.Format( "  {0}{1}: made {2} retail {3}; corners {4}; at {5}", m.Layers[0].Texnames[0], bVr ? " vr" : "", a, b, string.Join( " ", o.Select( z => (z.A * 255).ToString( "F2" ) ) ), string.Join( " ", o.Select( z => { double d = Math.Sqrt( Math.Pow( (double)z.Pos.X - x.P.X, 2 ) + Math.Pow( (double)z.Pos.Y - x.P.Y, 2 ) + Math.Pow( (double)z.Pos.Z - x.P.Z, 2 ) ); return d.ToString( "F2" ); } ) ) ) ); }
 							if( bVr ) nLit++;
@@ -39,6 +40,7 @@ namespace Unpasm {
 					XbMesh.Vertex y = X.GetVertex( b, i ); string k = v.ID + "|" + _P( y.Pos ); List<XbMesh.Vertex> L; if( !At.TryGetValue( k, out L ) ) At[k] = L = new List<XbMesh.Vertex>(); L.Add( y ); } }
 				foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( ((m.Flags | m.Commands.Flags) & 1) != 0 ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
 					var t = Enumerable.Range( 0, 3 ).Select( k => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + i + k]] ).Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z, x.U[0], x.V[0], x.A } } ).ToArray();
+					{ var Bad = C.Clip( t, PasmClip.FaceNormal( t ) ).Where( p => p.V.Any( x => !At.ContainsKey( p.Vol + "|" + _P( x.P ) ) ) ).ToList(); if( Bad.Count > 0 ) Say.Add( string.Format( "  not retail's: undrawn {0}.{1} #{2} {3}; {4} pieces in volumes {5}", sg.Name, sg.Materials.IndexOf( m ), i / 3, string.Join( " ", t.Select( x => x.P.ToString() ) ), Bad.Count, string.Join( " ", Bad.Select( p => p.Vol ).Distinct() ) ) ); }
 					foreach( PasmClip.Piece p in C.Clip( t, PasmClip.FaceNormal( t ) ) ) foreach( PasmClip.Vert x in p.V ) {
 						string k = p.Vol + "|" + _P( x.P ), k2 = k + "|" + string.Join( "/", x.A.Take( 5 ).Select( z => FBits.Of( z + 0f ).ToString( "x8" ) ) ); if( !Seen.Add( k2 ) ) continue;
 						nUn++; List<XbMesh.Vertex> L; if( !At.TryGetValue( k, out L ) ) { if( Say.Count < 24 ) Say.Add( string.Format( "  undrawn, no such place: vol {0} {1}{2}", p.Vol, x.P, x.Orig ? "" : " cut" ) ); continue; }

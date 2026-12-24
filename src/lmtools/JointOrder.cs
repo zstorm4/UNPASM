@@ -90,6 +90,7 @@ namespace Unpasm {
 			public List<int[]> StripFaces { get { return L.Want.Skip( L.C.ListTriCount ).ToList(); } }
 		}
 		static bool s_bSay;
+		static int s_nWalk = 20000;
 		static long s_nBare = 300000;
 		static LJ s_Open; static Dictionary<string, int[]> s_Info;
 
@@ -371,7 +372,7 @@ namespace Unpasm {
 		// One material of a volume: its lists' orders merged into one (see above).  Run again from the page it began with when a list or a wish changes...
 		class Mat {
 			public World x; public int Vol, Seg, Mtl, First, Tris; public bool Two, Say; public List<LJ> Mine; public Dictionary<int, RChart> Of; public Page Begin, End; public Tally Y;
-			public List<int> M; public int Forced, BackForced;
+			public List<int> M; public int Forced, BackForced; public List<int> Hot = new List<int>();		// (Hot: the triangles about the charts out of place)
 			public List<Tuple<int, int>> Wish = new List<Tuple<int, int>>();		// (first before second: the edges' links ask for it)
 			List<List<int>> Chains = new List<List<int>>();
 			RChart _Chart( int n, bool b ) { RChart c; return Of.TryGetValue( First + n + (b ? Tris : 0), out c ) ? c : null; }
@@ -386,11 +387,11 @@ namespace Unpasm {
 			}
 			// (false: the wishes contradict the lists)
 			public bool Run() {
-				_Make();
+				_Make(); List<int> HotNow = new List<int>(), HotBest = HotNow;
 				var Before = new List<Tuple<int, int>>();		// (first before second, asked for by the backs)
 				int nBest = int.MaxValue; List<int> MBest = null; Page PgBest = null; int nBestF = 0, nBestB = 0; bool bWish = true;
 				for( int nRound = 0; nRound < 400; nRound++ ) {
-					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0, nMoves = 0; bool bAgain = false;
+					Page Now = Begin.Copy(); var Mt = new List<int>(); int nForced = 0, nBackForced = 0, nMoves = 0; bool bAgain = false; HotNow = new List<int>();
 					int[] anAt = new int[Chains.Count]; bool[] abIn = new bool[Tris];
 					var InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++;
 					var Need = new Dictionary<int, List<int>>(); foreach( var b in Before.Concat( Wish ) ) { List<int> l; if( !Need.TryGetValue( b.Item2, out l ) ) Need[b.Item2] = l = new List<int>(); l.Add( b.Item1 ); }
@@ -414,7 +415,7 @@ namespace Unpasm {
 							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
 							if( !Two && ++nMoves <= 4 * Tris && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
 							// (left: the chart laid as retail has it, its triangle out of place)
-							nForced++;
+							nForced++; HotNow.AddRange( Free ); foreach( var g in Fit ) HotNow.AddRange( g );
 							if( Say ) Console.WriteLine( "    {0}.{1} {2}: triangle {3} of {4}: next {5} begin charts that do not fit; {6}", Vol, Mtl, x.F.Segments[Seg].Materials[Mtl].Layers[0].Texnames[0], Mt.Count, Tris, string.Join( ",", Free ), Fit.Count == 0 ? "none of this material's does" : "wanted " + string.Join( " or ", Fit.Take( 4 ).Select( g => string.Join( ",", g.Take( 4 ) ) ) ) );
 							if( Fit.Count > 0 ) Now.Lay( Fit[0].Key ); else { nPick = Free[0]; Now.Lay( _Chart( nPick, false ) ); }
 							if( nPick < 0 ) continue;
@@ -436,10 +437,10 @@ namespace Unpasm {
 							if( Fit.Count > 0 ) { Now.Lay( Fit[0].Key ); k--; } else Now.Lay( c );
 						}
 					}
-					if( nForced + nBackForced < nBest ) { nBest = nForced + nBackForced; MBest = Mt; PgBest = Now; nBestF = nForced; nBestB = nBackForced; }
+					if( nForced + nBackForced < nBest ) { nBest = nForced + nBackForced; MBest = Mt; PgBest = Now; HotBest = HotNow; nBestF = nForced; nBestB = nBackForced; }
 					if( nBest == 0 || !bAgain ) break;
 				}
-				M = MBest; End = PgBest; Forced = nBestF; BackForced = nBestB;
+				M = MBest; Hot = HotBest; End = PgBest; Forced = nBestF; BackForced = nBestB;
 				return bWish && M != null;
 			}
 			bool _MoveUp( List<IGrouping<RChart, int>> Fit, Page Now, bool[] abIn, Dictionary<int, List<int>> Need ) {
@@ -630,6 +631,87 @@ namespace Unpasm {
 			return nOff;
 		}
 
+		// What a list's order has to keep whatever the stripper makes of it: its own vertices first used in their order, each collision
+		// packet's triangles in the packet's order and from the packet's corners...
+		class Rule {
+			public int N; public int[] Fix, Pk, At; public int[][] V; int[] Last;
+			public Rule( LJ a, int[][] F ) {
+				_OpenList( a ); int nLo = StripOrder.LastLo; N = F.Length; Fix = new int[N]; Pk = new int[N]; At = new int[N]; var PkNo = new Dictionary<int, int>();
+				for( int i = 0; i < N; i++ ) {
+					int[] h; Fix[i] = -1; Pk[i] = -1;
+					if( s_Info.TryGetValue( Decompile._RotKey( F[i][0], F[i][1], F[i][2] ), out h ) && h != null ) { Fix[i] = Array.IndexOf( F[i], h[2] ); int p; if( !PkNo.TryGetValue( h[0], out p ) ) PkNo[h[0]] = p = PkNo.Count; Pk[i] = p; At[i] = h[1]; }
+				}
+				int[] anOwn = F.SelectMany( f => f ).Where( v => v >= nLo ).Distinct().OrderBy( v => v ).ToArray(); var Nth = new Dictionary<int, int>(); for( int i = 0; i < anOwn.Length; i++ ) Nth[anOwn[i]] = i;
+				V = F.Select( f => f.Select( v => { int n; return Nth.TryGetValue( v, out n ) ? n : -1; } ).ToArray() ).ToArray(); Last = new int[Math.Max( 1, PkNo.Count )];
+			}
+			public int Turn( int i, int nNext, int r0 ) {
+				int nNew = 0; for( int k = 0; k < 3; k++ ) if( V[i][k] >= nNext ) nNew++;
+				if( nNew == 0 ) return Fix[i] >= 0 ? Fix[i] : r0;
+				for( int t = 0; t < 3; t++ ) {
+					int r = Fix[i] >= 0 ? Fix[i] : (r0 + t) % 3, n = nNext; bool b = true;
+					for( int k = 0; k < 3; k++ ) { int v = V[i][(r + k) % 3]; if( v >= nNext ) { if( v != n ) { b = false; break; } n++; } }
+					if( b ) return r;
+					if( Fix[i] >= 0 ) break;
+				}
+				return -1;
+			}
+			public bool Valid( int[] O, int[] R ) {
+				for( int p = 0; p < Last.Length; p++ ) Last[p] = -1;
+				int nNext = 0;
+				for( int k = 0; k < N; k++ ) {
+					int i = O[k];
+					if( Pk[i] >= 0 ) { if( At[i] < Last[Pk[i]] ) return false; Last[Pk[i]] = At[i]; }
+					int r = Turn( i, nNext, R[i] ); if( r < 0 ) return false; R[i] = r;
+					for( int c = 0; c < 3; c++ ) if( V[i][c] >= nNext ) nNext = V[i][c] + 1;
+				}
+				return true;
+			}
+		}
+
+		// Many orders give a list as retail has it, and the charts take one of them: from the one found, triangles moved while every list
+		// of the material stays retail's, never to more charts out of place or not retail's...
+		static int _Walk( Mat m, Links Lk, int nVol, Dictionary<int, RChart> Of, int nMax, bool bSay ) {
+			var Ls = m.Mine.Where( a => a.Strip && a.Right ).ToList(); if( Ls.Count == 0 || m.Two ) return 0;
+			var Rl = new Dictionary<LJ, Rule>(); var Bad = new List<int>(); var Rng = new Random( m.First * 31 + m.Tris );
+			Lk.Put( m ); int nOff = Lk.Off( nVol, Of, Bad ), nF = m.Forced, nF0 = nF, nOff0 = nOff; long nAsked = 0; int nRight = 0, nTried = 0;
+			var Hot = new List<int>(); Action Heat = () => {
+				Hot.Clear(); foreach( int n in m.Hot ) Hot.Add( n + m.First );
+				if( m.Forced == 0 ) foreach( int i in Bad.Distinct() ) { Hot.Add( i ); Hot.AddRange( Lk.To[i] ); }
+				Hot = Hot.Where( i => i >= m.First && i < m.First + m.Tris ).Distinct().ToList();
+			};
+			Heat();
+			while( nAsked < nMax && nTried < nMax * 40 && (nF > 0 || nOff > 0) && Hot.Count > 0 ) {
+				nTried++;
+				LJ a = Ls[Rng.Next( Ls.Count )]; int N = a.K.Count; Rule Ru; if( !Rl.TryGetValue( a, out Ru ) ) Rl[a] = Ru = new Rule( a, a.L.In.ToArray() );
+				var New = Enumerable.Range( 0, N ).ToList(); int p = Rng.Next( N ), q = Rng.Next( N );
+				if( Rng.Next( 4 ) > 0 ) { int t = Hot[Rng.Next( Hot.Count )]; int z = a.K.FindIndex( k => a.T[k] == t ); if( z < 0 ) continue; if( Rng.Next( 2 ) == 0 ) p = z; else q = z; }
+				if( Rng.Next( 3 ) == 0 ) q = Math.Max( 0, Math.Min( N - 1, p + Rng.Next( 9 ) - 4 ) );
+				int nKind = Rng.Next( 8 ), nTurnAt = -1, nTurn = 0;
+				if( nKind < 5 ) { if( p == q ) continue; New.RemoveAt( p ); New.Insert( q, p ); if( Rng.Next( 3 ) == 0 ) { nTurnAt = q; nTurn = 1 + Rng.Next( 2 ); } }
+				else if( nKind == 5 ) { if( p == q ) continue; New[p] = q; New[q] = p; }
+				else if( nKind == 6 ) { int nLen = 2 + Rng.Next( 5 ); if( p + nLen > N ) continue; var B = New.GetRange( p, nLen ); New.RemoveRange( p, nLen ); New.InsertRange( Math.Min( q, New.Count ), B ); }
+				else { nTurnAt = p; nTurn = 1 + Rng.Next( 2 ); }
+				// (the first uses and the packets, before the stripper is asked)
+				int[] O = New.Select( z => a.K[z] ).ToArray(), R = new int[N]; for( int z = 0; z < N; z++ ) R[a.K[z]] = Array.IndexOf( a.L.In[a.K[z]], a.P[z][0] );
+				if( nTurnAt >= 0 ) { int k = O[nTurnAt]; if( Ru.Fix[k] >= 0 ) { if( nKind == 7 ) continue; } else R[k] = (R[k] + nTurn) % 3; }
+				if( !Ru.Valid( O, R ) ) continue;
+				var P = O.Select( k => { int[] t = a.L.In[k]; return new[] { t[R[k]], t[(R[k] + 1) % 3], t[(R[k] + 2) % 3] }; } ).ToList();
+				nAsked++;
+				if( _Wrong( a, P, true ) != 0 ) continue;
+				nRight++;
+				var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList(); var KeepM = m.M; int nB = m.BackForced, nMv = m.Y.Moved; Page KeepE = m.End; var KeepH = m.Hot;
+				a.P = P; a.K = O.ToList();
+				if( m.Run() && m.Forced <= nF ) {
+					Lk.Put( m ); var Bad2 = new List<int>(); int nNow = Lk.Off( nVol, Of, Bad2 );
+					if( m.Forced < nF || nNow <= nOff ) { if( m.Forced < nF || nNow < nOff ) { nF = m.Forced; nOff = nNow; } Bad = Bad2; Heat(); continue; }
+				}
+				for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; }
+				m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.Y.Moved = nMv; m.End = KeepE; m.Hot = KeepH; Lk.Put( m );
+			}
+			if( bSay ) Console.WriteLine( "    walk {0}.{1} {2}: charts out of place {3} -> {4}, triangles not in retail's {5} -> {6}: {7} orders asked, {8} right", nVol, m.Mtl, m.x.F.Segments[m.Seg].Materials[m.Mtl].Layers[0].Texnames[0], nF0, nF, nOff0, nOff, nAsked, nRight );
+			return nOff;
+		}
+
 		static void _Merge( World x, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay ) {
 			var Have = _ReadStore( sStore ); int nPut = 0, nBadLine = 0;
 			List<LJ> All = _Work( x );
@@ -660,6 +742,13 @@ namespace Unpasm {
 				}
 				int nSteps = 0, nOff0; foreach( Mat m in Ms ) Lk.Put( m ); nOff0 = Lk.Off( nVol, Of, null );
 				int nOff = _Link( x, nVol, Ms, Lk, Of, bSay, ref nSteps );
+				if( s_nWalk > 0 ) {
+					foreach( Mat m in Ms.Where( m => m.Forced > 0 ).ToList() ) nOff = _Walk( m, Lk, nVol, Of, s_nWalk, bSay );
+					if( nOff > 0 ) {
+						var Bd = new List<int>(); Lk.Off( nVol, Of, Bd );
+						foreach( Mat m in Ms.Where( m => Bd.Any( i => i >= m.First && i < m.First + m.Tris ) ).ToList() ) { if( nOff == 0 ) break; int z = _Walk( m, Lk, nVol, Of, s_nWalk, bSay ); nOff = Lk.Off( nVol, Of, null ); }
+					}
+				}
 				foreach( Mat m in Ms ) { m.Write(); Y.Mats++; Y.Forced += m.Forced; Y.BackForced += m.BackForced; }
 				if( bSay ) Lk.Check( nVol, x.F );
 				if( nOff0 > 0 ) Console.WriteLine( "    triangles in charts not retail's: {0} -> {1} ({2} tried)", nOff0, nOff, nSteps );
@@ -676,6 +765,20 @@ namespace Unpasm {
 				string sFile = Path.Combine( asArgs[2], sWorld + ".wld" );
 				World x = _Open( ApeFile.Read( File.ReadAllBytes( sFile ) ), Path.ChangeExtension( sFile, ".aid" ), M, w );
 				s_bSay = bAll;
+				if( Opt( "-twins" ) > 0 ) {
+					// (lab: a compiled list's triangles and where each one's reverse lies)
+					string[] asK = asArgs[Opt( "-twins" ) + 1].Split( '.' ); var Two = _Work( x ).Where( l => l.Key.StartsWith( asK[0] + "." + asK[1] + "." ) ).ToList();
+					foreach( LJ l in Two ) for( int k = 0; k < l.L.Want.Count; k++ ) {
+						Vec3[] p = l.L.Want[k].Select( i => l.L.Mesh.GetVertex( l.L.C.VB, i ).Pos ).ToArray(); string sAt = "";
+						foreach( LJ l2 in Two ) for( int k2 = 0; k2 < l2.L.Want.Count; k2++ ) {
+							Vec3[] q = l2.L.Want[k2].Select( i => l2.L.Mesh.GetVertex( l2.L.C.VB, i ).Pos ).ToArray();
+							for( int r = 0; r < 3; r++ ) if( Enumerable.Range( 0, 3 ).All( c => { Vec3 d = q[(r + 3 - c) % 3]; return Math.Abs( d.X - p[c].X ) + Math.Abs( d.Y - p[c].Y ) + Math.Abs( d.Z - p[c].Z ) < 0.002; } ) ) sAt += " " + l2.Key + "[" + k2 + "] r" + r;
+						}
+						Console.WriteLine( "{0}[{1}] {2} v{3}: reverse{4}", l.Key, k, string.Join( " ", p.Select( v => string.Format( "({0:0.##},{1:0.##},{2:0.##})", v.X, v.Y, v.Z ) ) ), string.Join( ",", l.L.Want[k] ), sAt );
+					}
+					return 0;
+				}
+				if( Opt( "-walk" ) > 0 ) s_nWalk = int.Parse( asArgs[Opt( "-walk" ) + 1] );
 				if( Opt( "-bare" ) > 0 ) s_nBare = long.Parse( asArgs[Opt( "-bare" ) + 1] );
 				if( Opt( "-solve" ) > 0 ) {
 					_SolveAll( x, asArgs[Opt( "-solve" ) + 1], Opt( "-max" ) > 0 ? int.Parse( asArgs[Opt( "-max" ) + 1] ) : 300, Opt( "-min" ) > 0 ? int.Parse( asArgs[Opt( "-min" ) + 1] ) : 0, Opt( "-try" ) > 0 ? int.Parse( asArgs[Opt( "-try" ) + 1] ) : 0, Opt( "-vol" ) > 0 ? int.Parse( asArgs[Opt( "-vol" ) + 1] ) : -1, sWorld );

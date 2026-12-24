@@ -108,7 +108,7 @@ namespace Unpasm {
 			for( int i = 0; i < m_Pool.Count; i++ ) { Vec3 d = _Sub( m_Pool[i].P, v.P ); if( _Dot( d, d ) <= fTol ) return i; }
 			m_Pool.Add( new Vert { P = v.P, A = v.A, Orig = v.Orig } ); return m_Pool.Count - 1;
 		}
-		public static int AlphaAt = -1;			// (which of a vertex's values is its alpha)
+		public static int AlphaAt = -1;			// (the first of a vertex's values that are alphas, to the end)
 		// (d0 / (d0 - d1) on the x87, rounded once as it is stored; from there every product and sum a float.  So checked: Zombiebot's 15,981 triangles and
 		// Corrosion's 23,646 but one, bit for bit; the difference rounded first gave one piece in twelve another last bit)
 		static Vert _Lerp( float d0, float d1, Vert a, Vert b ) {
@@ -119,7 +119,7 @@ namespace Unpasm {
 			if( l > 0 ) for( int i = 0; i < 3; i++ ) r.A[i] = r.A[i] * h; else { r.A[0] = 0; r.A[1] = 1; r.A[2] = 0; }
 			// (pasm multiplies a colour's red, green and blue only: the alpha of a cut vertex is the SUM of its two ends', and of theirs in turn; as a byte it runs
 			// over: 255 + 255 is 254.  Every cut of a face with alpha 1 shows it)
-			if( AlphaAt >= 0 && AlphaAt < r.A.Length ) r.A[AlphaAt] = a.A[AlphaAt] + b.A[AlphaAt];
+			if( AlphaAt >= 0 ) for( int i = AlphaAt; i < r.A.Length; i++ ) r.A[i] = a.A[i] + b.A[i];
 			return r;
 		}
 		static List<int> _NoTwice( List<int> v ) { var L = new List<int>(); if( v.Count == 0 ) return L; int p = v[v.Count - 1]; foreach( int x in v ) { if( x != p ) L.Add( x ); p = x; } return L; }

@@ -194,7 +194,7 @@ namespace Unpasm {
 				}
 			}
 			}
-			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0, nFill = 0, nNoFill = 0;
+			int nBare = 0, nSkirt = 0, nTint = 0, nFlip = 0, nNorm = 0, nCutN = 0, nFill = 0, nNoFill = 0; var Head = new Dictionary<ApeMaterial, string>(); var OwnHead = new Dictionary<string, string>();
 			// the lines...
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
@@ -436,7 +436,7 @@ namespace Unpasm {
 					string sC = string.Format( "c{0}/{1}/{2}/{3}/{4}", cA.NoColl, cA.CollID, cA.CollMask, cA.ReactType, cA.SurfaceType );
 					if( bBare ) sColl = " " + sC; if( s_bSay ) Say.AppendFormat( "  collision: {0} {1} flags {2:x}, {3} triangles: the art {4}, the master c{5}/{6}/{7}/{8}/{9}{10}\n", Src, L[0].Tex, _Flags( m ), L.Count, sC, cM.NoColl, cM.CollID, cM.CollMask, cM.ReactType, cM.SurfaceType, bBare ? ", the art's taken" : "" );
 				}
-				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) + sColl + sSet );
+				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) + sColl + sSet ); Head[m] = Out[Out.Count - 1];
 				var S = new StringBuilder( "#! walk tris" );
 				for( int i = 0; i < L.Count; ) {
 					string s = Item[L[i]]; int n = 1;
@@ -492,7 +492,18 @@ namespace Unpasm {
 				Theirs.Add( "#! walk tris " + string.Join( " ", p.Value.Select( x => p.Key + "." + x.At + "a" ) ) );
 				if( s_bSay ) Say.AppendFormat( "  retail's own kind: {0} {1} flags {2:x}, {3} triangles, area {4:F2}\n", p.Key, x0.Tex, _Flags( x0.M ), p.Value.Count, p.Value.Sum( x => x.Area ) );
 			}
-			if( bFirst ) Out.InsertRange( 0, Theirs ); else Out.AddRange( Theirs );
+			// (pasm has a volume's materials in the order of the kinds, so each stands after the kind that the one before it in its volume is compiled from: Research 4's
+			// door frame, by W3; with none before it, before the one after)
+			var BareHeads = BareKinds.Select( n => Out.Where( z => z.StartsWith( "#! walk kind " ) ).ElementAt( n ) ).ToList(); int nPlaced = 0;
+			for( int i = 0; i < Theirs.Count; i += 2 ) {
+				string[] a = Theirs[i].Split( ' ' )[3].Split( '.' ); int nMtl = int.Parse( a[1] ), nAt = -1; string sHead; ApeMaterial k;
+				Func<int, string> HeadOf = j => { string sO; if( OwnHead.TryGetValue( a[0] + "." + j, out sO ) ) return sO; return KindFrom.TryGetValue( a[0] + "." + j, out k ) && Head.TryGetValue( k, out sHead ) ? sHead : null; };
+				for( int j = nMtl - 1; j >= 0 && nAt < 0; j-- ) { string h = HeadOf( j ); if( h != null ) nAt = Out.FindIndex( z => ReferenceEquals( z, h ) ) + 2; }
+				for( int j = nMtl + 1; j < nMtl + 200 && nAt < 0; j++ ) { string h = HeadOf( j ); if( h != null ) nAt = Out.FindIndex( z => ReferenceEquals( z, h ) ); }
+				if( nAt < 0 ) nAt = bFirst ? 0 : Out.Count; else nPlaced++;
+				Out.Insert( nAt, Theirs[i + 1] ); Out.Insert( nAt, Theirs[i] ); OwnHead[a[0] + "." + nMtl] = Theirs[i];
+			}
+			BareKinds.Clear(); { int n = 0; foreach( string z in Out ) if( z.StartsWith( "#! walk kind " ) ) { if( BareHeads.Any( h => ReferenceEquals( h, z ) ) ) BareKinds.Add( n ); n++; } }
 			// (the corners written out, once each)
 			var Table = new List<string>(); var AtT = new Dictionary<string, int>();
 			for( int i = 0; i < Out.Count; i++ ) if( Out[i].IndexOf( '@' ) >= 0 ) Out[i] = string.Join( " ", Out[i].Split( ' ' ).Select( z => z.Length == 0 || z[0] != 'P' || z.IndexOf( '@' ) < 0 ? z : "P" + string.Join( ",", z.Substring( 1 ).Split( ',' ).Select( c => {

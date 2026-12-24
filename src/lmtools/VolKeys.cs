@@ -8,8 +8,8 @@
 // fronts.  Each walk raises CFWorldKey's global counter by one and every volume it reaches keeps the counter
 // (FVisVolume_t::Key), so a compiled volume's key is
 //		(the count when the world began) + (the number, from 1, of the last source triangle whose sphere touched it)
-// and a volume no sphere touches keeps 0.  The count is never reset: retail's 58 worlds follow each other in one run
-// (Victory's highest key is 1272701, Zombiebot's before it 1268602: 4,099 apart, Victory's 4,099 compiled triangles).
+// and a volume no sphere touches keeps 0.  The count is not reset between worlds, so its start depends on what that pasm
+// run had compiled before; retail's worlds come from more than one run (Sneak 1's and Factory's counts overlap)...
 // The keys are the source's triangle order, uncut triangles counted as one...
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:

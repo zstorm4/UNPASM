@@ -143,6 +143,10 @@ namespace Unpasm {
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
+				case "packseq":	return PackSeq.Run( asArgs );
+				case "walkfix":	return WalkLists.Fix( asArgs );
+				case "walklists":	return WalkLists.Run( asArgs );
+				case "listtris":	return ListTris.Run( asArgs );
 				case "wldkeys":	return WorldKeys.Run( asArgs );
 				case "parents":	return ParentFinder.Run( asArgs );
 				case "vertkinds":	return VertKinds.Run( asArgs );
@@ -4909,9 +4913,9 @@ namespace Unpasm {
 						r.Ape.DropFlatMaterials();
 						// (and, only where the data file says so ("#! kinds" [direct]), the materials as pasm's one kong segment had them,
 						// last of all: KindOrder.cs.  The budget stays the one of the source before it: the same triangles in another order)...
-						if( bKinds || bKindsDirect || (Rec != null && Rec.Kinds) ) {
+						if( bKinds || bKindsDirect || (Rec != null && (Rec.Kinds || Rec.ListCorners || Rec.ListOrder.Count > 0)) ) {
 							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
-							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKindsDirect || (Rec != null && Rec.KindsDirect) ) ) r.Warnings.Insert( 0, sKinds );
+							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKinds || bKindsDirect || (Rec != null && Rec.Kinds), bKindsDirect || (Rec != null && Rec.KindsDirect), Rec != null && Rec.ListCorners, Rec != null ? Rec.ListOrder : null ) ) r.Warnings.Insert( 0, sKinds );
 						}
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's

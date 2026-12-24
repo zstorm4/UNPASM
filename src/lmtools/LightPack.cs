@@ -80,6 +80,7 @@ namespace Unpasm {
 		public class Chart {
 			public List<int> Tris = new List<int>();
 			public int W, H, U, V;					// box in lumels (after the 6 minimum) and its place
+			public float SU = 1, SV = 1;			// what pasm squeezes or stretches it by: a box wider than the page, or under 6 (LightingSolution.cpp 2480)
 			public int AxU, AxV;					// world axes along the page's u and v
 			public float[] Min = new float[3];
 		}
@@ -305,6 +306,7 @@ namespace Unpasm {
 					if( nAt < 0 || nBest + h > H ) { bFit = false; break; }
 					for( int k = 0; k < w; k++ ) Top[nAt + k] = nBest + h;
 					C.U = nAt; C.V = nBest;
+					C.SU = C.W > W ? (float)W / C.W : C.W < 6 ? 6f / C.W : 1; C.SV = C.H > H ? (float)H / C.H : C.H < 6 ? 6f / C.H : 1;
 				}
 				if( bFit ) return true;
 				if( W >= PAGE_MAX && H >= PAGE_MAX ) return false;
@@ -316,8 +318,8 @@ namespace Unpasm {
 		public static double[] Texels( Tri t, Chart C, double fLumel ) {
 			double[] r = new double[6];
 			for( int c = 0; c < 3; c++ ) {
-				r[2 * c] = ((double)t.P[3 * c + C.AxU] - C.Min[C.AxU]) / fLumel + C.U + 0.5;
-				r[2 * c + 1] = ((double)t.P[3 * c + C.AxV] - C.Min[C.AxV]) / fLumel + C.V + 0.5;
+				r[2 * c] = ((double)t.P[3 * c + C.AxU] - C.Min[C.AxU]) * C.SU / fLumel + C.U + 0.5;
+				r[2 * c + 1] = ((double)t.P[3 * c + C.AxV] - C.Min[C.AxV]) * C.SV / fLumel + C.V + 0.5;
 			}
 			return r;
 		}
@@ -409,6 +411,40 @@ namespace Unpasm {
 			for( int c = 0; c < 3; c++ ) k[c] = string.Format( IC, "{0:F2},{1:F2},{2:F2}", t.P[3 * c], t.P[3 * c + 1], t.P[3 * c + 2] );
 			o = Enumerable.Range( 0, 3 ).OrderBy( j => k[j], StringComparer.Ordinal ).ToArray();
 			return k[o[0]] + "|" + k[o[1]] + "|" + k[o[2]] + LightRefine.Side( o );
+		}
+
+		// How many of a volume's triangles the packer puts at retail's texels, for a source in memory (KindOrder.Search)...
+		public static Func<int, int> Scorer( ApeFile f, string sAid, Mst M, XbWorld w ) {
+			var Lit = _Lit( M, w ); double fMB; if( !_Budget( sAid, out fMB ) ) return null;
+			double fLumel = SampleSize( Triangles( f ), fMB );
+			return nVol => {
+				List<Tri> T = Triangles( f ); Volume V = Layout( T, Neighbours( T ), nVol, fLumel ); int nSame = 0;
+				foreach( Chart C in V.Charts ) foreach( int i in C.Tris ) {
+					double[] uv = Texels( T[i], C, V.Lumel ); int[] o; List<Tuple<XbTex, double[]>> Ms;
+					if( !Lit.TryGetValue( _Key( T[i], out o ), out Ms ) ) continue;
+					if( Ms.Any( x => Enumerable.Range( 0, 3 ).All( k => Math.Abs( x.Item2[2 * k] * x.Item1.Width - uv[2 * o[k]] ) < 0.6 && Math.Abs( x.Item2[2 * k + 1] * x.Item1.Height - uv[2 * o[k] + 1] ) < 0.6 ) ) ) nSame++;
+				}
+				return nSame;
+			};
+		}
+
+		// (a volume's charts and where the master has each: its box's left and top, null where its triangles are not all moved alike; PackSeq)
+		public static int[][] Places( ApeFile f, List<Tri> T, string sAid, Mst M, XbWorld w, int nVol, out Volume V ) {
+			var Lit = _Lit( M, w ); double fMB; if( !_Budget( sAid, out fMB ) ) throw new Exception( "no light_map_mbs in " + sAid );
+			V = Layout( T, Neighbours( T ), nVol, SampleSize( T, fMB ) ); var Out = new int[V.Charts.Count][];
+			for( int c = 0; c < V.Charts.Count; c++ ) {
+				Chart C = V.Charts[c]; List<int[]> All = null;
+				foreach( int i in C.Tris ) {
+					double[] uv = Texels( T[i], C, V.Lumel ); int[] o; List<Tuple<XbTex, double[]>> Ms; var Here = new List<int[]>();
+					if( Lit.TryGetValue( _Key( T[i], out o ), out Ms ) ) foreach( var x in Ms ) {
+						double du = x.Item2[0] * x.Item1.Width - uv[2 * o[0]], dv = x.Item2[1] * x.Item1.Height - uv[2 * o[0] + 1];
+						if( Enumerable.Range( 0, 3 ).All( k => Math.Abs( x.Item2[2 * k] * x.Item1.Width - uv[2 * o[k]] - Math.Round( du ) ) < 0.2 && Math.Abs( x.Item2[2 * k + 1] * x.Item1.Height - uv[2 * o[k] + 1] - Math.Round( dv ) ) < 0.2 ) ) Here.Add( new[] { C.U + (int)Math.Round( du ), C.V + (int)Math.Round( dv ) } );
+					}
+					All = All == null ? Here : All.Where( a => Here.Any( b => b[0] == a[0] && b[1] == a[1] ) ).ToList();
+				}
+				if( All != null && All.Count > 0 ) Out[c] = All[0];
+			}
+			return Out;
 		}
 
 		public static int Run( string[] asArgs ) {

@@ -908,6 +908,7 @@ namespace Unpasm {
 			foreach( XbMaterial m in L.Mesh.Materials ) foreach( XbCluster c in m.Clusters ) {
 				if( c == L.C ) bMine = false;
 				if( c == L.C || c.VB != L.C.VB ) continue;
+				if( !bMine && L.Mesh.Materials[L.M.Compiled] == m ) continue;		// (its own material's list after it: brings in nothing before it; W3)
 				int nTop = L.Mesh.Triangles( c ).Max( t => t.Max() );
 				if( (nTop < nOwn || (bMine && L.Mesh.Materials[L.M.Compiled] == m)) && nTop + 1 > nLo ) nLo = nTop + 1;
 			}

@@ -144,6 +144,7 @@ namespace Unpasm {
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
 				case "vertkinds":	return VertKinds.Run( asArgs );
+				case "volkeys":	return VolKeys.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );

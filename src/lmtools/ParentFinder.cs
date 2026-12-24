@@ -214,23 +214,33 @@ namespace Unpasm {
 			}
 		}
 
+		// The parents of a world, by texture and corners (as retail's pieces have them)...
+		public static List<Tuple<string, Vec3[]>> Of( XbWorld w ) {
+			List<string> Tex; Finder F = _Read( w, out Tex ); F.Run();
+			return F.Found.Select( z => Tuple.Create( Tex[z.T[0].Kind], z.X.Select( x => x.Pos ).ToArray() ) ).ToList();
+		}
+		static Finder _Read( XbWorld w, out List<string> Tex ) {
+			var F = new Finder(); var Kinds = new Dictionary<string, int>(); Tex = new List<string>();
+			F.Planes = w.Cells.SelectMany( c => c.Planes ).ToList();
+			for( int v = 0; v < w.Meshes.Count; v++ ) for( int m = 0; m < w.Meshes[v].Materials.Count; m++ ) {
+				XbMaterial Mt = w.Meshes[v].Materials[m]; string sK = _Kind( Mt ); int nK; if( !Kinds.TryGetValue( sK, out nK ) ) { Kinds[sK] = nK = Kinds.Count; Tex.Add( Mt.Layers[0] == null ? "" : (Mt.Layers[0].Name ?? "").ToLowerInvariant() ); }
+				int nAt = 0;
+				foreach( XbCluster c in Mt.Clusters ) foreach( int[] ix in w.Meshes[v].Triangles( c ) ) {
+					Tri t = new Tri { Vol = v, Mtl = m, At = nAt++, Kind = nK };
+					for( int k = 0; k < 3; k++ ) { t.X[k] = w.Meshes[v].GetVertex( c.VB, ix[k] ); t.V[k] = F.P.Find( t.X[k].Pos, 0.004, true ); }
+					double[] n = _X( _D( t.X[1].Pos, t.X[0].Pos ), _D( t.X[2].Pos, t.X[0].Pos ) ); t.Area = _Len( n ) / 2; t.N = _Unit( n ); F.T.Add( t );
+				}
+			}
+			return F;
+		}
+
 		public static int Run( string[] asArgs ) {
 			bool bSay = asArgs.Contains( "-v" ); int nTruth = Array.IndexOf( asArgs, "-truth" ); string sTruth = nTruth > 0 ? asArgs[nTruth + 1] : null;
 			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( ( x, i ) => x != "-v" && (nTruth < 0 || (i + 3 != nTruth && i + 3 != nTruth + 1)) ), StringComparer.OrdinalIgnoreCase );
 			Directory.CreateDirectory( asArgs[2] ); int[] Sum = new int[4];
 			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
 				string sWorld = e.Base.ToLowerInvariant(); if( sTruth != null && !File.Exists( Path.Combine( sTruth, sWorld + ".wld" ) ) ) continue;
-				XbWorld w = XbWorld.Read( M, e ); var F = new Finder(); var Kinds = new Dictionary<string, int>(); var Tex = new List<string>();
-				F.Planes = w.Cells.SelectMany( c => c.Planes ).ToList();
-				for( int v = 0; v < w.Meshes.Count; v++ ) for( int m = 0; m < w.Meshes[v].Materials.Count; m++ ) {
-					XbMaterial Mt = w.Meshes[v].Materials[m]; string sK = _Kind( Mt ); int nK; if( !Kinds.TryGetValue( sK, out nK ) ) { Kinds[sK] = nK = Kinds.Count; Tex.Add( Mt.Layers[0] == null ? "" : (Mt.Layers[0].Name ?? "").ToLowerInvariant() ); }
-					int nAt = 0;
-					foreach( XbCluster c in Mt.Clusters ) foreach( int[] ix in w.Meshes[v].Triangles( c ) ) {
-						Tri t = new Tri { Vol = v, Mtl = m, At = nAt++, Kind = nK };
-						for( int k = 0; k < 3; k++ ) { t.X[k] = w.Meshes[v].GetVertex( c.VB, ix[k] ); t.V[k] = F.P.Find( t.X[k].Pos, 0.004, true ); }
-						double[] n = _X( _D( t.X[1].Pos, t.X[0].Pos ), _D( t.X[2].Pos, t.X[0].Pos ) ); t.Area = _Len( n ) / 2; t.N = _Unit( n ); F.T.Add( t );
-					}
-				}
+				XbWorld w = XbWorld.Read( M, e ); List<string> Tex; Finder F = _Read( w, out Tex );
 				F.Run();
 				File.WriteAllLines( Path.Combine( asArgs[2], sWorld + ".tsv" ), F.Found.Select( z => string.Join( " ", z.X.SelectMany( x => new[] { x.Pos.X, x.Pos.Y, x.Pos.Z } ).Select( x => x.ToString( "R", CultureInfo.InvariantCulture ) ) ) + "\t" + string.Join( " ", z.T.Select( t => t.Vol + "." + t.Mtl + "." + t.At ) ) ) );
 				string sSay = string.Format( "{0,-12} {1} compiled triangles, {2} parents of {3} pieces", sWorld, F.T.Count, F.Found.Count, F.T.Count( t => t.Par >= 0 ) );

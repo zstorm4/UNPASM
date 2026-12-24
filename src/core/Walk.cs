@@ -5,14 +5,17 @@
 // counts or averages before the cut (basis vectors, edge links, the volumes' keys, the order the pieces come in) needs the triangles whole.
 // Lines of a data file say which pieces were one triangle and in which order the triangles stood; every position, normal, texture
 // coordinate and colour is still the master's: a triangle's corners are corners of its pieces.
-//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1> [order]   a kind (one material of pasm's kong segment), made like that material
+//   #! walk kind <segment>.<material> <flags, hex> <two-sided 0/1> [order] [c<no collision>/<id>/<mask>/<react>/<surface>]   a kind (one material of pasm's kong segment), made like that material
 //   #! walk tris <item> ...                                            its triangles in order
 // An item is <segment>.<material>.<triangle><start>[+n]: a triangle of the decompiled world (n of them one after another), its corners from
 // a = 0, b = 1, c = 2, or the back of it, corners turned and normals negated: x = 0 2 1, y = 2 1 0, z = 1 0 2; or P<v>,<v>,<v>: a triangle
 // pasm cut, by a vertex of its pieces at each corner, <segment>:<vertex>, - before it where the piece is the back;
-// a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like;
+// a corner the master lost with a piece too thin for pasm to keep has @x/y/z/nx/ny/nz/u/v... after the vertex it is otherwise like, and #r/g/b/a
+// for its colour; so has every corner of an undrawn triangle, of which the decompile knows only the places the collision data has;
 // or N<9 coordinates>: an undrawn triangle with no collision, of which the master holds nothing but its count (the volumes' keys).
+//   #! walk corners <segment>:<vertex>@x/y/z/nx/ny/nz/u/v...#r/g/b/a ...   corners of that last sort in a table, before the kinds; an item then has =<number>
 //   #! walk alpha <255th>=<alpha> ... <segment>:<vertex>=<alpha> ...   the alphas as the art had them: for every vertex of that value, for one
+//   #! walk rgb <255th>=<colour> ... <segment>:<vertex>=<red>/<green>/<blue> ...   the same for the colours
 // The numbers are the decompiled world's before any "#! apetris" edit, and the edits, "#! order", "#! backs", "#! uncut", "#! kinds" and
 // "#! snapcells" are left out: they say the same of the pieces...
 //////////////////////////////////////////////////////////////////////////////////////
@@ -48,6 +51,13 @@ namespace Unpasm {
 				Neg[v] = n = (uint)One.Verts.Count; One.Verts.Add( c );
 				return n;
 			};
+			// (red, green and blue the same way, one table for the three: a 255th that pasm's cut would else bring down by one, Coliseum 2's 30)
+			var Rgb = new Dictionary<int, float>(); Func<float, float> Art = z => { float g; return Rgb.TryGetValue( Byte( z ), out g ) ? g : z; };
+			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Rgb[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
+			if( Rgb.Count > 0 ) foreach( ApeSegment sg in f.Segments ) foreach( ApeVert v in sg.Verts ) { v.R = Art( v.R ); v.G = Art( v.G ); v.B = Art( v.B ); }
+			foreach( string s in Lines.Where( x => x.StartsWith( "rgb " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
+				string[] h = p.Split( ':', '=' ); float[] g = h[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); ApeVert v = f.Segments[int.Parse( h[0] )].Verts[int.Parse( h[1] )]; v.R = g[0]; v.G = g[1]; v.B = g[2];
+			}
 			// (alpha before anything else: pasm's cut lies between the source's floats, and the master holds the corners' whole 255ths, cut short)
 			var Alpha = new Dictionary<int, float>(); int nAlpha = 0;
 			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) < 0 ) Alpha[int.Parse( p.Substring( 0, p.IndexOf( '=' ) ) )] = float.Parse( p.Substring( p.IndexOf( '=' ) + 1 ), CultureInfo.InvariantCulture );
@@ -55,17 +65,30 @@ namespace Unpasm {
 			foreach( string s in Lines.Where( x => x.StartsWith( "alpha " ) ) ) foreach( string p in s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ).Skip( 1 ) ) if( p.IndexOf( ':' ) > 0 ) {
 				string[] r = p.Split( ':', '=' ); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].A = float.Parse( r[2], CultureInfo.InvariantCulture );
 			}
-			var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
+			var Table = new List<uint>(); var Keys = new HashSet<string>(); ApeMaterial m = null; int nWhole = 0, nCut = 0, nGiven = 0, nBare = 0, nNamed = 0;
 			foreach( string s in Lines ) {
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries );
-				if( a[0] == "alpha" ) continue;
+				if( a[0] == "alpha" || a[0] == "rgb" ) continue;
+				if( a[0] == "corners" ) {
+					foreach( string z in a.Skip( 1 ) ) {
+						string[] h = z.Split( '#' ), r = h[0].Split( ':', '@' ); float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(), rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
+						BinWriter W = new BinWriter(); One.Verts[(int)(Off[int.Parse( r[0] )] + uint.Parse( r[1] ))].Write( W ); ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
+						v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
+						v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; Table.Add( (uint)One.Verts.Count ); One.Verts.Add( v ); nGiven++;
+					}
+					continue;
+				}
 				if( a[0] == "kind" ) {
 					string[] r = a[1].Split( '.' );
 					m = Copy( f.Segments[int.Parse( r[0] )].Materials[int.Parse( r[1] )] );
 					uint nFlags = uint.Parse( a[2], NumberStyles.HexNumber );
 					m.Flags = nFlags; m.Commands.Flags = (byte)nFlags;
 					foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.TwoSided = (byte)(a[3] == "1" ? 1 : 0); l.Commands.Flags = (byte)nFlags; l.Texnames[Decompile.LIGHTMAP_SLOT] = ""; }
-					if( a.Length > 4 ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
+					foreach( string z in a.Skip( 4 ).Where( x => x[0] == 'c' ) ) {
+						string[] h = z.Substring( 1 ).Split( '/' ); m.Commands.NoColl = byte.Parse( h[0] ); m.Commands.CollID = byte.Parse( h[1] ); m.Commands.CollMask = ushort.Parse( h[2] ); m.Commands.ReactType = ushort.Parse( h[3] ); m.Commands.SurfaceType = ushort.Parse( h[4] );
+						foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.Commands.NoColl = m.Commands.NoColl; l.Commands.CollID = m.Commands.CollID; l.Commands.CollMask = m.Commands.CollMask; l.Commands.ReactType = m.Commands.ReactType; l.Commands.SurfaceType = m.Commands.SurfaceType; }
+					}
+					if( a.Length > 4 && a[4][0] != 'c' ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
 					// (two kinds of the art's that compile alike stay two only by a name of their own in a texture slot nothing reads)
 					if( !Keys.Add( KindOrder.FullKey( m ) + "|" + nFlags ) && m.Layers.Count > 0 ) { m.Layers[0].Texnames[ApeLayer.TEXTURE_MAX - 1] = "walk" + One.Materials.Count; nNamed++; }
 					m.FirstIndex = (uint)One.Indices.Count; m.NumIndices = 0;
@@ -75,13 +98,15 @@ namespace Unpasm {
 				for( int i = 1; i < a.Length; i++ ) {
 					if( a[i][0] == 'P' ) {
 						foreach( string c in a[i].Substring( 1 ).Split( ',' ) ) {
-							bool bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':', '@' );
+							if( c[0] == '=' ) { One.Indices.Add( Table[int.Parse( c.Substring( 1 ) )] ); continue; }
+							bool bBack = c[0] == '-'; string[] h = c.TrimStart( '-' ).Split( '#' ), r = h[0].Split( ':', '@' );
 							uint n = Vert( Off[int.Parse( r[0] )] + uint.Parse( r[1] ), bBack );
 							if( r.Length > 2 ) {
 								float[] g = r[2].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray();
 								BinWriter W = new BinWriter(); One.Verts[(int)n].Write( W );
 								ApeVert v = ApeVert.Read( new ApeReader( W.ToArray() ) );
 								v.Pos = new Vec3( g[0], g[1], g[2] ); v.Norm = new Vec3( g[3], g[4], g[5] ); for( int k = 6; k + 1 < g.Length; k += 2 ) { v.U[(k - 6) / 2] = g[k]; v.V[(k - 6) / 2] = g[k + 1]; }
+								if( h.Length > 1 ) { float[] rgba = h[1].Split( '/' ).Select( x => float.Parse( x, CultureInfo.InvariantCulture ) ).ToArray(); v.R = rgba[0]; v.G = rgba[1]; v.B = rgba[2]; v.A = rgba[3]; }
 								n = (uint)One.Verts.Count; One.Verts.Add( v ); nGiven++;
 							}
 							One.Indices.Add( n );

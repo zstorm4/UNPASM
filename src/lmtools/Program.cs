@@ -151,6 +151,8 @@ namespace Unpasm {
 				case "volfile":	return VolKeys.VolFile( asArgs );
 				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "lmjoint":	return JointOrder.Run( asArgs );
+				case "clipattr":	return ClipAttr.Run( asArgs );
+				case "clipalpha":	return ClipAlpha.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -4802,10 +4804,10 @@ namespace Unpasm {
 							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
 							var Say = new System.Text.StringBuilder();
 							int nOwn; ApeFile fDes = ApeFile.Read( File.ReadAllBytes( sDes ) );
-							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn );
+							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 							Func<List<string>, int> KeysOf = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
 							if( nOwn > 0 ) {
-								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn );
+								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
 								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
 								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
 								if( nFront > nEnd ) Rec.Walk = Front;
@@ -4814,7 +4816,7 @@ namespace Unpasm {
 							// agree better without it, Journey 2's "startstop")
 							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK-- ) {
 								if( !Rec.Walk[nK].StartsWith( "#! walk kind " ) || !Rec.Walk[nK + 1].StartsWith( "#! walk tris " ) ) continue;
-								if( Rec.Walk[nK + 1].Split( ' ' ).Skip( 3 ).Any( x => x[0] != 'N' ) ) continue;
+								if( !WalkMaker.BareKinds.Contains( Rec.Walk.Take( nK ).Count( x => x.StartsWith( "#! walk kind " ) ) ) ) continue;
 								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
 								if( KeysOf( Less ) > KeysOf( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
 							}

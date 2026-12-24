@@ -1123,9 +1123,12 @@ namespace Unpasm {
 						}
 						if( nGot < 0 ) continue; Left.Remove( nGot ); I.Add( nGot ); R.Add( nTurn );
 					}
-					if( Left.Count > 0 ) { bOk = false; if( bSay ) Console.WriteLine( "  parent {0}: from corner {1} the cut gives {2} pieces, {3} of its {4} not among them", kv.Key, r, Ps.Count, Left.Count, kv.Value.Count ); }
+					// (pieces the other way across from this corner: the triangle did not begin with it)
+					if( Left.Count > 0 ) { if( bSay ) Console.WriteLine( "  parent {0}: from corner {1} the cut gives {2} pieces, {3} of its {4} not among them", kv.Key, r, Ps.Count, Left.Count, kv.Value.Count ); }
+					if( Left.Count > 0 ) continue;
 					C.I[r] = I.ToArray(); C.R[r] = R.ToArray();
 				}
+				if( C.I.All( z => z == null ) ) bOk = false;
 				if( bOk ) Out[kv.Key] = C; else nBad++;
 			}
 			Console.WriteLine( "{0}: {1} parents, {2} cut otherwise than the clipper would", sWorld, Pcs.Count, nBad );
@@ -1139,8 +1142,8 @@ namespace Unpasm {
 				var Seq = a.K.Select( ( k, z ) => new { i = a.T[k], r = Array.IndexOf( a.L.In[k], a.P[z][0] ) } ).Where( z => z.i >= 0 && Par.ContainsKey( z.i ) ).GroupBy( z => Par[z.i] );
 				foreach( var g in Seq ) {
 					Cut3 c; if( !Cu.TryGetValue( g.Key, out c ) ) continue; int w = a.Strip ? 1 : 0; anAll[w]++; int nBits = 0; bool bOrd = false; var Mine = new HashSet<int>( a.T );
-					for( int r = 0; r < 3; r++ ) { var S = c.I[r].Zip( c.R[r], ( i, t ) => new { i, r = t } ).Where( z => Mine.Contains( z.i ) ).ToList(); if( S.Select( z => z.i ).SequenceEqual( g.Select( z => z.i ) ) ) { bOrd = true; if( S.Select( z => z.r ).SequenceEqual( g.Select( z => z.r ) ) ) nBits |= 1 << r; } }
-					if( nBits != 0 ) anOk[w]++; else if( bSay && w == 0 ) Console.WriteLine( "  {0} parent {1}: as compiled {2}; the cut gives {3}", a.Key, g.Key, string.Join( " ", g.Select( z => z.i + "." + z.r ) ), string.Join( " | ", Enumerable.Range( 0, 3 ).Select( r => string.Join( " ", c.I[r].Zip( c.R[r], ( i, t ) => Mine.Contains( i ) ? i + "." + t : "-" ) ) ) ) );
+					for( int r = 0; r < 3; r++ ) { if( c.I[r] == null ) continue; var S = c.I[r].Zip( c.R[r], ( i, t ) => new { i, r = t } ).Where( z => Mine.Contains( z.i ) ).ToList(); if( S.Select( z => z.i ).SequenceEqual( g.Select( z => z.i ) ) ) { bOrd = true; if( S.Select( z => z.r ).SequenceEqual( g.Select( z => z.r ) ) ) nBits |= 1 << r; } }
+					if( nBits != 0 ) anOk[w]++; else if( bSay && w == 0 ) Console.WriteLine( "  {0} parent {1}: as compiled {2}; the cut gives {3}", a.Key, g.Key, string.Join( " ", g.Select( z => z.i + "." + z.r ) ), string.Join( " | ", Enumerable.Range( 0, 3 ).Where( r => c.I[r] != null ).Select( r => string.Join( " ", c.I[r].Zip( c.R[r], ( i, t ) => Mine.Contains( i ) ? i + "." + t : "-" ) ) ) ) );
 					if( bOrd ) anOrder[w]++;
 					int nWas; Fit[g.Key] = (Fit.TryGetValue( g.Key, out nWas ) ? nWas : 7) & nBits;
 				}
@@ -1160,6 +1163,7 @@ namespace Unpasm {
 				if( a.T[k] >= 0 && Par.TryGetValue( a.T[k], out p ) && Cu.TryGetValue( p, out c ) ) {
 					u.Par = p; var All = new HashSet<string>();
 					for( int r = 0; r < 3; r++ ) {
+						if( c.I[r] == null ) continue;
 						var K = new List<int>(); var R = new List<int>(); for( int z = 0; z < c.I[r].Length; z++ ) { int q; if( Of.TryGetValue( c.I[r][z], out q ) ) { K.Add( q ); R.Add( c.R[r][z] ); } }
 						if( K.Zip( R, ( q, t ) => Ru.Fix[q] < 0 || Ru.Fix[q] == t ).All( b => b ) && All.Add( string.Join( ",", K ) + "/" + string.Join( ",", R ) ) ) { u.K.Add( K.ToArray() ); u.R.Add( R.ToArray() ); }
 					}

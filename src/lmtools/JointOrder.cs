@@ -18,7 +18,7 @@ using System.Linq;
 namespace Unpasm {
 	static class JointOrder {
 		// One of retail's charts, read from the lightmap coordinates: the triangles whose corners lie at one offset on the page...
-		class RChart { public List<int> Tris = new List<int>(); public int U, V, W, H, Rank = int.MaxValue; public bool Whole = true; }
+		class RChart { public List<int> Tris = new List<int>(); public int U, V, W, H, Rank = int.MaxValue; public bool Whole = true; public List<RChart> Under = new List<RChart>(); }		// (Under: those lower in its columns: begun after it they would lie buried)
 
 		// The place pasm's packing gives a box now (the lowest, of several the left-most); Top is each column's height...
 		static bool _Place( int[] Top, int W, int H, int w, int h, out int nAt, out int nLow ) {
@@ -365,7 +365,7 @@ namespace Unpasm {
 		class Page {
 			public int[] Top; public int W, H; public HashSet<RChart> Begun = new HashSet<RChart>();
 			public Page Copy() { return new Page { Top = (int[])Top.Clone(), W = W, H = H, Begun = new HashSet<RChart>( Begun ) }; }
-			public bool Fits( RChart c ) { int u, v; return _Place( Top, W, H, c.W, c.H, out u, out v ) && u == c.U && v == c.V; }
+			public bool Fits( RChart c ) { int u, v; foreach( RChart d in c.Under ) if( !Begun.Contains( d ) ) return false; return _Place( Top, W, H, c.W, c.H, out u, out v ) && u == c.U && v == c.V; }
 			public void Lay( RChart c ) { for( int k = 0; k < c.W; k++ ) Top[c.U + k] = Math.Max( Top[c.U + k], c.V + c.H ); Begun.Add( c ); }
 		}
 		class Tally { public int Forced, Moved, Mats, BackForced, Mixed; }
@@ -384,9 +384,11 @@ namespace Unpasm {
 		// One material of a volume: its lists' orders merged into one (see above).  Run again from the page it began with when a list or a wish changes...
 		class Mat {
 			public World x; public int Vol, Seg, Mtl, First, Tris; public bool Two, Say; public List<LJ> Mine; public Dictionary<int, RChart> Of; public Page Begin, End; public Tally Y;
+			public int[] Prio;		// (which of the triangles free to come next goes first: null, as the source has them)
 			public List<int> M; public int Forced, BackForced; public List<int> Hot = new List<int>();		// (Hot: the triangles about the charts out of place)
 			public HashSet<int> BadSeed;		// (triangles that would begin their chart with another set than retail's: pasm asks each neighbour's normal against the first's)
-			bool _Begins( int n, bool b, Page Now ) { return Now.Fits( _Chart( n, b ) ) && !BadSeed.Contains( First + n + (b ? Tris : 0) ); }
+			bool _Begins( int n, bool b, Page Now ) { int i = First + n + (b ? Tris : 0); HashSet<RChart> r; return Now.Fits( _Chart( n, b ) ) && !BadSeed.Contains( i ) && (!Req.TryGetValue( i, out r ) || r.All( c => Now.Begun.Contains( c ) )); }
+			public Dictionary<int, HashSet<RChart>> Req;		// (and those that would take a neighbour of another chart's along, unless that chart is begun before)
 			public List<Tuple<int, int>> Wish = new List<Tuple<int, int>>();		// (first before second: the edges' links ask for it)
 			List<List<int>> Chains = new List<List<int>>();
 			RChart _Chart( int n, bool b ) { RChart c; return Of.TryGetValue( First + n + (b ? Tris : 0), out c ) ? c : null; }
@@ -414,7 +416,7 @@ namespace Unpasm {
 						var Heads = new Dictionary<int, int>();
 						for( int c = 0; c < Chains.Count; c++ ) { while( anAt[c] < Chains[c].Count && abIn[Chains[c][anAt[c]]] ) anAt[c]++; if( anAt[c] < Chains[c].Count ) { int h; Heads.TryGetValue( Chains[c][anAt[c]], out h ); Heads[Chains[c][anAt[c]]] = h + 1; } }
 						List<int> nd;
-						var Free = Heads.Where( h => h.Value == InN[h.Key] && (!Need.TryGetValue( h.Key, out nd ) || nd.All( b => abIn[b] )) ).Select( h => h.Key ).OrderBy( n => n ).ToList();
+						var Free = Heads.Where( h => h.Value == InN[h.Key] && (!Need.TryGetValue( h.Key, out nd ) || nd.All( b => abIn[b] )) ).Select( h => h.Key ).OrderBy( n => Prio == null ? n : Prio[n] ).ToList();
 						if( Free.Count == 0 ) {
 							if( Before.Count > 0 ) { Before.Clear(); nRound = Math.Max( nRound, 398 ); bAgain = true; break; }
 							bWish = false;
@@ -426,9 +428,10 @@ namespace Unpasm {
 						if( nPick < 0 ) {
 							// (none begins a chart that fits: which would, of this material's)
 							if( s_bSay && ++s_nStuck % 200 == 0 ) Console.WriteLine( "      stuck {0} times: {1}.{2} at {3} of {4}, round {5}, {6} moves", s_nStuck, Vol, Mtl, Mt.Count, Tris, nRound, Y.Moved );
-							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] && _Chart( n, false ) != null && !BadSeed.Contains( First + n ) ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
+							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] && _Chart( n, false ) != null && !Now.Begun.Contains( _Chart( n, false ) ) && _Begins( n, false, Now ) ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
 							if( !Two && ++nMoves <= 4 * Tris && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
 							// (left: the chart laid as retail has it, its triangle out of place)
+							if( Say && nForced < 2 ) foreach( int n in Free ) { RChart c = _Chart( n, false ); int u, v; _Place( Now.Top, Now.W, Now.H, c.W, c.H, out u, out v ); Console.WriteLine( "      {0}: its chart {1},{2} {3}x{4} of {5}, the packing now gives {6},{7}; under it {8}", n, c.U, c.V, c.W, c.H, string.Join( " ", c.Tris.Take( 12 ).Select( i => x.T[i].Mtl + ":" + x.T[i].Index ) ), u, v, string.Join( " ", Enumerable.Range( c.U, c.W ).Select( z => Now.Top[z] ).Distinct() ) ); }
 							nForced++; HotNow.AddRange( Free ); foreach( var g in Fit ) HotNow.AddRange( g );
 							if( Say ) Console.WriteLine( "    {0}.{1} {2}: triangle {3} of {4}: next {5} begin charts that do not fit; {6}", Vol, Mtl, x.F.Segments[Seg].Materials[Mtl].Layers[0].Texnames[0], Mt.Count, Tris, string.Join( ",", Free ), Fit.Count == 0 ? "none of this material's does" : "wanted " + string.Join( " or ", Fit.Take( 4 ).Select( g => string.Join( ",", g.Take( 4 ) ) ) ) );
 							if( Fit.Count > 0 ) Now.Lay( Fit[0].Key ); else { nPick = Free[0]; Now.Lay( _Chart( nPick, false ) ); }
@@ -441,7 +444,7 @@ namespace Unpasm {
 						for( int k = 0; k < Tris; k++ ) {
 							RChart c = _Chart( Mt[k], true ); if( c == null || Now.Begun.Contains( c ) ) continue;
 							if( _Begins( Mt[k], true, Now ) ) { Now.Lay( c ); continue; }
-							var Fit = Mt.Skip( k + 1 ).Where( n => !BadSeed.Contains( First + n + Tris ) ).GroupBy( n => _Chart( n, true ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
+							var Fit = Mt.Skip( k + 1 ).Where( n => _Chart( n, true ) != null && !Now.Begun.Contains( _Chart( n, true ) ) && _Begins( n, true, Now ) ).GroupBy( n => _Chart( n, true ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
 							nBackForced++;
 							if( nBackForced == 1 && nForced == 0 && nRound < 397 ) foreach( var g in Fit ) foreach( int n in g ) {
 								var b = Tuple.Create( n, Mt[k] );
@@ -577,6 +580,27 @@ namespace Unpasm {
 					if( bBad ) Bad.Add( i );
 				}
 				return Bad.Count == c.Tris.Count ? new List<int>() : Bad;
+			}
+			// What must be begun before a triangle may begin its chart, with the links as they stand: the charts of the neighbours it would take along...
+			public void Needs( RChart c, int nVol, Dictionary<int, RChart> Of, HashSet<int> BadSeed, Dictionary<int, HashSet<RChart>> Req ) {
+				var T = x.T; var Now = new Dictionary<int, HashSet<RChart>>(); var Short = new List<int>();
+				foreach( int i in c.Tris ) {
+					float[] n0 = T[i].N; int nAxis = LightPack._Axis( n0 ); var Set = new HashSet<int> { i }; var Todo = new Stack<int>(); Todo.Push( i ); var R = new HashSet<RChart>(); bool bLone = false;
+					while( Todo.Count > 0 ) {
+						int k = Todo.Pop();
+						for( int e = 0; e < 3; e++ ) {
+							int j = E[k][e]; if( j < 0 || T[j].Unlit || T[j].Vol != nVol || Set.Contains( j ) ) continue;
+							float[] m = T[j].N; if( !(n0[0] * m[0] + n0[1] * m[1] + n0[2] * m[2] > 0.9f) || LightPack._Axis( m ) != nAxis ) continue;
+							RChart d; if( !Of.TryGetValue( j, out d ) ) { bLone = true; continue; }
+							if( d != c ) { R.Add( d ); continue; }
+							Set.Add( j ); Todo.Push( j );
+						}
+					}
+					if( Set.Count != c.Tris.Count || bLone ) Short.Add( i );
+					Now[i] = R;
+				}
+				if( Short.Count < c.Tris.Count ) foreach( int i in Short ) BadSeed.Add( i );
+				foreach( var kv in Now ) if( kv.Value.Count > 0 ) Req[kv.Key] = kv.Value; else Req.Remove( kv.Key );
 			}
 			// (lab: a triangle's sharers, each with its place, its retail chart and the edge it has in common, and the links as they stand)
 			public void Tell( int i, Dictionary<int, RChart> Of ) {
@@ -750,6 +774,29 @@ namespace Unpasm {
 
 		// The two-sided materials about what is out of place: one of them may be the other way round in retail's source (its fronts the source's
 		// backs).  Each is turned over for a try, its volume alone, and stays so where fewer charts are off...
+		// The lists say each its own order; how they lie among each other only the charts tell.  Other mixtures of a material's lists, drawn about
+		// what is not retail's, kept where no more is off...
+		static int _Mix( Mat m, Links Lk, int nVol, Dictionary<int, RChart> Of, int nMax, bool bSay ) {
+			var Bad = new List<int>(); int nOff = Lk.Off( nVol, Of, Bad ), nOff0 = nOff, nTried = 0; var Rng = new Random( m.First * 17 + m.Tris );
+			if( m.Mine.Count < 2 && !m.Two ) return nOff;
+			Func<List<int>> Heat = () => Bad.Distinct().SelectMany( i => Lk.To[i].Concat( new[] { i } ) ).Distinct().Where( i => i >= m.First && i < m.First + m.Tris * (m.Two ? 2 : 1) ).Select( i => (i - m.First) % m.Tris ).Distinct().ToList();
+			var Hot = Heat(); int[] Prio = Enumerable.Range( 0, m.Tris ).Select( n => n * 1000 ).ToArray();
+			for( ; nTried < nMax && nOff > 0 && Hot.Count > 0; nTried++ ) {
+				int[] P2 = (int[])Prio.Clone(); int nCh = 1 + Rng.Next( 4 );
+				for( int k = 0; k < nCh; k++ ) { int n = Rng.Next( 5 ) > 0 ? Hot[Rng.Next( Hot.Count )] : Rng.Next( m.Tris ); P2[n] = Rng.Next( 4 ) == 0 ? -1 - Rng.Next( 1000 ) : Rng.Next( m.Tris * 1000 ); }
+				var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList(); var KeepM = m.M; int nF = m.Forced, nB = m.BackForced, nMv = m.Y.Moved; Page KeepE = m.End; var KeepH = m.Hot; int[] KeepP = m.Prio;
+				m.Prio = P2;
+				if( m.Run() && m.Forced + m.BackForced <= nF + nB ) {
+					Lk.Put( m ); var B2 = new List<int>(); int nNow = Lk.Off( nVol, Of, B2 );
+					if( nNow <= nOff ) { Prio = P2; if( nNow < nOff ) { nOff = nNow; } Bad = B2; Hot = Heat(); continue; }
+				}
+				m.Prio = KeepP; for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; } m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.Y.Moved = nMv; m.End = KeepE; m.Hot = KeepH; Lk.Put( m );
+			}
+			if( bSay ) Console.WriteLine( "    mixtures {0}.{1} {2}: triangles not in retail's {3} -> {4} ({5} tried)", nVol, m.Mtl, m.x.F.Segments[m.Seg].Materials[m.Mtl].Layers[0].Texnames[0], nOff0, nOff, nTried );
+			return nOff;
+		}
+
+		static HashSet<int> s_NoNeeds = new HashSet<int>();
 		static void _MergeAll( Func<World> Open, XbWorld w, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay, string sFlips ) {
 			var Flips = new List<string>(); var Best = new Dictionary<int, int>(); var Try = new Dictionary<int, List<string>>();
 			Func<List<string>, World> With = L => { World y = Open(); if( L.Count == 0 ) return y; foreach( string k in L ) KindOrder.Flip( y.F, w, k ); return _Open( y ); };
@@ -764,6 +811,14 @@ namespace Unpasm {
 					Console.WriteLine( "  {0} turned over: {1} -> {2}", sKey, nNow, B2[nVol] );
 					if( B2[nVol] < nNow ) { Flips = L; nNow = B2[nVol]; }
 				}
+			}
+			// (and a volume done without asking what must be begun before what, which can lead the merge astray)
+			foreach( int nVol in Best.Keys.Where( v => Best[v] > 0 ).OrderBy( v => v ).ToList() ) {
+				var B2 = new Dictionary<int, int>(); var T2 = new Dictionary<int, List<string>>(); var B3 = new Dictionary<int, int>();
+				Console.SetOut( TextWriter.Null );
+				try { _Merge( With( Flips ), sStore, null, nVol, sWorld, false, B3, T2 ); s_NoNeeds.Add( nVol ); _Merge( With( Flips ), sStore, null, nVol, sWorld, false, B2, T2 ); } finally { Console.SetOut( Con ); }
+				Console.WriteLine( "  volume {0} without the needs: {1} -> {2}", nVol, B3[nVol], B2[nVol] );
+				if( B2[nVol] >= B3[nVol] ) s_NoNeeds.Remove( nVol );
 			}
 			if( Flips.Count > 0 ) Console.WriteLine( "{0}: turned over: {1}", sWorld, string.Join( " ", Flips ) );
 			File.WriteAllLines( sFlips, Flips.Select( k => "#! listflip " + k ) );
@@ -789,22 +844,24 @@ namespace Unpasm {
 				// (a chart larger than its page is squeezed by pasm, and its offset not read: the volume's lists put right, its charts not asked)
 				bool bRead = W > 0 && C.All( c => c.Whole );
 				if( !bRead ) { Console.WriteLine( "{0} vol {1:00}: retail's charts not read ({2} of {3} off the grid)", sWorld, nVol, C.Count( c => !c.Whole ), C.Count ); C.Clear(); W = Math.Max( W, 16 ); H = Math.Max( H, 16 ); }
+				foreach( RChart c in C ) foreach( RChart d in C ) if( d.V < c.V && d.U < c.U + c.W && c.U < d.U + d.W ) c.Under.Add( d );
 				var Of = new Dictionary<int, RChart>(); foreach( RChart c in C ) foreach( int i in c.Tris ) Of[i] = c;
 				Page Pg = new Page { Top = new int[W], W = W, H = H }; Tally Y = new Tally(); var Lists = All.Where( a => a.Vol == nVol ).ToList();
 				var Firsts = new List<int>(); for( int i = 0; i < x.T.Count; i++ ) if( x.T[i].Vol == nVol && x.T[i].Index == 0 && !x.T[i].Back ) Firsts.Add( i );
 				foreach( LJ a in Lists ) { int nLast = -1; foreach( int k in a.K ) { int nAt = Firsts.FindLastIndex( q => q <= a.T[k] ); if( nAt < nLast ) { Y.Mixed++; break; } nLast = nAt; } }
-				var Ms = new List<Mat>(); var BadSeed = new HashSet<int>(); foreach( RChart c in C ) foreach( int i in Lk.BadSeeds( c, nVol, Of, false ) ) BadSeed.Add( i );
+				var Ms = new List<Mat>(); var BadSeed = new HashSet<int>(); var Req = new Dictionary<int, HashSet<RChart>>(); foreach( RChart c in C ) foreach( int i in Lk.BadSeeds( c, nVol, Of, false ) ) BadSeed.Add( i );
 				foreach( int i in Firsts ) {
 					ApeMaterial am = x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]; int nTris = (int)am.NumIndices / 3; bool bTwo = am.Layers[0].TwoSided != 0;
-					Mat m = new Mat { x = x, Vol = nVol, Seg = x.T[i].Seg, Mtl = x.T[i].Mtl, First = i, Tris = nTris, Two = bTwo, Say = bSay, Of = Of, BadSeed = BadSeed, Begin = Pg, Y = Y, Mine = Lists.Where( a => a.T.Any( t => t >= i && t < i + nTris * (bTwo ? 2 : 1) ) ).ToList() };
+					Mat m = new Mat { x = x, Vol = nVol, Seg = x.T[i].Seg, Mtl = x.T[i].Mtl, First = i, Tris = nTris, Two = bTwo, Say = bSay, Of = Of, BadSeed = BadSeed, Req = Req, Begin = Pg, Y = Y, Mine = Lists.Where( a => a.T.Any( t => t >= i && t < i + nTris * (bTwo ? 2 : 1) ) ).ToList() };
 					var Wt = System.Diagnostics.Stopwatch.StartNew(); long nT0 = s_nTries; int nMv0 = Y.Moved; m.Run(); if( bSay && Wt.ElapsedMilliseconds > 500 ) Console.WriteLine( "    {0}.{1} {2}: {3} triangles, {4:0.0} s, {5} orders asked, {6} moves, {7} forced", nVol, m.Mtl, am.Layers[0].Texnames[0], nTris, Wt.Elapsed.TotalSeconds, s_nTries - nT0, Y.Moved - nMv0, m.Forced ); m.Say = false; Pg = m.End; Ms.Add( m );
 				}
 				int nSteps = 0, nOff0; foreach( Mat m in Ms ) Lk.Put( m ); nOff0 = Lk.Off( nVol, Of, null );
 				if( !bRead ) nOff0 = 0;
 				// (the charts still not retail's: those of their triangles that the links as they stand would not make them from)
-				if( bRead && nOff0 > 0 ) {
+				for( int nPass = 0, nLast = int.MaxValue; bRead && nPass < 6 && !s_NoNeeds.Contains( nVol ); nPass++ ) {
+					int nHere = Lk.Off( nVol, Of, null ); if( nHere == 0 || nHere >= nLast ) break; nLast = nHere;
 					var Bd = new List<int>(); Lk.Off( nVol, Of, Bd ); var Again = new HashSet<Mat>();
-					foreach( RChart c in Bd.Where( i => Of.ContainsKey( i ) ).Select( i => Of[i] ).Distinct().ToList() ) foreach( int i in Lk.BadSeeds( c, nVol, Of, true ) ) if( BadSeed.Add( i ) ) foreach( Mat m in Ms ) if( i >= m.First && i < m.First + m.Tris * (m.Two ? 2 : 1) ) Again.Add( m );
+					foreach( RChart c in Bd.Where( i => Of.ContainsKey( i ) ).Select( i => Of[i] ).Distinct().ToList() ) { Lk.Needs( c, nVol, Of, BadSeed, Req ); foreach( int i in c.Tris ) foreach( Mat m in Ms ) if( i >= m.First && i < m.First + m.Tris * (m.Two ? 2 : 1) ) Again.Add( m ); }
 					foreach( Mat m in Ms ) if( Again.Contains( m ) ) {
 						var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList(); var KeepM = m.M; int nF = m.Forced, nB = m.BackForced; Page KeepE = m.End; int nWas = Lk.Off( nVol, Of, null );
 						m.Run(); Lk.Put( m );
@@ -816,7 +873,7 @@ namespace Unpasm {
 					foreach( Mat m in Ms.Where( m => m.Forced > 0 ).ToList() ) nOff = _Walk( m, Lk, nVol, Of, s_nWalk, bSay );
 					if( nOff > 0 ) {
 						var Bd = new List<int>(); Lk.Off( nVol, Of, Bd );
-						foreach( Mat m in Ms.Where( m => Bd.Any( i => i >= m.First && i < m.First + m.Tris ) ).ToList() ) { if( nOff == 0 ) break; int z = _Walk( m, Lk, nVol, Of, s_nWalk, bSay ); nOff = Lk.Off( nVol, Of, null ); }
+						foreach( Mat m in Ms.Where( m => Bd.Any( i => i >= m.First && i < m.First + m.Tris * (m.Two ? 2 : 1) ) ).ToList() ) { if( nOff == 0 ) break; nOff = _Mix( m, Lk, nVol, Of, s_nWalk / 2, bSay ); if( nOff == 0 ) break; int z = _Walk( m, Lk, nVol, Of, s_nWalk, bSay ); nOff = Lk.Off( nVol, Of, null ); }
 					}
 				}
 				if( bSay && nOff > 0 ) { var Bd = new List<int>(); Lk.Off( nVol, Of, Bd ); Console.WriteLine( "      left:" ); foreach( int i in Bd.Distinct().Take( 24 ) ) Lk.Tell( i, Of ); }

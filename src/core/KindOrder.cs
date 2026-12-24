@@ -672,9 +672,19 @@ namespace Unpasm {
 			}
 			return true;
 		}
+		// A two-sided material turned over: pasm's back of the new front is the old front (corners v1, v0, v2, the normals the other way)...
+		public static bool Flip( ApeFile f, XbWorld w, string sKey ) {
+			var Ms = Lists( f, w ).Where( l => _ListKey( l ).StartsWith( sKey + "." ) ).SelectMany( l => l.FromM ).Distinct().Where( a => a.M.Layers[0].TwoSided != 0 ).ToList();
+			foreach( Mat a in Ms ) for( int n = 0; n + 2 < a.M.NumIndices; n += 3 ) {
+				int nAt = (int)a.M.FirstIndex + n; uint[] v = { a.Sg.Indices[nAt + 1], a.Sg.Indices[nAt], a.Sg.Indices[nAt + 2] };
+				for( int c = 0; c < 3; c++ ) { BinWriter W = new BinWriter(); a.Sg.Verts[(int)v[c]].Write( W ); ApeVert x = ApeVert.Read( new ApeReader( W.ToArray() ) ); x.Norm = new Vec3( -x.Norm.X, -x.Norm.Y, -x.Norm.Z ); a.Sg.Verts.Add( x ); a.Sg.Indices[nAt + c] = (uint)(a.Sg.Verts.Count - 1); }
+			}
+			return Ms.Count > 0;
+		}
 		public static string PutLists( ApeFile f, XbWorld w, List<string> Lines ) {
-			var Want = new Dictionary<string, List<string>>(); var Mix = new Dictionary<string, List<string>>();
+			var Want = new Dictionary<string, List<string>>(); var Mix = new Dictionary<string, List<string>>(); var Flips = new List<string>();
 			foreach( string s in Lines ) {
+				if( s.StartsWith( "flip " ) ) { Flips.Add( s.Substring( 5 ).Trim() ); continue; }
 				if( s.StartsWith( "mix " ) ) { string[] b = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> g; if( !Mix.TryGetValue( b[1], out g ) ) Mix[b[1]] = g = new List<string>(); g.AddRange( b.Skip( 2 ) ); continue; }
 				string[] a = s.Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ); List<string> h;
 				if( a.Length < 2 ) continue;
@@ -682,6 +692,7 @@ namespace Unpasm {
 				h.AddRange( a.Skip( 1 ) );
 			}
 			int nAsked = Want.Count, nPut = 0, nDraw = 0; var Bad = new List<string>();
+			foreach( string s in Flips ) Flip( f, w, s );
 			List<ListIn> All = Lists( f, w );
 			foreach( ListIn L in All ) {
 				string sKey = _ListKey( L ); List<string> h;

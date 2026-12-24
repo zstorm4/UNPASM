@@ -32,13 +32,14 @@ namespace Unpasm {
 		}
 
 		class World {
-			public ApeFile F; public XbWorld W; public List<KindOrder.ListIn> Lists; public List<LightPack.Tri> T; public double Lumel; public Mst M;
+			public ApeFile F; public XbWorld W; public List<KindOrder.ListIn> Lists; public List<LightPack.Tri> T; public double Lumel; public Mst M; public string Aid;
 			public Dictionary<Tuple<int, int, int, bool>, Tuple<KindOrder.ListIn, int>> Of = new Dictionary<Tuple<int, int, int, bool>, Tuple<KindOrder.ListIn, int>>();
 			public Dictionary<string, XbTex> Tex = new Dictionary<string, XbTex>( StringComparer.OrdinalIgnoreCase );
 		}
 
+		static World _Open( World y ) { return _Open( y.F, y.Aid, y.M, y.W ); }
 		static World _Open( ApeFile f, string sAid, Mst M, XbWorld w ) {
-			World x = new World { F = f, W = w, M = M, Lists = KindOrder.Lists( f, w ), T = LightPack.Triangles( f ) };
+			World x = new World { F = f, W = w, M = M, Aid = sAid, Lists = KindOrder.Lists( f, w ), T = LightPack.Triangles( f ) };
 			double fMB; if( !LightPack._Budget( sAid, out fMB ) ) return null;
 			x.Lumel = LightPack.SampleSize( x.T, fMB );
 			foreach( var L in x.Lists ) for( int k = 0; k < L.In.Count; k++ ) x.Of[Tuple.Create( f.Segments.IndexOf( L.FromM[k].Sg ), L.FromM[k].Idx, L.From[k], L.Back[k] )] = Tuple.Create( L, k );
@@ -376,6 +377,8 @@ namespace Unpasm {
 		class Mat {
 			public World x; public int Vol, Seg, Mtl, First, Tris; public bool Two, Say; public List<LJ> Mine; public Dictionary<int, RChart> Of; public Page Begin, End; public Tally Y;
 			public List<int> M; public int Forced, BackForced; public List<int> Hot = new List<int>();		// (Hot: the triangles about the charts out of place)
+			public HashSet<int> BadSeed;		// (triangles that would begin their chart with another set than retail's: pasm asks each neighbour's normal against the first's)
+			bool _Begins( int n, bool b, Page Now ) { return Now.Fits( _Chart( n, b ) ) && !BadSeed.Contains( First + n + (b ? Tris : 0) ); }
 			public List<Tuple<int, int>> Wish = new List<Tuple<int, int>>();		// (first before second: the edges' links ask for it)
 			List<List<int>> Chains = new List<List<int>>();
 			RChart _Chart( int n, bool b ) { RChart c; return Of.TryGetValue( First + n + (b ? Tris : 0), out c ) ? c : null; }
@@ -411,11 +414,11 @@ namespace Unpasm {
 						}
 						int nPick = -1;
 						foreach( int n in Free ) { RChart c = _Chart( n, false ); if( c == null || Now.Begun.Contains( c ) ) { nPick = n; break; } }
-						if( nPick < 0 ) foreach( int n in Free ) if( Now.Fits( _Chart( n, false ) ) ) { nPick = n; Now.Lay( _Chart( n, false ) ); break; }
+						if( nPick < 0 ) foreach( int n in Free ) if( _Begins( n, false, Now ) ) { nPick = n; Now.Lay( _Chart( n, false ) ); break; }
 						if( nPick < 0 ) {
 							// (none begins a chart that fits: which would, of this material's)
 							if( s_bSay && ++s_nStuck % 200 == 0 ) Console.WriteLine( "      stuck {0} times: {1}.{2} at {3} of {4}, round {5}, {6} moves", s_nStuck, Vol, Mtl, Mt.Count, Tris, nRound, Y.Moved );
-							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
+							var Fit = Enumerable.Range( 0, Tris ).Where( n => !abIn[n] && _Chart( n, false ) != null && !BadSeed.Contains( First + n ) ).GroupBy( n => _Chart( n, false ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
 							if( !Two && ++nMoves <= 4 * Tris && _MoveUp( Fit, Now, abIn, Need ) ) { Y.Moved++; _Make(); InN = new int[Tris]; foreach( var Ch in Chains ) foreach( int n in Ch ) InN[n]++; anAt = new int[Chains.Count]; continue; }
 							// (left: the chart laid as retail has it, its triangle out of place)
 							nForced++; HotNow.AddRange( Free ); foreach( var g in Fit ) HotNow.AddRange( g );
@@ -429,8 +432,8 @@ namespace Unpasm {
 					if( Two ) {
 						for( int k = 0; k < Tris; k++ ) {
 							RChart c = _Chart( Mt[k], true ); if( c == null || Now.Begun.Contains( c ) ) continue;
-							if( Now.Fits( c ) ) { Now.Lay( c ); continue; }
-							var Fit = Mt.Skip( k + 1 ).GroupBy( n => _Chart( n, true ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
+							if( _Begins( Mt[k], true, Now ) ) { Now.Lay( c ); continue; }
+							var Fit = Mt.Skip( k + 1 ).Where( n => !BadSeed.Contains( First + n + Tris ) ).GroupBy( n => _Chart( n, true ) ).Where( g => g.Key != null && !Now.Begun.Contains( g.Key ) && Now.Fits( g.Key ) ).ToList();
 							nBackForced++;
 							if( nBackForced == 1 && nForced == 0 && nRound < 397 ) foreach( var g in Fit ) foreach( int n in g ) {
 								var b = Tuple.Create( n, Mt[k] );
@@ -549,6 +552,23 @@ namespace Unpasm {
 				for( int r = 0; r < 3; r++ ) foreach( int i in S.ToList() ) foreach( int j in To[i] ) if( m_Mark[j] == 0 ) { m_Mark[j] = 1; S.Add( j ); }
 				// (whole materials change places only among themselves: the places marked are those of the volume's materials and the others' own)
 				m_Places = S.Select( i => Pos[i] ).OrderBy( p => p ).ToList();
+			}
+			// The triangles of a chart that would not begin it as retail has it: with the links as they stand (bLinks), or by the normals alone...
+			public IEnumerable<int> BadSeeds( RChart c, int nVol, Dictionary<int, RChart> Of, bool bLinks ) {
+				var T = x.T; var Bad = new List<int>(); var FirstAt = new Dictionary<RChart, int>();
+				Func<RChart, int> At = d => { int n; if( !FirstAt.TryGetValue( d, out n ) ) FirstAt[d] = n = d.Tris.Min( i => Pos[i] ); return n; };
+				foreach( int i in c.Tris ) {
+					float[] n0 = T[i].N; int nAxis = LightPack._Axis( n0 );
+					Func<int, bool> Near = j => { float[] m = T[j].N; return n0[0] * m[0] + n0[1] * m[1] + n0[2] * m[2] > 0.9f && LightPack._Axis( m ) == nAxis; };
+					bool bBad = c.Tris.Any( j => j != i && !Near( j ) );
+					if( !bBad && bLinks ) {
+						var Set = new HashSet<int> { i }; var Todo = new Stack<int>(); Todo.Push( i );
+						while( Todo.Count > 0 && !bBad ) { int k = Todo.Pop(); for( int e = 0; e < 3; e++ ) { int j = E[k][e]; RChart d; if( j < 0 || T[j].Unlit || T[j].Vol != nVol || Set.Contains( j ) || !Near( j ) ) continue; if( !Of.TryGetValue( j, out d ) || d != c ) { if( d != null && At( d ) < At( c ) ) continue; bBad = true; break; } Set.Add( j ); Todo.Push( j ); } }
+						if( Set.Count != c.Tris.Count ) bBad = true;
+					}
+					if( bBad ) Bad.Add( i );
+				}
+				return Bad.Count == c.Tris.Count ? new List<int>() : Bad;
 			}
 			// (lab: a triangle's sharers, each with its place, its retail chart and the edge it has in common, and the links as they stand)
 			public void Tell( int i, Dictionary<int, RChart> Of ) {
@@ -720,7 +740,28 @@ namespace Unpasm {
 			return nOff;
 		}
 
-		static void _Merge( World x, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay ) {
+		// The two-sided materials about what is out of place: one of them may be the other way round in retail's source (its fronts the source's
+		// backs).  Each is turned over for a try, its volume alone, and stays so where fewer charts are off...
+		static void _MergeAll( Func<World> Open, XbWorld w, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay, string sFlips ) {
+			var Flips = new List<string>(); var Best = new Dictionary<int, int>(); var Try = new Dictionary<int, List<string>>();
+			Func<List<string>, World> With = L => { World y = Open(); if( L.Count == 0 ) return y; foreach( string k in L ) KindOrder.Flip( y.F, w, k ); return _Open( y ); };
+			var Con = Console.Out;
+			_Merge( Open(), sStore, null, nOnlyVol, sWorld, bSay, Best, Try );
+			foreach( int nVol in Best.Keys.Where( v => Best[v] > 0 && Try[v].Count > 0 ).OrderBy( v => v ).ToList() ) {
+				int nNow = Best[nVol];
+				foreach( string sKey in Try[nVol].Distinct().ToList() ) {
+					if( nNow == 0 ) break;
+					var L = Flips.Concat( new[] { sKey } ).ToList(); var B2 = new Dictionary<int, int>(); var T2 = new Dictionary<int, List<string>>();
+					Console.SetOut( TextWriter.Null ); try { _Merge( With( L ), sStore, null, nVol, sWorld, false, B2, T2 ); } finally { Console.SetOut( Con ); }
+					Console.WriteLine( "  {0} turned over: {1} -> {2}", sKey, nNow, B2[nVol] );
+					if( B2[nVol] < nNow ) { Flips = L; nNow = B2[nVol]; }
+				}
+			}
+			if( Flips.Count > 0 ) Console.WriteLine( "{0}: turned over: {1}", sWorld, string.Join( " ", Flips ) );
+			File.WriteAllLines( sFlips, Flips.Select( k => "#! listflip " + k ) );
+			_Merge( With( Flips ), sStore, sOut, nOnlyVol, sWorld, bSay, new Dictionary<int, int>(), new Dictionary<int, List<string>>() );
+		}
+		static void _Merge( World x, string sStore, string sOut, int nOnlyVol, string sWorld, bool bSay, Dictionary<int, int> Score, Dictionary<int, List<string>> Try ) {
 			var Have = _ReadStore( sStore ); int nPut = 0, nBadLine = 0;
 			List<LJ> All = _Work( x );
 			foreach( LJ a in All ) {
@@ -744,14 +785,24 @@ namespace Unpasm {
 				Page Pg = new Page { Top = new int[W], W = W, H = H }; Tally Y = new Tally(); var Lists = All.Where( a => a.Vol == nVol ).ToList();
 				var Firsts = new List<int>(); for( int i = 0; i < x.T.Count; i++ ) if( x.T[i].Vol == nVol && x.T[i].Index == 0 && !x.T[i].Back ) Firsts.Add( i );
 				foreach( LJ a in Lists ) { int nLast = -1; foreach( int k in a.K ) { int nAt = Firsts.FindLastIndex( q => q <= a.T[k] ); if( nAt < nLast ) { Y.Mixed++; break; } nLast = nAt; } }
-				var Ms = new List<Mat>();
+				var Ms = new List<Mat>(); var BadSeed = new HashSet<int>(); foreach( RChart c in C ) foreach( int i in Lk.BadSeeds( c, nVol, Of, false ) ) BadSeed.Add( i );
 				foreach( int i in Firsts ) {
 					ApeMaterial am = x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]; int nTris = (int)am.NumIndices / 3; bool bTwo = am.Layers[0].TwoSided != 0;
-					Mat m = new Mat { x = x, Vol = nVol, Seg = x.T[i].Seg, Mtl = x.T[i].Mtl, First = i, Tris = nTris, Two = bTwo, Say = bSay, Of = Of, Begin = Pg, Y = Y, Mine = Lists.Where( a => a.T.Any( t => t >= i && t < i + nTris * (bTwo ? 2 : 1) ) ).ToList() };
+					Mat m = new Mat { x = x, Vol = nVol, Seg = x.T[i].Seg, Mtl = x.T[i].Mtl, First = i, Tris = nTris, Two = bTwo, Say = bSay, Of = Of, BadSeed = BadSeed, Begin = Pg, Y = Y, Mine = Lists.Where( a => a.T.Any( t => t >= i && t < i + nTris * (bTwo ? 2 : 1) ) ).ToList() };
 					var Wt = System.Diagnostics.Stopwatch.StartNew(); long nT0 = s_nTries; int nMv0 = Y.Moved; m.Run(); if( bSay && Wt.ElapsedMilliseconds > 500 ) Console.WriteLine( "    {0}.{1} {2}: {3} triangles, {4:0.0} s, {5} orders asked, {6} moves, {7} forced", nVol, m.Mtl, am.Layers[0].Texnames[0], nTris, Wt.Elapsed.TotalSeconds, s_nTries - nT0, Y.Moved - nMv0, m.Forced ); m.Say = false; Pg = m.End; Ms.Add( m );
 				}
 				int nSteps = 0, nOff0; foreach( Mat m in Ms ) Lk.Put( m ); nOff0 = Lk.Off( nVol, Of, null );
 				if( !bRead ) nOff0 = 0;
+				// (the charts still not retail's: those of their triangles that the links as they stand would not make them from)
+				if( bRead && nOff0 > 0 ) {
+					var Bd = new List<int>(); Lk.Off( nVol, Of, Bd ); var Again = new HashSet<Mat>();
+					foreach( RChart c in Bd.Where( i => Of.ContainsKey( i ) ).Select( i => Of[i] ).Distinct().ToList() ) foreach( int i in Lk.BadSeeds( c, nVol, Of, true ) ) if( BadSeed.Add( i ) ) foreach( Mat m in Ms ) if( i >= m.First && i < m.First + m.Tris * (m.Two ? 2 : 1) ) Again.Add( m );
+					foreach( Mat m in Ms ) if( Again.Contains( m ) ) {
+						var Keep = m.Mine.Select( l => Tuple.Create( l.P, l.K ) ).ToList(); var KeepM = m.M; int nF = m.Forced, nB = m.BackForced; Page KeepE = m.End; int nWas = Lk.Off( nVol, Of, null );
+						m.Run(); Lk.Put( m );
+						if( m.Forced + m.BackForced > nF + nB || Lk.Off( nVol, Of, null ) > nWas ) { for( int k = 0; k < Keep.Count; k++ ) { m.Mine[k].P = Keep[k].Item1; m.Mine[k].K = Keep[k].Item2; } m.M = KeepM; m.Forced = nF; m.BackForced = nB; m.End = KeepE; Lk.Put( m ); }
+					}
+				}
 				int nOff = !bRead ? 0 : _Link( x, nVol, Ms, Lk, Of, bSay, ref nSteps );
 				if( s_nWalk > 0 ) {
 					foreach( Mat m in Ms.Where( m => m.Forced > 0 ).ToList() ) nOff = _Walk( m, Lk, nVol, Of, s_nWalk, bSay );
@@ -761,12 +812,15 @@ namespace Unpasm {
 					}
 				}
 				if( bSay && nOff > 0 ) { var Bd = new List<int>(); Lk.Off( nVol, Of, Bd ); Console.WriteLine( "      left:" ); foreach( int i in Bd.Distinct().Take( 24 ) ) Lk.Tell( i, Of ); }
+				var Off2 = new List<int>(); if( bRead ) Lk.Off( nVol, Of, Off2 );
+				Score[nVol] = nOff + 1000 * Ms.Sum( m => m.Forced + m.BackForced );
+				Try[nVol] = Ms.Where( m => m.Two && (m.Forced + m.BackForced > 0 || Off2.Any( i => i >= m.First && i < m.First + 2 * m.Tris )) ).Select( m => m.Mine.Count == 0 ? null : m.Mine[0].Key.Substring( 0, m.Mine[0].Key.LastIndexOf( '.' ) ) ).Where( k => k != null ).ToList();
 				foreach( Mat m in Ms ) { m.Write(); Y.Mats++; Y.Forced += m.Forced; Y.BackForced += m.BackForced; }
 				if( bSay ) Lk.Check( nVol, x.F );
 				if( nOff0 > 0 ) Console.WriteLine( "    triangles in charts not retail's: {0} -> {1} ({2} tried)", nOff0, nOff, nSteps );
 				Console.WriteLine( "{0} vol {1:00}: {2} charts, {3} materials: {4} charts out of place ({5} by backs), {6} moves inside lists, {7} lists over two materials out of order", sWorld, nVol, C.Count, Y.Mats, Y.Forced + Y.BackForced, Y.BackForced, Y.Moved, Y.Mixed );
 			}
-			File.WriteAllBytes( Path.Combine( sOut, sWorld + ".wld" ), x.F.Write() );
+			if( sOut != null ) File.WriteAllBytes( Path.Combine( sOut, sWorld + ".wld" ), x.F.Write() );
 		}
 
 		// The lines that give a base source (no "#! order" lines, "#! kinds direct") the order of a target one: a "#! listorder" for each list and
@@ -824,7 +878,7 @@ namespace Unpasm {
 				}
 				if( Opt( "-merge" ) > 0 ) {
 					string sOut = asArgs[Opt( "-out" ) + 1]; Directory.CreateDirectory( sOut );
-					_Merge( x, asArgs[Opt( "-merge" ) + 1], sOut, Opt( "-vol" ) > 0 ? int.Parse( asArgs[Opt( "-vol" ) + 1] ) : -1, sWorld, bAll );
+					_MergeAll( () => _Open( ApeFile.Read( File.ReadAllBytes( sFile ) ), Path.ChangeExtension( sFile, ".aid" ), M, w ), w, asArgs[Opt( "-merge" ) + 1], sOut, Opt( "-vol" ) > 0 ? int.Parse( asArgs[Opt( "-vol" ) + 1] ) : -1, sWorld, bAll, Path.Combine( sOut, sWorld + ".flips" ) );
 					File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( sOut, sWorld + ".aid" ), true );
 					return 0;
 				}

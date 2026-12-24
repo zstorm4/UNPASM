@@ -89,7 +89,17 @@ namespace Unpasm {
 			public KindOrder.ListIn L; public string Key; public int Vol; public bool Strip, Right, Solved, Mended; public List<int[]> P; public List<int> K, T;
 			// (the parents' pieces in this list, by L.In; how many parents have theirs apart in an order)
 			public List<int[]> Kin; int[] m_At; public int[] KinOf;
-			public int Apart( List<int> Ks ) {
+			public List<Unit> Alts;		// (the cut triangles' pieces as the clipper files them, where it is known: then an order is held to that, corners and all)
+			public int Apart( List<int> Ks, List<int[]> Ps = null ) {
+				if( Alts != null ) {
+					if( Alts.Count == 0 ) return 0; if( m_At == null ) m_At = new int[L.In.Count]; for( int q = 0; q < Ks.Count; q++ ) m_At[Ks[q]] = q; int nNot = 0;
+					foreach( Unit u in Alts ) {
+						bool b = false;
+						for( int c = 0; c < u.K.Count && !b; c++ ) { b = true; int nAt = m_At[u.K[c][0]]; for( int z = 0; z < u.K[c].Length && b; z++ ) { int k = u.K[c][z]; if( m_At[k] != nAt + z || (Ps != null && Ps[nAt + z][0] != L.In[k][u.R[c][z]]) ) b = false; } }
+						if( !b ) nNot++;
+					}
+					return nNot;
+				}
 				if( Kin == null || Kin.Count == 0 ) return 0;
 				if( m_At == null ) m_At = new int[L.In.Count];
 				for( int p = 0; p < Ks.Count; p++ ) m_At[Ks[p]] = p;
@@ -199,7 +209,7 @@ namespace Unpasm {
 			}
 			return Out;
 		}
-		static string s_sParents; static long s_nTie;
+		static string s_sParents; static long s_nTie; static bool s_bKin = false;
 		// Each list's parents given to it by its own triangles, and a list that has a parent's pieces apart mended: they are brought together while the
 		// list stays as retail has it, first a parent at a time, then by a walk...
 		static void _Kin( List<LJ> All, string sFile, long nMax, bool bSay, ref int nWas, ref int nIs ) {
@@ -325,7 +335,7 @@ namespace Unpasm {
 		}
 		static Dictionary<string, string> _ReadStore( string sFile ) {
 			var Out = new Dictionary<string, string>();
-			if( File.Exists( sFile ) ) foreach( string l in File.ReadAllLines( sFile ) ) { if( !l.StartsWith( "#! listorder " ) ) continue; string[] a = l.Split( new[] { ' ' }, 4 ); string s; Out.TryGetValue( a[2], out s ); Out[a[2]] = s == null ? a[3] : s + " " + a[3]; }
+			if( File.Exists( sFile ) ) foreach( string l in File.ReadAllLines( sFile ) ) { if( !l.StartsWith( "#! listorder " ) ) continue; string[] a = l.Split( new[] { ' ' }, 4 ); string s; Out.TryGetValue( a[2], out s ); Out[a[2]] = a[3]; }
 			return Out;
 		}
 
@@ -498,7 +508,7 @@ namespace Unpasm {
 			var P = PNew.Select( p => (int[])a.P[p].Clone() ).ToList(); var K = PNew.Select( p => a.K[p] ).ToList();
 			if( nTurnAt >= 0 && nTurn > 0 ) { int[] t = P[nTurnAt]; P[nTurnAt] = new[] { t[nTurn], t[(nTurn + 1) % 3], t[(nTurn + 2) % 3] }; }
 			if( !a.Strip && a.Right ) return false;
-			if( a.Kin != null && a.Apart( K ) > a.Apart( a.K ) ) return false;
+			if( (a.Kin != null || a.Alts != null) && a.Apart( K, P ) > a.Apart( a.K, a.P ) ) return false;
 			if( a.Right && _Wrong( a, P, true ) != 0 ) return false;
 			a.P = P; a.K = K; return true;
 		}
@@ -1022,8 +1032,8 @@ namespace Unpasm {
 					}
 					int[] R = new int[N]; for( int z = 0; z < N; z++ ) R[a.K[z]] = Math.Max( 0, Array.IndexOf( a.L.In[a.K[z]], a.P[z][0] ) );
 					if( a.Right && !Ru.Valid( O.ToArray(), R ) ) continue;
-					if( a.Apart( O ) > a.Apart( a.K ) ) continue;
 					var Pn = O.Select( k => { int[] t = a.L.In[k]; return new[] { t[R[k]], t[(R[k] + 1) % 3], t[(R[k] + 2) % 3] }; } ).ToList();
+					if( a.Apart( O, Pn ) > a.Apart( a.K, a.P ) ) continue;
 					nAsked++; if( a.Right && _Wrong( a, Pn, true ) != 0 ) continue;
 					a.P = Pn; a.K = O; bDone = true;
 				}
@@ -1230,12 +1240,23 @@ namespace Unpasm {
 			}
 			sSay += ", " + nAsked + " runs, " + nTop + " in place, " + nNoLay + " starts with no valid order"; return null;
 		}
+		// How many cut triangles' pieces do not lie in the list as the clipper files them...
+		static int _NotHeld( LJ a, List<Unit> U ) {
+			int[] At = new int[a.K.Count]; for( int p = 0; p < a.K.Count; p++ ) At[a.K[p]] = p; int n = 0;
+			foreach( Unit u in U ) {
+				if( u.Par < 0 ) continue; bool b = false;
+				for( int c = 0; c < u.K.Count && !b; c++ ) { b = true; for( int z = 0; z < u.K[c].Length && b; z++ ) { int k = u.K[c][z]; if( At[k] != At[u.K[c][0]] + z || a.P[At[k]][0] != a.L.In[k][u.R[c][z]] ) b = false; } }
+				if( !b ) n++;
+			}
+			return n;
+		}
 		static void _UnitsAll( World x, string sStore, string sFile, int nMaxT, long nRuns, string sWorld ) {
 			var All = _Work( x ); var Par = _ParentOf( sFile, All ); var Cu = _Cuts( x, All, sFile, Par, sWorld, false );
 			foreach( LJ a in All.Where( a => a.Strip ).OrderBy( a => a.K.Count ) ) {
-				s_Open = null; if( _Wrong( a, a.P, true ) == 0 || a.K.Count > nMaxT ) continue;
+				s_Open = null; if( a.K.Count > nMaxT ) continue; bool bWrong = _Wrong( a, a.P, true ) != 0; int nHeld = 0;
+				if( !bWrong ) { nHeld = _NotHeld( a, _Units( a, new Rule( a, a.L.In.ToArray() ), Par, Cu ) ); if( nHeld == 0 ) continue; }
 				var W = System.Diagnostics.Stopwatch.StartNew(); string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, nRuns, a.K.Count, out sSay );
-				Console.WriteLine( "  {0} {1} {2}: {3} triangles, {4} strips: {5}, {6:0.0} s ({7})", sWorld, a.Key, a.L.M.Tex, a.K.Count, a.L.C.Strips.Count, P == null ? "left" : "SOLVED", W.Elapsed.TotalSeconds, sSay );
+				Console.WriteLine( "  {0} {1} {2}: {3} triangles, {4} strips{8}: {5}, {6:0.0} s ({7})", sWorld, a.Key, a.L.M.Tex, a.K.Count, a.L.C.Strips.Count, P == null ? "left" : "SOLVED", W.Elapsed.TotalSeconds, sSay, bWrong ? "" : ", right but for " + nHeld + " cut triangles" );
 				if( P != null && _Take( a, P ) ) File.AppendAllText( sStore, _Line( a ) + "\n" );
 			}
 		}
@@ -1277,7 +1298,10 @@ namespace Unpasm {
 			}
 			s_Open = null;
 			if( s_sParents != null ) {
-				int nWas = 0, nIs = 0; _Kin( All, s_sParents, 3000, bSay, ref nWas, ref nIs ); Console.WriteLine( "{0}: parents' pieces apart in the lists: {1} -> {2}", sWorld, nWas, nIs );
+				int nWas = 0, nIs = 0; if( s_bKin ) _Kin( All, s_sParents, 3000, bSay, ref nWas, ref nIs );
+				var ParA = _ParentOf( s_sParents, All ); var CuA = _Cuts( x, All, s_sParents, ParA, sWorld, false );
+				foreach( LJ a in All.Where( a => a.Strip && a.Right ) ) { s_Open = null; a.Alts = _Units( a, new Rule( a, a.L.In.ToArray() ), ParA, CuA ).Where( u => u.Par >= 0 ).ToList(); nIs += a.Apart( a.K, a.P ); nWas += a.Alts.Count; } s_Open = null;
+				Console.WriteLine( "{0}: cut triangles in the stripped lists not as the clipper files them: {1} of {2}", sWorld, nIs, nWas ); nWas = nIs; Console.WriteLine( "{0}: parents' pieces apart in the lists: {1} -> {2}", sWorld, nWas, nIs );
 				// (kept for the next time)
 				if( All.Any( a => a.Mended ) ) { foreach( LJ a in All.Where( a => a.Mended ) ) { string l = _Line( a ); Have[a.Key] = l.Split( new[] { ' ' }, 4 )[3]; } File.WriteAllLines( sStore, Have.OrderBy( h => h.Key, StringComparer.Ordinal ).Select( h => "#! listorder " + h.Key + " " + h.Value ) ); }
 			}

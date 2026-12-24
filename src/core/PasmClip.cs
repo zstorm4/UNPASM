@@ -144,9 +144,10 @@ namespace Unpasm {
 			return Out;
 		}
 
+		// (a true square root here, not rsqrtss: its eleven bits would leave straight edges bent)
 		static bool _Straight( Vec3 a, Vec3 b, Vec3 c, float fTol ) {
 			Vec3 u = _Sub( b, a ), v = _Sub( c, b ); float m = _Dot( u, u ), n = _Dot( v, v ); if( m <= 0.0001f || n <= 0.0001f ) return false;
-			float s = 1f / PasmMath.Sqrt( m ), t = 1f / PasmMath.Sqrt( n ); u = new Vec3( u.X * s, u.Y * s, u.Z * s ); v = new Vec3( v.X * t, v.Y * t, v.Z * t );
+			float s = (float)(1.0 / Math.Sqrt( m )), t = (float)(1.0 / Math.Sqrt( n )); u = new Vec3( u.X * s, u.Y * s, u.Z * s ); v = new Vec3( v.X * t, v.Y * t, v.Z * t );
 			return (double)v.X * u.X + (double)v.Y * u.Y + (double)v.Z * u.Z > fTol;
 		}
 		bool _Removable( int v, Vec3 p, List<int> Vols ) {
@@ -266,7 +267,9 @@ namespace Unpasm {
 			if( Kept.Count == 0 ) { R.Add( _Whole( 0, t ) ); return R; }
 			if( Kept.Count == 1 ) { R.Add( _Whole( Kept[0].Key, t ) ); return R; }
 			var KV = Kept.Select( x => x.Key ).ToList(); var PV = Kept.Select( x => x.Value.SelectMany( c => By.ContainsKey( c ) ? By[c] : new List<Poly>() ).ToList() ).ToList();
+			if( Say != null ) for( int q = 0; q < KV.Count; q++ ) foreach( Poly p in PV[q] ) Say.AppendFormat( "    vol {0} cell {1}: {2}\n", KV[q], p.Cell, string.Join( " ", p.V.Select( x => x + "(" + m_Pool[x].P.X.ToString( "F3" ) + " " + m_Pool[x].P.Y.ToString( "F3" ) + " " + m_Pool[x].P.Z.ToString( "F3" ) + ")" ) ) );
 			for( int q = 0; q < KV.Count; q++ ) foreach( Poly p in PV[q] ) if( p.V.Count > 0 ) p.V = _Straighten( p.V, KV[q], KV, 0.999999f );
+			if( Say != null ) for( int q = 0; q < KV.Count; q++ ) foreach( Poly p in PV[q] ) Say.AppendFormat( "    straight: vol {0} {1}\n", KV[q], string.Join( " ", p.V ) );
 			for( int q = 0; q < KV.Count; q++ ) foreach( Poly A in PV[q] ) {
 				if( A.V.Count < 3 || _Tris( A.V, 0, null ) == BIG ) { A.V = new List<int>(); continue; }
 				bool bAgain = true;
@@ -275,7 +278,9 @@ namespace Unpasm {
 					foreach( Poly B in PV[q] ) {
 						if( B == A || B.V.Count + A.V.Count > 64 || B.V.Count <= 2 || _Tris( B.V, 0, null ) == BIG ) continue;
 						List<int> M = _Merge( A.V, B.V ); if( M == null ) continue;
+						if( Say != null ) Say.AppendFormat( "    merge {0} + {1} = {2}", string.Join( " ", A.V ), string.Join( " ", B.V ), string.Join( " ", M ) );
 						M = _Straighten( M, KV[q], KV, 0.99995f );
+						if( Say != null ) Say.AppendFormat( " -> {0}: {1}\n", string.Join( " ", M ), string.Join( " ", Enumerable.Range( 0, M.Count ).Select( i => _Tris( M, i, null ) == BIG ? "-" : "ok" ) ) );
 						for( int i = 0; i < M.Count; i++ ) { float f = _Tris( M, i, null ); if( f == BIG || f <= -BIG ) continue; B.V = new List<int>(); A.V = M; bAgain = true; break; }
 						if( bAgain ) break;
 					}

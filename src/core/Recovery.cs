@@ -257,7 +257,9 @@ namespace Unpasm {
 				if( nVol < w.Meshes.Count && nMtl < w.Meshes[nVol].Materials.Count ) R.MtlLight[w.Meshes[nVol].Materials[nMtl]] = a.Skip( a.Length - 4 ).Select( x => float.Parse( x, IC ) ).ToArray();
 				R.Report.Add( "area light: " + s.Substring( 8 ) );
 			}
-			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) ).Select( x => x.Substring( 7 ).Trim() ).ToList();
+			// ("#! walkaid": an .aid line that goes with "#! walk" lines (the designers' light budget, summed over whole triangles); of its own name, so that
+			// an unpasm from before them, which leaves the walk lines out, leaves it out too...)
+			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) || x.StartsWith( "#! walkaid " ) ).Select( x => x.Substring( x.IndexOf( ' ', 3 ) + 1 ).Trim() ).ToList();
 			R.TriEdits = asLines.Where( x => x.StartsWith( "#! apetris " ) ).Select( x => x.Substring( 11 ).Trim() ).ToList();
 			R.LightFixes = asLines.Where( x => x.StartsWith( "#! light " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Order = asLines.Where( x => x.StartsWith( "#! order " ) ).SelectMany( x => x.Substring( 9 ).Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ) ).ToList();

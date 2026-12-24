@@ -13,7 +13,7 @@ using System.Text;
 namespace Unpasm {
 
 	static class WalkMaker {
-		class Tri { public int Seg, Mtl, At; public ApeMaterial M; public ApeVert[] V; public uint[] I; public bool Used; public double[] N; public double Area; public string Tex; }
+		class Tri { public int Seg, Mtl, At, Obj = -1; public ApeMaterial M; public ApeVert[] V; public uint[] I; public bool Used; public double[] N; public double Area; public string Tex; }
 		public static bool s_bSay;
 		public static HashSet<int> BareKinds = new HashSet<int>();		// (the kinds, by their place among the last walk's, of nothing but undrawn triangles the master has no trace of)
 		const double TOL = 0.02;
@@ -65,7 +65,7 @@ namespace Unpasm {
 			foreach( ApeSegment sg in Des.Segments ) foreach( ApeMaterial m in sg.Materials ) {
 				string k = KindOrder.FullKey( m ) + "|" + _Flags( m ); ApeMaterial a;
 				if( !First.TryGetValue( k, out a ) ) { First[k] = a = m; Made.Add( m ); In[m] = new List<Tri>(); }
-				for( int t = 0; t * 3 + 2 < m.NumIndices; t++ ) { Tri x = _Tri( sg, m, t ); if( !_Zero( x ) ) In[a].Add( x ); }
+				for( int t = 0; t * 3 + 2 < m.NumIndices; t++ ) { Tri x = _Tri( sg, m, t ); x.Obj = Des.Segments.IndexOf( sg ); if( !_Zero( x ) ) In[a].Add( x ); }
 			}
 			var Item = new Dictionary<Tri, string>(); var From = new Dictionary<Tri, Tri>();
 			Func<Tri, IEnumerable<Tri>> NearAll = d => {
@@ -561,6 +561,12 @@ namespace Unpasm {
 					i += n;
 				}
 				Out.Add( S.ToString() );
+				// (which object of theirs each triangle is of, in runs; one of retail's own goes with the one before it: Walk.Apply shares vertices as their file does)
+				{
+					var R = new List<int[]>(); int nObj = L.Where( d => d.Obj >= 0 ).Select( d => d.Obj ).FirstOrDefault();
+					foreach( Tri d in L ) { if( d.Obj >= 0 ) nObj = d.Obj; if( R.Count > 0 && R[R.Count - 1][0] == nObj ) R[R.Count - 1][1]++; else R.Add( new[] { nObj, 1 } ); }
+					Out[Out.Count - 2] += " o" + string.Join( ",", R.Select( z => z[0] + "*" + z[1] ) ); Head[m] = Out[Out.Count - 2];
+				}
 			}
 			// (the alphas: the commonest of the art's for each 255th the master holds, the vertices that had another on their own)
 			var ByByte = new Dictionary<int, Dictionary<float, int>>(); var ByVert = new Dictionary<string, Tuple<int, float>>(); var NoArt = new HashSet<string>();

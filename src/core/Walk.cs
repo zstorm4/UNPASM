@@ -44,6 +44,7 @@ namespace Unpasm {
 			ApeSegment One = new ApeSegment { Name = f.Segments[0].Name, Skinned = f.Segments[0].Skinned, Unused = f.Segments[0].Unused };
 			var Off = new List<uint>(); uint nOff = 0;
 			foreach( ApeSegment sg in f.Segments ) { Off.Add( nOff ); One.Verts.AddRange( sg.Verts ); nOff += (uint)sg.Verts.Count; }
+			var Objs = new Dictionary<ApeMaterial, int[]>();
 			var Neg = new Dictionary<uint, uint>();
 			Func<uint, bool, uint> Vert = ( v, bBack ) => {
 				uint n;
@@ -89,11 +90,12 @@ namespace Unpasm {
 					m.Flags = nFlags; m.Commands.Flags = (byte)nFlags;
 					foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.TwoSided = (byte)(a[3] == "1" ? 1 : 0); l.Commands.Flags = (byte)nFlags; l.Texnames[Decompile.LIGHTMAP_SLOT] = ""; }
 					if( a.Skip( 4 ).Contains( "u" ) ) Fill.Add( m );
+					string sObj = a.Skip( 4 ).FirstOrDefault( x => x[0] == 'o' ); if( sObj != null ) Objs[m] = sObj.Substring( 1 ).Split( ',' ).Select( x => x.Split( '*' ) ).SelectMany( x => Enumerable.Repeat( int.Parse( x[0] ), int.Parse( x[1] ) ) ).ToArray();
 					foreach( string z in a.Skip( 4 ).Where( x => x[0] == 'c' ) ) {
 						string[] h = z.Substring( 1 ).Split( '/' ); m.Commands.NoColl = byte.Parse( h[0] ); m.Commands.CollID = byte.Parse( h[1] ); m.Commands.CollMask = ushort.Parse( h[2] ); m.Commands.ReactType = ushort.Parse( h[3] ); m.Commands.SurfaceType = ushort.Parse( h[4] );
 						foreach( ApeLayer l in m.Layers.Take( (int)m.LayersUsed ) ) { l.Commands.NoColl = m.Commands.NoColl; l.Commands.CollID = m.Commands.CollID; l.Commands.CollMask = m.Commands.CollMask; l.Commands.ReactType = m.Commands.ReactType; l.Commands.SurfaceType = m.Commands.SurfaceType; }
 					}
-					if( a.Length > 4 && a[4][0] != 'c' && a[4] != "u" ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
+					if( a.Length > 4 && a[4][0] != 'c' && a[4][0] != 'o' && a[4] != "u" ) m.Commands.OrderNum = m.Layers[0].Commands.OrderNum = uint.Parse( a[4] );		// (the master keeps the order only as the kinds' places in each volume)
 					// (two kinds of the art's that compile alike stay two only by a name of their own in a texture slot nothing reads)
 					if( !Keys.Add( KindOrder.FullKey( m ) + "|" + nFlags ) && m.Layers.Count > 0 ) { m.Layers[0].Texnames[ApeLayer.TEXTURE_MAX - 1] = "walk" + One.Materials.Count; nNamed++; }
 					m.FirstIndex = (uint)One.Indices.Count; m.NumIndices = 0;
@@ -134,6 +136,21 @@ namespace Unpasm {
 				}
 			}
 			foreach( ApeMaterial k in Fill ) for( uint i = k.FirstIndex; i < k.FirstIndex + k.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)i]]; for( int z = 1; z < Math.Min( 4, (int)k.LayersUsed ); z++ ) if( v.U[z] == 0 && v.V[z] == 0 ) { v.U[z] = v.U[0]; v.V[z] = v.V[0]; } }
+			// (the vertices shared as in the artists' file: within an object every corner of one place, normal, colour and UVs is one vertex, and no two objects share any.
+			// pasm goes from triangle to triangle over DIFFERENT vertices at one place to work out the basis vectors (KongToVisFile.cpp BuildNBTs), so what is shared shows there:
+			// Research 2, City 1, Sneak 2, Station 2)
+			if( Objs.Count > 0 && Objs.All( o => o.Value.Length * 3 == o.Key.NumIndices ) ) {
+				var Weld = new Dictionary<string, uint>(); int nAlone = -1;
+				foreach( ApeMaterial k in One.Materials ) {
+					int[] anObj; Objs.TryGetValue( k, out anObj ); if( anObj == null ) nAlone--;
+					for( uint i = 0; i < k.NumIndices; i++ ) {
+						uint n = One.Indices[(int)(k.FirstIndex + i)], w; ApeVert v = One.Verts[(int)n]; var b = new System.Text.StringBuilder(); b.Append( anObj == null ? nAlone : anObj[i / 3] );
+						foreach( float g in new[] { v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.R, v.G, v.B, v.A }.Concat( Enumerable.Range( 0, Math.Max( 1, Math.Min( 4, (int)k.LayersUsed ) ) ).SelectMany( z => new[] { v.U[z], v.V[z] } ) ) ) b.Append( '|' ).Append( FBits.Of( g ) );
+						if( !Weld.TryGetValue( b.ToString(), out w ) ) { Weld[b.ToString()] = w = (uint)One.Verts.Count; One.Verts.Add( v ); }
+						One.Indices[(int)(k.FirstIndex + i)] = w;
+					}
+				}
+			}
 			// (a vertex no triangle uses is left out)
 			var New = new Dictionary<uint, uint>(); var V = new List<ApeVert>();
 			for( int i = 0; i < One.Indices.Count; i++ ) {

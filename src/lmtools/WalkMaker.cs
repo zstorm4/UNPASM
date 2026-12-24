@@ -362,6 +362,8 @@ namespace Unpasm {
 			Func<Tri, Tri, bool> Moved = ( d, h ) => Enumerable.Range( 0, 3 ).Any( k => { ApeVert y = Now( d, h, k ); return y != null && _Far( y.Pos, d.V[k].Pos ) > 0.0002; } );
 			// (has the compiled world the art's own colour at this corner?)
 			var ColAt = new HashSet<string>(); if( w != null ) foreach( XbMesh X in w.Volumes.Where( v => v.WorldGeo >= 0 ).Select( v => w.Meshes[v.WorldGeo] ) ) for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) { XbMesh.Vertex y = X.GetVertex( b, i ); if( (y.ARGB & 0xffffff) != 0 ) ColAt.Add( _Bits( (y.ARGB & 0xffffff).ToString( "x6" ), new[] { y.Pos } ) ); }
+			// (and its alpha, with its normal: two faces at one place, one paler, Station 2 volume 10)
+			var AlpAt = new HashSet<string>(); if( w != null ) foreach( XbMesh X in w.Volumes.Where( v => v.WorldGeo >= 0 ).Select( v => w.Meshes[v.WorldGeo] ) ) for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) { XbMesh.Vertex y = X.GetVertex( b, i ); AlpAt.Add( _Bits( "" + (y.ARGB >> 24), new[] { y.Pos } ) + _Bits( "", new[] { y.Norm } ) ); }
 			Func<ApeVert, bool> Greys = o => { uint c = ((uint)(int)((double)o.R * 255.0) << 16) | ((uint)(int)((double)o.G * 255.0) << 8) | (uint)(int)((double)o.B * 255.0); return ColAt.Contains( _Bits( c.ToString( "x6" ), new[] { o.Pos } ) ); };
 			bool bArtAlpha = false; int nCutA = 0;
 			Func<ApeMaterial, Tri, Tri, string> Whole = ( m, d, h ) => {
@@ -371,7 +373,7 @@ namespace Unpasm {
 					// (one that is only near is a corner pasm cut, with the cut's alpha and colour: Ruins 1 volume 25)
 					if( y != null && _Far( y.Pos, o.Pos ) < 0.0002 ) {
 						if( (_Flags( m ) & 0x80) == 0 && !(y.R == 0 && y.G == 0 && y.B == 0 && Greys( o )) && ((int)((double)o.R * 255.0) != LmWalk.Byte( y.R ) || (int)((double)o.G * 255.0) != LmWalk.Byte( y.G ) || (int)((double)o.B * 255.0) != LmWalk.Byte( y.B )) ) { o.R = y.R; o.G = y.G; o.B = y.B; }
-						if( !bArtAlpha && ((int)((double)o.A * 255.0) & 255) != LmWalk.Byte( y.A ) ) o.A = y.A;
+						if( !bArtAlpha && ((int)((double)o.A * 255.0) & 255) != LmWalk.Byte( y.A ) && !AlpAt.Contains( _Bits( "" + ((int)((double)o.A * 255.0) & 255), new[] { o.Pos } ) + _Bits( "", new[] { o.Norm } ) ) ) o.A = y.A;
 					}
 					S[k] = h.Seg + ":" + h.I[k] + "@" + _Lit( o, (int)m.LayersUsed );
 				}
@@ -487,7 +489,7 @@ namespace Unpasm {
 				}
 			}
 			// (and an alpha: where the corner's own piece was too thin to keep, a neighbour's vertex stands for it, and only the cuts show the art's (Mines 3 volume 22:
-			// 252.69 for 255)
+			// 252.69 for 255); or of two faces at one place, one paler, the wrong one's vertex was taken (Station 2 volume 10))
 			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) == 0 ) foreach( Tri d in In[m] ) {
 				Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d || Moved( d, h ) ) continue;
 				Func<float, int> Low = a => (int)((double)a * 255.0) & 255; var N = new float[3]; bool bSame = true;
@@ -495,13 +497,13 @@ namespace Unpasm {
 				if( bSame ) continue;
 				Func<float[], int> Off = A => {
 					var t = d.V.Select( ( x, k ) => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z, A[k] } } ).ToArray(); int n = 0; PasmClip.AlphaAt = 3;
-					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) if( p.Cut ) {
+					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) {
 						List<XbMesh.Vertex[]> C; if( !Comp.TryGetValue( _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ), out C ) ) continue;
-						n += C.Min( q => p.V.Count( x => !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && (int)(y.ARGB >> 24) == Low( x.A[3] ) ) ) );
+						n += C.Min( q => p.V.Count( x => !q.Any( y => _Far( y.Pos, x.P ) < 1e-6 && (int)(y.ARGB >> 24) == Low( x.A[3] ) && Math.Abs( y.Norm.X - x.A[0] ) + Math.Abs( y.Norm.Y - x.A[1] ) + Math.Abs( y.Norm.Z - x.A[2] ) < 1e-5 ) ) );
 					}
 					PasmClip.AlphaAt = -1; return n;
 				};
-				if( Off( N ) == 0 || Off( d.V.Select( v => v.A ).ToArray() ) != 0 ) continue;
+				if( Off( d.V.Select( v => v.A ).ToArray() ) != 0 ) continue;
 				bArtAlpha = true; Item[d] = Whole( m, d, h ); bArtAlpha = false; nCutA++;
 			}
 			// (the collision keeps a triangle's first corner first, and the port of the cut each piece's: where retail's begins elsewhere the artists' triangle was made again

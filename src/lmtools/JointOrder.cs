@@ -1105,6 +1105,7 @@ namespace Unpasm {
 			// (an undrawn kind: no list or chart holds it, only its vertices' numbers and its collision packets in each volume; every triangle no later than the
 			// keys of the volumes it touches allow, and at each key's own place one that touches all the volumes that have it)
 			public bool Say; public Dictionary<string, List<KindOrder.UnList>> Un = new Dictionary<string, List<KindOrder.UnList>>(); public Func<KindOrder.UnList, int, long> NodeOf;
+			public List<long> Undrawn( string k, long p0, out int nDeep ) { if( !m_Hit.ContainsKey( k ) ) m_Hit[k] = Orders[k].ToDictionary( n => n, n => { Vec3[] q = At( n ); return Tch.Of( q[0], q[1], q[2] ); } ); return _Undrawn( k, p0, out nDeep ); }
 			List<long> _Undrawn( string k, long p0, out int nDeep ) {
 				nDeep = 0; List<KindOrder.UnList> Us = Un[k]; List<long> O = Orders[k]; int N = O.Count; Dictionary<long, HashSet<int>> Hit = m_Hit[k]; var Rng = new Random( 9 );
 				var Pcs = O.ToDictionary( n => n, n => new List<Tuple<int, int>>() ); for( int u = 0; u < Us.Count; u++ ) for( int z = 0; z < Us[u].N.Count; z++ ) { List<Tuple<int, int>> l; if( !Pcs.TryGetValue( NodeOf( Us[u], Us[u].N[z] ), out l ) ) return null; l.Add( Tuple.Create( u, z ) ); }
@@ -1168,6 +1169,7 @@ namespace Unpasm {
 				return false;
 			}
 		}
+		static double _Area( float[] q ) { double a = (double)q[3] - q[0], b = (double)q[4] - q[1], c = (double)q[5] - q[2], d = (double)q[6] - q[0], e = (double)q[7] - q[1], f = (double)q[8] - q[2], x = b * f - c * e, y = c * d - a * f, z = a * e - b * d; return Math.Sqrt( x * x + y * y + z * z ) / 2; }
 		static string DeepOf( Tails Tl, string k ) {
 			int n; Tl.Tail( k, 0, out n ); var O = Tl.Orders[k]; var Ends = O.Where( q => Tl.Tos[k][q].Count == 0 ).ToList(); string s = n + " of them, " + Ends.Count + " that nothing follows:";
 			foreach( long q in Ends.Take( 14 ) ) { Vec3[] v = Tl.At( q ); s += " " + (q < 0 ? "cut" + (-1L - q) : q.ToString()) + "(" + string.Join( ",", Tl.Tch.Of( v[0], v[1], v[2] ).OrderBy( z => z ) ) + ")"; }
@@ -1263,6 +1265,8 @@ namespace Unpasm {
 						foreach( string k in Kinds ) { var H = Orders[k].Select( n => { Vec3[] q = At( n ); return Tl.Tch.Of( q[0], q[1], q[2] ); } ).ToList(); int nAllZ = H.Count( h => Z.All( v => h.Contains( v ) ) ), nOnly = H.Count( h => Z.All( v => h.Contains( v ) ) && h.All( v => !Tl.Far.ContainsKey( v ) || Tl.Far[v] == 0 ) ); if( nAllZ > 0 && nSaid++ < 30 ) Console.WriteLine( "      kind {0} {1} flags {2:x}: {3} triangles, {4} touch all of the last volumes, {5} of them no other", Kinds.IndexOf( k ), MatOf[k].Layers[0].Texnames[0], MatOf[k].Flags | MatOf[k].Commands.Flags, H.Count, nAllZ, nOnly ); }
 					}
 					if( !bGood ) Console.WriteLine( "{0}: the volumes' keys: no order found for the last {1} triangles; {2} kinds deep", sWorld, Tl.Max + 1, Tl.Deep );
+					// (undrawn kinds the keys did not lay: by their vertices' numbers and collision packets alone)
+					if( !bGood ) { var FarWas = Tl.Far; Tl.Far = new Dictionary<int, long>(); foreach( string k in Kinds.Where( q => Und( q ) && Tl.Un.ContainsKey( q ) && Orders[q].Count > 0 ).ToList() ) { int nDp; List<long> L = Tl.Undrawn( k, 0, out nDp ); Console.WriteLine( "{0}: undrawn {1}, {2} triangles: {3}", sWorld, MatOf[k].Layers[0].Texnames[0], Orders[k].Count, L == null ? "no order gives their vertices' numbers, " + nDp + " laid" : "in an order that gives their vertices' numbers" ); if( L != null ) Orders[k] = L; } Tl.Far = FarWas; }
 				}
 			}
 			{ int nOut = 0; foreach( string k in Kinds ) { var Pos = new Dictionary<long, int>(); for( int i = 0; i < Orders[k].Count; i++ ) Pos[Orders[k][i]] = i; foreach( var L in Ch[k] ) { int nLast = -1; foreach( long i in L ) { int p; int q = Pos[Key.TryGetValue( i, out p ) ? -1L - p : i]; if( q < nLast ) nOut++; nLast = Math.Max( nLast, q ); } } } Console.WriteLine( "{0}: {1} triangles of the volumes' orders out of it in the one order", sWorld, nOut ); }
@@ -1276,13 +1280,13 @@ namespace Unpasm {
 						float[] q0 = Corner[(int)(-1L - n)], q = new float[9]; nPar++; int nR, nBits; if( !Fit.TryGetValue( (int)(-1L - n), out nBits ) || nBits <= 0 ) nBits = 7; nR = (nBits & 1) != 0 ? 0 : (nBits & 2) != 0 ? 1 : 2;
 						for( int c = 0; c < 9; c++ ) q[c] = q0[(nR * 3 + c) % 9];
 						for( int c = 0; c < 3; c++ ) { double fBest = 0.01; foreach( long i in Pieces[n] ) for( int d = 0; d < 3; d++ ) { ApeVert v = Vx( i, d ); double f = Math.Abs( v.Pos.X - q[3 * c] ) + Math.Abs( v.Pos.Y - q[3 * c + 1] ) + Math.Abs( v.Pos.Z - q[3 * c + 2] ); if( f < fBest ) { fBest = f; V[c] = v; } } }
-						if( V.Any( v => v == null ) ) {
+						if( V.Any( v => v == null ) && Environment.GetEnvironmentVariable( "W4_NOCARRY" ) == null ) {
 							// (a corner whose piece pasm dropped as too thin: what the triangle's largest piece says of it, carried on to there in a straight line)
 							double fBig = 0; ApeVert[] B = null; double[] e1 = null, e2 = null; foreach( long i in Pieces[n] ) { ApeVert[] t = { Vx( i, 0 ), Vx( i, 1 ), Vx( i, 2 ) }; double[] a = { (double)t[1].Pos.X - t[0].Pos.X, (double)t[1].Pos.Y - t[0].Pos.Y, (double)t[1].Pos.Z - t[0].Pos.Z }, b = { (double)t[2].Pos.X - t[0].Pos.X, (double)t[2].Pos.Y - t[0].Pos.Y, (double)t[2].Pos.Z - t[0].Pos.Z }; double x1 = a[1] * b[2] - a[2] * b[1], y1 = a[2] * b[0] - a[0] * b[2], z1 = a[0] * b[1] - a[1] * b[0], f = x1 * x1 + y1 * y1 + z1 * z1; if( f > fBig ) { fBig = f; B = t; e1 = a; e2 = b; } }
 							for( int c = 0; c < 3 && B != null; c++ ) if( V[c] == null ) {
 								double[] d = { (double)q[3 * c] - B[0].Pos.X, (double)q[3 * c + 1] - B[0].Pos.Y, (double)q[3 * c + 2] - B[0].Pos.Z }; double aa = e1.Zip( e1, ( g, h ) => g * h ).Sum(), bb = e2.Zip( e2, ( g, h ) => g * h ).Sum(), ab = e1.Zip( e2, ( g, h ) => g * h ).Sum(), da = d.Zip( e1, ( g, h ) => g * h ).Sum(), db = d.Zip( e2, ( g, h ) => g * h ).Sum(), D = aa * bb - ab * ab, s = (da * bb - db * ab) / D, r = (db * aa - da * ab) / D;
 								Func<float, float, float, float> On = ( g0, g1, g2 ) => (float)(g0 + s * ((double)g1 - g0) + r * ((double)g2 - g0)); ApeVert v = _Vert( B[0] ); v.Pos = new Vec3( q[3 * c], q[3 * c + 1], q[3 * c + 2] ); v.Norm = new Vec3( On( B[0].Norm.X, B[1].Norm.X, B[2].Norm.X ), On( B[0].Norm.Y, B[1].Norm.Y, B[2].Norm.Y ), On( B[0].Norm.Z, B[1].Norm.Z, B[2].Norm.Z ) );
-								for( int l = 0; l < 4; l++ ) { v.U[l] = On( B[0].U[l], B[1].U[l], B[2].U[l] ); v.V[l] = On( B[0].V[l], B[1].V[l], B[2].V[l] ); } v.R = Math.Max( 0, Math.Min( 1, On( B[0].R, B[1].R, B[2].R ) ) ); v.G = Math.Max( 0, Math.Min( 1, On( B[0].G, B[1].G, B[2].G ) ) ); v.B = Math.Max( 0, Math.Min( 1, On( B[0].B, B[1].B, B[2].B ) ) ); v.A = V.Any( z => z != null ) ? V.First( z => z != null ).A : B[0].A; V[c] = v; nCarried++;		// (alpha not carried on: pasm adds the ends' at a cut, so a piece's tells nothing of a line)
+								for( int l = 0; l < 4; l++ ) { v.U[l] = On( B[0].U[l], B[1].U[l], B[2].U[l] ); v.V[l] = On( B[0].V[l], B[1].V[l], B[2].V[l] ); } v.R = Math.Max( 0, Math.Min( 1, On( B[0].R, B[1].R, B[2].R ) ) ); v.G = Math.Max( 0, Math.Min( 1, On( B[0].G, B[1].G, B[2].G ) ) ); v.B = Math.Max( 0, Math.Min( 1, On( B[0].B, B[1].B, B[2].B ) ) ); v.A = V.Any( z => z != null ) ? V.First( z => z != null ).A : B[0].A; V[c] = v; nCarried++; if( bSay ) Console.WriteLine( "    carried: {0} corner {1} ({2:0.###},{3:0.###},{4:0.###}) of a triangle of area {5:0.###}, its pieces {6:0.###}", MatOf[k].Layers[0].Texnames[0], c, v.Pos.X, v.Pos.Y, v.Pos.Z, _Area( q ), Pieces[n].Sum( i => _Area( Enumerable.Range( 0, 9 ).Select( z => z % 3 == 0 ? Vx( i, z / 3 ).Pos.X : z % 3 == 1 ? Vx( i, z / 3 ).Pos.Y : Vx( i, z / 3 ).Pos.Z ).ToArray() ) ) );		// (alpha not carried on: pasm adds the ends' at a cut, so a piece's tells nothing of a line)
 							}
 						}
 						if( V.Any( v => v == null ) ) { nNoCorner++; foreach( long i in Pieces[n] ) for( int c = 0; c < 3; c++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( _Vert( Vx( i, c ) ) ); M.NumIndices++; } continue; }

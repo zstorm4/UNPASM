@@ -1148,7 +1148,7 @@ namespace Unpasm {
 				var L = new List<long>(); for( int n = 0; n < a.NumIndices / 3; n++ ) L.Add( s * 1000000000L + m * 1000000L + n ); if( L.Count > 0 ) Ch[k].Add( L );
 			}
 			ApeSegment One = new ApeSegment { Name = "world", Skinned = x.F.Segments[0].Skinned, Unused = x.F.Segments[0].Unused }; ApeFile Out = ApeFile.Read( x.F.Write() ); Out.Segments.Clear(); Out.Segments.Add( One );
-			int nWhole = 0, nPar = 0, nNoCorner = 0; var Orders = new Dictionary<string, List<long>>(); var Tos = new Dictionary<string, Dictionary<long, HashSet<long>>>(); var PiecesOf = new Dictionary<long, List<long>>();
+			int nWhole = 0, nPar = 0, nNoCorner = 0, nCarried = 0; var Orders = new Dictionary<string, List<long>>(); var Tos = new Dictionary<string, Dictionary<long, HashSet<long>>>(); var PiecesOf = new Dictionary<long, List<long>>();
 			foreach( string k in Kinds ) {
 				// (each node with what must come before it; of those free the one of the volume gone on with, else the lowest volume's)
 				Func<long, long> Node = i => { int p; return Key.TryGetValue( i, out p ) ? -1L - p : i; };
@@ -1183,6 +1183,7 @@ namespace Unpasm {
 					if( !bGood ) Console.WriteLine( "{0}: the volumes' keys: no order found for the last {1} triangles; {2} kinds deep", sWorld, Tl.Max + 1, Tl.Deep );
 				}
 			}
+			{ int nOut = 0; foreach( string k in Kinds ) { var Pos = new Dictionary<long, int>(); for( int i = 0; i < Orders[k].Count; i++ ) Pos[Orders[k][i]] = i; foreach( var L in Ch[k] ) { int nLast = -1; foreach( long i in L ) { int p; int q = Pos[Key.TryGetValue( i, out p ) ? -1L - p : i]; if( q < nLast ) nOut++; nLast = Math.Max( nLast, q ); } } } Console.WriteLine( "{0}: {1} triangles of the volumes' orders out of it in the one order", sWorld, nOut ); }
 			foreach( string k in Kinds ) {
 				List<long> Order = Orders[k]; var Pieces = PiecesOf;
 				BinWriter Wm = new BinWriter(); MatOf[k].Write( Wm ); ApeMaterial M = ApeMaterial.Read( new ApeReader( Wm.ToArray() ) ); M.FirstIndex = (uint)One.Indices.Count; M.NumIndices = 0;
@@ -1193,18 +1194,27 @@ namespace Unpasm {
 						float[] q0 = Corner[(int)(-1L - n)], q = new float[9]; nPar++; int nR, nBits; if( !Fit.TryGetValue( (int)(-1L - n), out nBits ) || nBits <= 0 ) nBits = 7; nR = (nBits & 1) != 0 ? 0 : (nBits & 2) != 0 ? 1 : 2;
 						for( int c = 0; c < 9; c++ ) q[c] = q0[(nR * 3 + c) % 9];
 						for( int c = 0; c < 3; c++ ) { double fBest = 0.01; foreach( long i in Pieces[n] ) for( int d = 0; d < 3; d++ ) { ApeVert v = Vx( i, d ); double f = Math.Abs( v.Pos.X - q[3 * c] ) + Math.Abs( v.Pos.Y - q[3 * c + 1] ) + Math.Abs( v.Pos.Z - q[3 * c + 2] ); if( f < fBest ) { fBest = f; V[c] = v; } } }
+						if( V.Any( v => v == null ) ) {
+							// (a corner whose piece pasm dropped as too thin: what the triangle's largest piece says of it, carried on to there in a straight line)
+							double fBig = 0; ApeVert[] B = null; double[] e1 = null, e2 = null; foreach( long i in Pieces[n] ) { ApeVert[] t = { Vx( i, 0 ), Vx( i, 1 ), Vx( i, 2 ) }; double[] a = { (double)t[1].Pos.X - t[0].Pos.X, (double)t[1].Pos.Y - t[0].Pos.Y, (double)t[1].Pos.Z - t[0].Pos.Z }, b = { (double)t[2].Pos.X - t[0].Pos.X, (double)t[2].Pos.Y - t[0].Pos.Y, (double)t[2].Pos.Z - t[0].Pos.Z }; double x1 = a[1] * b[2] - a[2] * b[1], y1 = a[2] * b[0] - a[0] * b[2], z1 = a[0] * b[1] - a[1] * b[0], f = x1 * x1 + y1 * y1 + z1 * z1; if( f > fBig ) { fBig = f; B = t; e1 = a; e2 = b; } }
+							for( int c = 0; c < 3 && B != null; c++ ) if( V[c] == null ) {
+								double[] d = { (double)q[3 * c] - B[0].Pos.X, (double)q[3 * c + 1] - B[0].Pos.Y, (double)q[3 * c + 2] - B[0].Pos.Z }; double aa = e1.Zip( e1, ( g, h ) => g * h ).Sum(), bb = e2.Zip( e2, ( g, h ) => g * h ).Sum(), ab = e1.Zip( e2, ( g, h ) => g * h ).Sum(), da = d.Zip( e1, ( g, h ) => g * h ).Sum(), db = d.Zip( e2, ( g, h ) => g * h ).Sum(), D = aa * bb - ab * ab, s = (da * bb - db * ab) / D, r = (db * aa - da * ab) / D;
+								Func<float, float, float, float> On = ( g0, g1, g2 ) => (float)(g0 + s * ((double)g1 - g0) + r * ((double)g2 - g0)); ApeVert v = _Vert( B[0] ); v.Pos = new Vec3( q[3 * c], q[3 * c + 1], q[3 * c + 2] ); v.Norm = new Vec3( On( B[0].Norm.X, B[1].Norm.X, B[2].Norm.X ), On( B[0].Norm.Y, B[1].Norm.Y, B[2].Norm.Y ), On( B[0].Norm.Z, B[1].Norm.Z, B[2].Norm.Z ) );
+								for( int l = 0; l < 4; l++ ) { v.U[l] = On( B[0].U[l], B[1].U[l], B[2].U[l] ); v.V[l] = On( B[0].V[l], B[1].V[l], B[2].V[l] ); } v.R = Math.Max( 0, Math.Min( 1, On( B[0].R, B[1].R, B[2].R ) ) ); v.G = Math.Max( 0, Math.Min( 1, On( B[0].G, B[1].G, B[2].G ) ) ); v.B = Math.Max( 0, Math.Min( 1, On( B[0].B, B[1].B, B[2].B ) ) ); v.A = Math.Max( 0, Math.Min( 1, On( B[0].A, B[1].A, B[2].A ) ) ); V[c] = v; nCarried++;
+							}
+						}
 						if( V.Any( v => v == null ) ) { nNoCorner++; foreach( long i in Pieces[n] ) for( int c = 0; c < 3; c++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( _Vert( Vx( i, c ) ) ); M.NumIndices++; } continue; }
 					}
 					for( int c = 0; c < 3; c++ ) { One.Indices.Add( (uint)One.Verts.Count ); One.Verts.Add( _Vert( V[c] ) ); M.NumIndices++; }
 				}
 				One.Materials.Add( M );
 			}
-			Console.WriteLine( "{0}: {1} kinds, {2} triangles never cut, {3} whole again ({4} with a corner in no piece here left cut), {5} times no order all volumes share", sWorld, Kinds.Count, nWhole, nPar - nNoCorner, nNoCorner, nCircles );
+			Console.WriteLine( "{0}: {1} kinds, {2} triangles never cut, {3} whole again ({4} with a corner in no piece here left cut; {6} corners carried on from a piece), {5} times no order all volumes share", sWorld, Kinds.Count, nWhole, nPar - nNoCorner, nNoCorner, nCircles, nCarried );
 			return Out;
 		}
 
 		// What pasm's clipper makes of a parent from each of its three corners: its pieces (by T) in the order they are filed, each with the corner it begins with...
-		class Cut3 { public int[][] I = new int[3][], R = new int[3][]; }
+		class Cut3 { public int[][] I = new int[3][], R = new int[3][]; public bool[] Exact = new bool[3]; }		// (Exact: every corner of the pieces to the bit)
 		static Dictionary<int, Cut3> _Cuts( World x, List<LJ> All, string sFile, Dictionary<int, int> Par, string sWorld, bool bSay ) {
 			var Clip = new PasmClip( x.M.Read( x.M.Find( sWorld + ".wld" ) ) ); var Out = new Dictionary<int, Cut3>();
 			var Of = new Dictionary<int, Tuple<LJ, int>>(); foreach( LJ a in All ) for( int k = 0; k < a.T.Count; k++ ) if( a.T[k] >= 0 ) Of[a.T[k]] = Tuple.Create( a, k );
@@ -1213,7 +1223,7 @@ namespace Unpasm {
 				float[] q = asL[kv.Key].Split( '\t' )[0].Split( ' ' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); var C = new Cut3(); bool bOk = true;
 				for( int r = 0; r < 3 && bOk; r++ ) {
 					var t = Enumerable.Range( 0, 3 ).Select( c => { int e = (r + c) % 3; return new PasmClip.Vert { P = new Vec3( q[3 * e], q[3 * e + 1], q[3 * e + 2] ), A = new float[3] }; } ).ToArray();
-					List<PasmClip.Piece> Ps = Clip.Clip( t, PasmClip.FaceNormal( t ) ); var I = new List<int>(); var R = new List<int>(); var Left = new List<int>( kv.Value );
+					List<PasmClip.Piece> Ps = Clip.Clip( t, PasmClip.FaceNormal( t ) ); var I = new List<int>(); var R = new List<int>(); var Left = new List<int>( kv.Value ); int nOffBit = 0;
 					foreach( PasmClip.Piece p in Ps ) {
 						int nGot = -1, nTurn = 0;
 						foreach( int i in Left ) {
@@ -1221,11 +1231,13 @@ namespace Unpasm {
 							for( int z = 0; z < 3 && nGot < 0; z++ ) if( Enumerable.Range( 0, 3 ).All( c => { Vec3 a = h.Item1.L.Mesh.GetVertex( h.Item1.L.C.VB, v[(z + c) % 3] ).Pos, b = p.V[c].P; return Math.Abs( a.X - b.X ) + Math.Abs( a.Y - b.Y ) + Math.Abs( a.Z - b.Z ) < 0.003; } ) ) { nGot = i; nTurn = z; }
 							if( nGot >= 0 ) break;
 						}
-						if( nGot < 0 ) continue; Left.Remove( nGot ); I.Add( nGot ); R.Add( nTurn );
+						if( nGot < 0 ) continue; { var h = Of[nGot]; for( int c = 0; c < 3; c++ ) { Vec3 a = h.Item1.L.Mesh.GetVertex( h.Item1.L.C.VB, h.Item1.L.In[h.Item2][(nTurn + c) % 3] ).Pos, b = p.V[c].P; if( a.X != b.X || a.Y != b.Y || a.Z != b.Z ) nOffBit++; } }
+						Left.Remove( nGot ); I.Add( nGot ); R.Add( nTurn );
 					}
 					// (pieces the other way across from this corner: the triangle did not begin with it)
 					if( Left.Count > 0 ) { if( bSay ) Console.WriteLine( "  parent {0}: from corner {1} the cut gives {2} pieces, {3} of its {4} not among them", kv.Key, r, Ps.Count, Left.Count, kv.Value.Count ); }
 					if( Left.Count > 0 ) continue;
+					C.Exact[r] = nOffBit == 0;
 					C.I[r] = I.ToArray(); C.R[r] = R.ToArray();
 				}
 				if( C.I.All( z => z == null ) ) bOk = false;
@@ -1249,6 +1261,7 @@ namespace Unpasm {
 				}
 			}
 			Console.WriteLine( "{0}: parents in the clipper's order and corners: {1} of {2} in lists not stripped ({3} in order), {4} of {5} in stripped ones ({6} in order); {7} parents with a corner all their lists agree on, {8} without", sWorld, anOk[0], anAll[0], anOrder[0], anOk[1], anAll[1], anOrder[1], Fit.Values.Count( b => b != 0 ), Fit.Values.Count( b => b == 0 ) );
+			{ int nEx = 0, nSome = 0; foreach( var kv in Cu ) { int f; if( !Fit.TryGetValue( kv.Key, out f ) || f <= 0 ) f = 7; int e = 0; for( int r = 0; r < 3; r++ ) if( (f & (1 << r)) != 0 && kv.Value.I[r] != null && kv.Value.Exact[r] ) e |= 1 << r; if( e != 0 ) { nEx++; Fit[kv.Key] = e; } else { bool bAny = kv.Value.Exact.Any( z => z ); if( bAny ) nSome++; if( bSay ) Console.WriteLine( "  parent {0}: no corner gives its pieces to the bit{1}: {2}", kv.Key, bAny ? " but one its lists rule out" : "", File.ReadLines( sFile ).Skip( kv.Key ).First() ); } } Console.WriteLine( "{0}: {1} of {2} parents give their pieces to the bit from a corner their lists allow ({3} from another only)", sWorld, nEx, Cu.Count, nSome ); }
 			foreach( int p in Par.Values.Distinct() ) if( !Cu.ContainsKey( p ) ) Fit[p] = -1;		// (not what the clipper makes: left cut)
 			return Fit;
 		}
@@ -1748,7 +1761,15 @@ namespace Unpasm {
 			Console.WriteLine( "{0}: {1} lists and {2} materials' mixtures, {3} lines, {4} characters; {5} lists left out", sWorld, nL, nM, Out.Count, Out.Sum( s => s.Length + 1 ), nNot );
 		}
 
+		// (lab: lmjoint -at <.wld> <x,y,z>: the triangles of a source with a corner there)
+		static int _At( string sFile, string sAt ) {
+			float[] q = sAt.Split( ',' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) );
+			for( int s = 0; s < f.Segments.Count; s++ ) for( int m = 0; m < f.Segments[s].Materials.Count; m++ ) { ApeSegment sg = f.Segments[s]; ApeMaterial a = sg.Materials[m]; for( int n = 0; n < a.NumIndices / 3; n++ ) { var P = Enumerable.Range( 0, 3 ).Select( c => sg.Verts[(int)sg.Indices[(int)a.FirstIndex + n * 3 + c]].Pos ).ToArray(); if( P.Any( p => Math.Abs( p.X - q[0] ) + Math.Abs( p.Y - q[1] ) + Math.Abs( p.Z - q[2] ) < 0.02 ) ) Console.WriteLine( "{0}.{1}:{2} {3} {4}", sg.Name, m, n, a.Layers[0].Texnames[0], string.Join( " ", P.Select( p => string.Format( "({0:0.###},{1:0.###},{2:0.###})", p.X, p.Y, p.Z ) ) ) ); } }
+			return 0;
+		}
+
 		public static int Run( string[] asArgs ) {
+			if( asArgs.Length > 3 && asArgs[1] == "-at" ) return _At( asArgs[2], asArgs[3] );
 			Func<string, int> Opt = s => Array.IndexOf( asArgs, s );
 			bool bAll = Opt( "-v" ) > 0;
 			using( Mst M = new Mst( asArgs[1] ) ) {

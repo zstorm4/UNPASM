@@ -369,6 +369,7 @@ namespace Unpasm {
 		public static bool OneLayerLerp = true, EnvSlotUnused = true;
 		public static bool OneLayerWorlds = true;		// (--noonelayerworlds: the lerp rule for object meshes only, as before)
 		public static int OneLayerLerpCount, EnvSlotUnusedCount;
+		public static bool LooseInWorlds = true;			// (the same in a world: Rocket 1's banks, whose second layer their shader does not draw; found by W2 in bake h12)
 		static bool _bObjectMesh;
 
 		// The one texture instance in a material's block that nothing of the material points to (null: none,
@@ -581,8 +582,8 @@ namespace Unpasm {
 			// (meshwork\a2\sv: every shader number, the environment slot filled / a second layer used): the liquid shaders
 			// of one layer make it from the base layer's environment slot (gorrwater's demorefl); any other one-layer
 			// shader makes it from a second layer the art has in use, which the shader never draws (gorrgrate01's
-			// temc_ref03).  Object meshes only...
-			if( EnvSlotUnused && _bObjectMesh && nLayers == 1 && !bEnvInLayer && Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] == "" ) {
+			// temc_ref03).  In worlds too (Rocket 1)...
+			if( EnvSlotUnused && (_bObjectMesh || LooseInWorlds) && nLayers == 1 && !bEnvInLayer && Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] == "" ) {
 				XbTexRef Loose = _LooseTexInst( Mesh, Mtl );
 				if( Loose != null ) {
 					if( nShader == APE_LIQUID_ENV || nShader == APE_LIQUID_MOLTEN_1LAYER ) {

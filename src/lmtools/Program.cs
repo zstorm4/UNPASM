@@ -157,6 +157,7 @@ namespace Unpasm {
 				case "volfile":	return VolKeys.VolFile( asArgs );
 				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "lmjoint":	return JointOrder.Run( asArgs );
+				case "clipat":	return ClipAt.Run( asArgs );
 				case "clipattr":	return ClipAttr.Run( asArgs );
 				case "clipalpha":	return ClipAlpha.Run( asArgs );
 				case "clipweld":	return ClipWeld.Run( asArgs );
@@ -5451,6 +5452,7 @@ namespace Unpasm {
 				if( asArgs[i] == "--noonelayerworlds" ) { Decompile.OneLayerWorlds = false; continue; }
 				if( asArgs[i] == "--noonelayerlerp" ) { Decompile.OneLayerLerp = false; continue; }		// (a lerp shader on one layer written as two layers, as before)
 				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
+				if( asArgs[i] == "--noworldloose" ) { Decompile.LooseInWorlds = false; continue; }
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }

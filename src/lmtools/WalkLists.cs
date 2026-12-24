@@ -156,6 +156,17 @@ namespace Unpasm {
 					}
 					File.WriteAllBytes( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".wld" ), o.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".aid" ), true );
 				}
+				// (-v: a list's triangles the source files under another kind, or has not at all)
+				if( KindOrder.s_bSay ) foreach( KindOrder.ListIn L in KindOrder.Lists( f, w ) ) if( L.In.Count < L.Want.Count ) {
+					var Have = L.In.Select( t => Decompile._RotKey( t[0], t[1], t[2] ) ).ToList(); ApeSegment sg = L.M.Sg;
+					foreach( int[] t in L.Want ) {
+						if( Have.Remove( Decompile._RotKey( t[0], t[1], t[2] ) ) ) continue;
+						Vec3[] q = t.Select( i => L.Mesh.GetVertex( L.C.VB, i ).Pos ).ToArray(); var In = new List<string>();
+						for( int m = 0; m < sg.Materials.Count; m++ ) for( int i = (int)sg.Materials[m].FirstIndex; i + 2 < sg.Materials[m].FirstIndex + sg.Materials[m].NumIndices; i += 3 )
+							if( q.All( x => Enumerable.Range( 0, 3 ).Any( c => { Vec3 y = sg.Verts[(int)sg.Indices[i + c]].Pos; return Math.Abs( x.X - y.X ) + Math.Abs( x.Y - y.Y ) + Math.Abs( x.Z - y.Z ) < 0.002; } ) ) ) In.Add( m + " (" + sg.Materials[m].Layers[0].Texnames[0] + ")" );
+						Console.WriteLine( "  {0}: {1} not under its kind {2}: {3}", KindOrder.KeyOf( L ), string.Join( " ", q.Select( x => x.ToString() ) ), L.M.Idx, In.Count == 0 ? "nowhere" : "in material " + string.Join( ", ", In ) );
+					}
+				}
 				if( bSolve ) {
 					string sOut = Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".lines" ); File.Delete( sOut );
 					foreach( KindOrder.ListIn L in KindOrder.Lists( f, w ) ) if( L.In.Count == L.Want.Count && !KindOrder.Right( L, L.In ) ) File.AppendAllLines( sOut, KindOrder.OrderLine( L, L.In ).Select( x => "now " + x ) );

@@ -134,7 +134,7 @@ namespace Unpasm {
 					if( sOut != null ) {
 						if( bDirect ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Direct( f, w ) );
 						if( bCorners ) { Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Corners( f, w ) ); Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Regroup( f, w ) ); Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Undrawn( f, w ) ); }
-						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w ) );
+						Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Apply( f, w, bCorners ) );
 						if( nMax > 0 ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Search( f, w, nMax, No, LightPack.Scorer( f, Path.ChangeExtension( sFile, ".aid" ), M, w ) ) );
 						File.WriteAllBytes( Path.Combine( sOut, e.Base.ToLowerInvariant() + ".wld" ), f.Write() );
 						continue;

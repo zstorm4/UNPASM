@@ -143,6 +143,9 @@ namespace Unpasm {
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
+				case "wldkeys":	return WorldKeys.Run( asArgs );
+				case "parents":	return ParentFinder.Run( asArgs );
+				case "clipcheck":	return ClipCheck.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -4726,10 +4729,15 @@ namespace Unpasm {
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
 			bool bRefit = Wanted.Remove( "--refit" );
+			// (--makewalk <folder>: "#! walk" lines from the designers' source there, and the world made with them: WalkMaker.cs)
+			int nMakeWalk = Array.IndexOf( asArgs, "--makewalk" );
+			string sMakeWalk = nMakeWalk > 0 ? asArgs[nMakeWalk + 1] : null;
+			if( sMakeWalk != null ) { Wanted.Remove( "--makewalk" ); Wanted.Remove( sMakeWalk ); WalkMaker.s_bSay = Wanted.Remove( "-v" ); }
 			if( Wanted.Remove( "--nostepkey" ) ) ApeTris.StepKey = false;				// (a triangle "#! apetris -step" moved keyed for "#! order" by its corners as moved, as before 12/23)
 			// (--kinds, --kindsdirect: every world as its data file's "#! kinds" / "#! kinds direct" would have it)
 			bool bKinds = Wanted.Remove( "--kinds" ), bKindsDirect = Wanted.Remove( "--kindsdirect" );
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
+			if( Wanted.Remove( "--novrrule" ) ) Decompile.VrRule = false;				// (vertex radiosity or painted by the count of colours, as before 12/24)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
 			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
 			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
@@ -4776,10 +4784,46 @@ namespace Unpasm {
 									Colors.ByOther.Count > 0 ? " (+ " + string.Join( ", ", Colors.ByOther.OrderByDescending( p => p.Value ).Select( p => p.Key + " " + p.Value ) ) + ")" : "",
 									Colors.FromMax, Colors.FromOther, Colors.FromNeighbor, Colors.FromMaterial, Colors.Unknown, Colors.Vertices, Colors.FlipV ? " (V flipped)" : "", Colors.Ambiguous > 0 ? string.Format( "; {0} not placed have a UV the scene colors two ways", Colors.Ambiguous ) : "", Colors.FromTriangle, Colors.Brighter, Colors.Checked, Colors.FromFit, Colors.ScenesRejected ) );
 						}
+						if( Colors.Primary == null ) Decompile.SetVrCorners( false );		// (Decompile.VrRule: vertex radiosity corners black)
 						if( bStoredColors ) r.Warnings.Insert( 0, string.Format( "{0} vertex radiosity vertices' art colors from the stored answer", LmData.ApplyColors( r.Ape, Rec.ColorLines ) ) );
+						Decompile.SetVrCorners( true );			// (Decompile.VrRule: painted corners as retail has them)
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
+						if( sMakeWalk != null && Rec != null ) {
+							string sDes = Path.Combine( sMakeWalk, sWorld + ".wld" );
+							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
+							var Say = new System.Text.StringBuilder();
+							int nOwn; ApeFile fDes = ApeFile.Read( File.ReadAllBytes( sDes ) );
+							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn );
+							Func<List<string>, int> KeysOf = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
+							if( nOwn > 0 ) {
+								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn );
+								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
+								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
+								if( nFront > nEnd ) Rec.Walk = Front;
+							}
+							// (a kind of nothing but undrawn triangles with no collision has only the designers' word: left out where retail's volume keys
+							// agree better without it, Journey 2's "startstop")
+							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK-- ) {
+								if( !Rec.Walk[nK].StartsWith( "#! walk kind " ) || !Rec.Walk[nK + 1].StartsWith( "#! walk tris " ) ) continue;
+								if( Rec.Walk[nK + 1].Split( ' ' ).Skip( 3 ).Any( x => x[0] != 'N' ) ) continue;
+								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
+								if( KeysOf( Less ) > KeysOf( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
+							}
+							Directory.CreateDirectory( Path.Combine( asArgs[2], "Walk" ) );
+							File.WriteAllLines( Path.Combine( asArgs[2], "Walk", sWorld + ".txt" ), Rec.Walk );
+							Rec.Walk = Rec.Walk.Select( x => x.Substring( 8 ) ).ToList(); Rec.OnlyWalk();
+							Console.WriteLine( "{0,-14} {1}", sWorld, Say );
+						}
+						double fMetricBefore = -1;
+						if( Rec != null && Rec.Walk.Count > 0 ) {
+							// (the budget stays the pieces' area metric, which is what pasm sums over its own cut triangles)
+							int nTrisWalk;
+							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisWalk );
+							VrSplits.Clear();
+							r.Warnings.Insert( 0, LmWalk.Apply( r.Ape, Rec.Walk ) );
+						}
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
 						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
@@ -4829,7 +4873,6 @@ namespace Unpasm {
 						if( sTies != null ) r.Warnings.Insert( 0, sTies );
 						// (and, where the answer says so ("#! snapcells"), each vertex stepped back to its own side of the vis cell planes,
 						// last of all; the budget below is the unsnapped source's, as worker 2's candidate had it)
-						double fMetricBefore = -1;
 						if( Rec != null && Rec.SnapCells != null ) {
 							int nTrisBefore;
 							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisBefore );

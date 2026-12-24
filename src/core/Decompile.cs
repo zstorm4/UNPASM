@@ -101,6 +101,44 @@ namespace Unpasm {
 		// world's without that material's own vote, -1 on a channel no other material speaks for: nothing is under it and
 		// nothing at it, so we06's prism, the only varied unlit material of its world, is still caught as grey...)
 		public static bool VrTests;
+		// Who set an unlit world material's vertex colours, told by the colours alone (12/24, agent W5; both programs, lmtools worlds --novrrule):
+		//   - a triangle with a channel under 2 is painted. pasm bakes no vertex darker than its ambient minimum, and that is never under 2
+		//     (a minimum of 0 compiles as 2), so black is always the art's. Over retail's 58 worlds no triangle has only some of its corners
+		//     like that, and of the 26,195 the designers' sources hold whole none is *vertrad. pasm merges a painted material with a *vertrad
+		//     one (KongMatProperties_t::Equals does not compare the flag), so one compiled material can hold both: it is split (VrSplits).
+		//   - what is left of the material is painted where every corner is grey and none lies at the floor, else vertex radiosity: right for
+		//     all but 25 of the designers' 264,309 triangles. Until now more than four colours were asked for, so a small or dark vertex-lit
+		//     material was written as painted, in retail's baked colours, and a two-sided one had its front's light on both sides...
+		// A stored "#! vertrad" / "#! novertrad" answers for a material that holds only one of the two...
+		public static bool VrRule = true;
+		// (the corners the rule told: painted ones with retail's colour, vertex radiosity ones it alone found with black, as the art's are)
+		public static List<KeyValuePair<ApeVert, uint>> VrCorners = new List<KeyValuePair<ApeVert, uint>>();
+		public static bool IsPainted( uint nARGB ) { return ((nARGB >> 16) & 255) < 2 || ((nARGB >> 8) & 255) < 2 || (nARGB & 255) < 2; }
+		public static bool VrRuleOf( XbMesh Mesh, XbMaterial Mtl, int[] anFloor, out int nPainted, out int nTris ) {
+			bool bGrey = true;
+			nPainted = 0; nTris = 0;
+			foreach( XbCluster c in Mtl.Clusters ) {
+				foreach( int[] t in Mesh.Triangles( c ) ) {
+					nTris++;
+					if( t.Any( i => IsPainted( Mesh.GetVertex( c.VB, i ).ARGB ) ) ) { nPainted++; continue; }
+					foreach( int i in t ) {
+						uint n = Mesh.GetVertex( c.VB, i ).ARGB;
+						int r = (int)((n >> 16) & 255), g = (int)((n >> 8) & 255), b = (int)(n & 255);
+						if( r != g || g != b || (r == anFloor[0] && g == anFloor[1] && b == anFloor[2]) ) bGrey = false;
+					}
+				}
+			}
+			return nPainted < nTris && !bGrey;
+		}
+		// (the vertex radiosity corners before a stored answer's "#! colors" lines, which may know better, and only where no scene of the art
+		// answered; the painted ones after them, since those lines name a vertex radiosity material's corners all alike)...
+		public static void SetVrCorners( bool bPainted ) {
+			foreach( var p in VrCorners ) {
+				if( (p.Value != 0xff000000) != bPainted ) continue;
+				p.Key.R = ((p.Value >> 16) & 255) / 255f; p.Key.G = ((p.Value >> 8) & 255) / 255f; p.Key.B = (p.Value & 255) / 255f;
+			}
+			if( bPainted ) VrCorners.Clear();
+		}
 		// Two-sided faces kept by their front (11/28, worker 4, Night Sneak 2): pasm wrote a two-sided material's fronts, then all
 		// their backs (v1, v0, v2: ApeToKongFormat.cpp 747-786), and a world volume's material went into two containers, the
 		// triangles facing the directional light, then those facing away, when four or more face away (MLSegment.cpp 121-240).
@@ -184,6 +222,7 @@ namespace Unpasm {
 					int[] anMin = { 256, 256, 256 }, anAt = new int[3];
 					foreach( XbCluster c in Mtl.Clusters ) {
 						foreach( int[] t in Mesh.Triangles( c ) ) {
+							if( VrRule && t.Any( i => IsPainted( Mesh.GetVertex( c.VB, i ).ARGB ) ) ) continue;
 							foreach( int i in t ) {
 								uint n = Mesh.GetVertex( c.VB, i ).ARGB;
 								int[] an = { (int)((n >> 16) & 255), (int)((n >> 8) & 255), (int)(n & 255) };
@@ -1199,7 +1238,15 @@ namespace Unpasm {
 					// (the two tests: all grey off the floor, or every triangle under it: not vertex radiosity; some under it: split)
 					HashSet<string> UnderKeys = null;
 					int[] anVrFloor = null;
-					if( VrTests && VrFloor != null && !bStoredVertRad && (nLMFlags & MAT_VERT_RADIOSITY) != 0 ) {
+					bool bRulePaint = false, bRuleVr = false;
+					if( VrRule && KeepLightMaps && VrFloor != null && nLMFlags != 0 ) {
+						int nPainted, nRuleTris;
+						bool bVr = VrRuleOf( Mesh, Mtl, VrFloor.For( Mtl ), out nPainted, out nRuleTris );
+						if( bStoredVertRad && nPainted == 0 ) bVr = (nLMFlags & MAT_VERT_RADIOSITY) != 0;
+						bRuleVr = bVr; bRulePaint = nPainted > 0;
+						if( bVr && nPainted > 0 ) { UnderKeys = new HashSet<string>(); anVrFloor = new[] { 2, 2, 2 }; }
+						nLMFlags = bVr && nPainted == 0 ? (MAT_VERT_RADIOSITY | MAT_DO_NOT_LM) : MAT_DO_NOT_LM;
+					} else if( VrTests && VrFloor != null && !bStoredVertRad && (nLMFlags & MAT_VERT_RADIOSITY) != 0 ) {
 						bool bGrey; int nUnder, nVrTris;
 						anVrFloor = VrFloor.For( Mtl );
 						VrVerdict( Mesh, Mtl, anVrFloor, out bGrey, out nUnder, out nVrTris );
@@ -1233,6 +1280,10 @@ namespace Unpasm {
 								}
 								if( UnderKeys != null && Tri.Any( i => _UnderFloor( Mesh.GetVertex( Cluster.VB, i ).ARGB, anVrFloor ) ) ) {
 									UnderKeys.Add( LmData.TriKey( Ape.Verts[(int)anTri[0]].Pos, Ape.Verts[(int)anTri[1]].Pos, Ape.Verts[(int)anTri[2]].Pos ) );
+								}
+								if( bRulePaint || bRuleVr ) {
+									bool bPaint = Tri.Any( i => IsPainted( Mesh.GetVertex( Cluster.VB, i ).ARGB ) );
+									for( int c = 0; c < 3 && (bPaint || bRuleVr); c++ ) VrCorners.Add( new KeyValuePair<ApeVert, uint>( Ape.Verts[(int)anTri[c]], bPaint ? Mesh.GetVertex( Cluster.VB, Tri[c] ).ARGB & 0x00ffffff : 0xff000000 ) );
 								}
 								Tris.Add( anTri );
 								long nColl;

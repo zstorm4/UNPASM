@@ -2,7 +2,7 @@
 // PasmClip.cs - pasm's cut of a world triangle at the vis cells (KongTriClipper.cpp ClipTri, ClipAgainstClipVolumes, ClipToPlane, AddPoly): one source triangle in,
 // its pieces out in the order pasm files them, each with its volume and its corners in pasm's order
 //////////////////////////////////////////////////////////////////////////////////////
-// Ported from the source, and from L4's port in Python (clip9.py, 12/08-12/23), corrected on the roundings; the winding test goes step by step in floats.
+// Ported from the source, and from L4's port in Python (clip9.py, 12/08-12/23), corrected on the roundings.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -43,7 +43,8 @@ namespace Unpasm {
 		static float _Dot( Vec3 a, Vec3 b ) { float x = a.X * b.X, y = a.Y * b.Y, z = a.Z * b.Z, s = x + y; return s + z; }
 		// (the distance to a plane in ClipToPlane: the differences floats, the sum on the x87)
 		static float _Far( Vec3 p, Vec3 q, Vec3 n ) { float dx = p.X - q.X, dy = p.Y - q.Y, dz = p.Z - q.Z; return (float)((double)dx * n.X + (double)dy * n.Y + (double)dz * n.Z); }
-		static Vec3 _Cross( Vec3 a, Vec3 b ) { float p = a.Y * b.Z, q = a.Z * b.Y, r = a.Z * b.X, s = a.X * b.Z, t = a.X * b.Y, u = a.Y * b.X; return new Vec3( p - q, r - s, t - u ); }
+		// (each difference of products on the x87, stored a float)
+		static Vec3 _Cross( Vec3 a, Vec3 b ) { return new Vec3( (float)((double)a.Y * b.Z - (double)a.Z * b.Y), (float)((double)a.Z * b.X - (double)a.X * b.Z), (float)((double)a.X * b.Y - (double)a.Y * b.X) ); }
 		static double _Mag2D( Vec3 a, Vec3 b ) { double x = (double)a.X - b.X, y = (double)a.Y - b.Y, z = (double)a.Z - b.Z; return x * x + y * y + z * z; }
 
 		float _CellPoint( Cell c, Vec3 p ) {

@@ -1358,6 +1358,8 @@ namespace Unpasm {
 					int nWas; Fit[g.Key] = (Fit.TryGetValue( g.Key, out nWas ) ? nWas : 7) & nBits;
 				}
 			}
+			foreach( LJ a in All ) { s_Open = null; a.Right = !a.Strip || _Wrong( a, a.P, true ) == 0; } s_Open = null;
+			if( bSay ) { foreach( var kv in _Bits( All, Par, Cu ) ) { int f = 7; foreach( int b in kv.Value.Values ) f &= b; if( f == 0 ) Console.WriteLine( "  parent {0}: no first corner for all its lists: {1}; given by the cut {2}", kv.Key, string.Join( " ", kv.Value.Select( q => q.Key.Key + ":" + q.Value ) ), string.Join( " | ", Enumerable.Range( 0, 3 ).Where( r => Cu[kv.Key].I[r] != null ).Select( r => r + " " + string.Join( " ", Cu[kv.Key].I[r].Zip( Cu[kv.Key].R[r], ( i, t ) => i + "." + t ) ) ) ) ); } }
 			// (a two-sided triangle's back is cut by itself, begun at the corner after its front's: what its pieces say of the front's first corner)
 			if( File.Exists( sFile + ".backs" ) ) {
 				var ParB = _ParentOf( sFile + ".backs", All ); var CuB = _Cuts( x, All, sFile + ".backs", ParB, sWorld, false ); int nAsked = 0, nTold = 0, nAgainst = 0;
@@ -1878,6 +1880,7 @@ namespace Unpasm {
 				if( !bGot && bSay ) Console.WriteLine( "    parent {0}: no first corner for all its lists: {1}", p, string.Join( " ", B[p].Select( q => q.Key.Key + ":" + q.Value ) ) );
 			}
 			Console.WriteLine( "{0}: {1} cut triangles with no first corner their lists share, {2} given one", sWorld, nBad, nDone );
+			{ s_Open = null; int nStill = 0; foreach( var kv in _Bits( Ls, Par, Cu ) ) { int f = 7; foreach( int b in kv.Value.Values ) f &= b; if( f == 0 ) { nStill++; if( bSay ) Console.WriteLine( "    still: parent {0}: {1}", kv.Key, string.Join( " ", kv.Value.Select( q => q.Key.Key + ":" + q.Value + (q.Key.Strip && _Wrong( q.Key, q.Key.P, true ) != 0 ? " WRONG" : "") ) ) ); } } if( nStill > 0 ) Console.WriteLine( "{0}: {1} of them without one after all", sWorld, nStill ); s_Open = null; }
 		}
 		static bool _Schedule( World x, List<Mat> Ms, List<LJ> Ls, Links Lk, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, Dictionary<int, long> Far, Touch Tch, long p0, Dictionary<int, int> OffOf, Dictionary<int, float[]> Corner, int nTries, string sWorld, bool bSay ) {
 			var Mine = Ms.SelectMany( m => m.Mine ).Distinct().ToList(); if( Mine.Any( a => a.Strip && !a.Right ) ) return false; bool bTwo = Ms[0].Two; if( bTwo ) return false;

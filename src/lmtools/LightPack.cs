@@ -428,6 +428,25 @@ namespace Unpasm {
 			};
 		}
 
+		// (a volume's charts and where the master has each: its box's left and top, null where its triangles are not all moved alike; PackSeq)
+		public static int[][] Places( ApeFile f, List<Tri> T, string sAid, Mst M, XbWorld w, int nVol, out Volume V ) {
+			var Lit = _Lit( M, w ); double fMB; if( !_Budget( sAid, out fMB ) ) throw new Exception( "no light_map_mbs in " + sAid );
+			V = Layout( T, Neighbours( T ), nVol, SampleSize( T, fMB ) ); var Out = new int[V.Charts.Count][];
+			for( int c = 0; c < V.Charts.Count; c++ ) {
+				Chart C = V.Charts[c]; List<int[]> All = null;
+				foreach( int i in C.Tris ) {
+					double[] uv = Texels( T[i], C, V.Lumel ); int[] o; List<Tuple<XbTex, double[]>> Ms; var Here = new List<int[]>();
+					if( Lit.TryGetValue( _Key( T[i], out o ), out Ms ) ) foreach( var x in Ms ) {
+						double du = x.Item2[0] * x.Item1.Width - uv[2 * o[0]], dv = x.Item2[1] * x.Item1.Height - uv[2 * o[0] + 1];
+						if( Enumerable.Range( 0, 3 ).All( k => Math.Abs( x.Item2[2 * k] * x.Item1.Width - uv[2 * o[k]] - Math.Round( du ) ) < 0.2 && Math.Abs( x.Item2[2 * k + 1] * x.Item1.Height - uv[2 * o[k] + 1] - Math.Round( dv ) ) < 0.2 ) ) Here.Add( new[] { C.U + (int)Math.Round( du ), C.V + (int)Math.Round( dv ) } );
+					}
+					All = All == null ? Here : All.Where( a => Here.Any( b => b[0] == a[0] && b[1] == a[1] ) ).ToList();
+				}
+				if( All != null && All.Count > 0 ) Out[c] = All[0];
+			}
+			return Out;
+		}
+
 		public static int Run( string[] asArgs ) {
 			if( asArgs.Length < 2 ) {
 				Console.Error.WriteLine( "usage: lmtools lmpack <built .wld> [-ss <lumel size>] [-vol n,...] [-check <mst> <world>] [-out <csv>]" );

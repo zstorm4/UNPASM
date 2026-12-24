@@ -839,6 +839,8 @@ namespace Unpasm {
 
 		// Whether an order gives all the compiled list shows: the strips index for index and the list, the vertices' numbers as first
 		// used, and the collision data's packets and first corners...
+		public static int LoOf( ListIn L ) { return _LoOf( L ); }
+		public static List<int[]> CornersOf( ListIn L, List<int[]> P ) { return _Corners( L, P ); }
 		static int _LoOf( ListIn L ) {		// (the first vertex the list brought into its buffer)
 			int nLo = 0, nOwn = L.Want.Max( t => t.Max() );
 			foreach( XbMaterial m in L.Mesh.Materials ) foreach( XbCluster c in m.Clusters ) {

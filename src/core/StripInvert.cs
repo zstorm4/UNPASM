@@ -1732,6 +1732,16 @@ namespace Unpasm {
 				}
 				if( R == null ) { FailOrd = FOrd; FailRot = FRot; }
 			}
+			// (still not: OldFirst's orders, which take a few runs, before the annealing's hundred thousands: godt_statue 1864, 2.2 of that
+			// mesh's 2.4 million runs.  The same search and the same kept order as SolveSib's, which came after all else: --nooldsoon)
+			if( R == null && OldSoon && OldFirst && AnnealSearch && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces && ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) {
+				int[] FOrd = FailOrd, FRot = FailRot;
+				bool bGood7;
+				string sOld;
+				List<int[]> R7 = SolveSib( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood7, out sOld, true );
+				if( R7 != null ) { R = R7; bGood = bGood7; sNote += " [before the annealing: " + sOld + "]"; }
+				else { FailOrd = FOrd; FailRot = FRot; }
+			}
 			// (still not: every round's wrongness added up and annealed: StripAnneal.cs)
 			if( R == null && AnnealSearch && !AnnealOff && WideNow && StartPref == null && StartOrd == null && !DupOwn && ListFaces.Count + StripFaces.Count <= AnnealMaxFaces ) {
 				int[] FOrd = FailOrd, FRot = FailRot;
@@ -1763,7 +1773,7 @@ namespace Unpasm {
 		// order, gone on from the next time, or none)
 		class _SibKept { public string Note; public int[] Ord, Rot; }
 		static Dictionary<ulong, _SibKept> _SibKeep = new Dictionary<ulong, _SibKept>();
-		public static List<int[]> SolveSib( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+		public static List<int[]> SolveSib( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote, bool bOldOnly = false ) {
 			ulong h = HashList( HashList( HashList( 29, ListFaces ) * 31, StripFaces ) * 31, TargetStrips );
 			h = _HashOf( h, new[] { nLo, aInfo == null ? 0 : 1, nBudget, nSeed, SibStart && Sibs != null ? Sibs.Count : 0 } );
 			if( aInfo != null ) h = HashList( h, aInfo );
@@ -1815,11 +1825,12 @@ namespace Unpasm {
 				return R;
 			}
 #endif
-			R = _SolveSibAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote );
+			R = _SolveSibAll( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood, out sNote, bOldOnly );
+			if( R == null && bOldOnly ) return null;		// (the rest is asked for later)
 			_SibKeep[h] = new _SibKept { Note = sNote, Ord = R == null ? null : (int[])LastOrd.Clone(), Rot = R == null ? null : (int[])LastRot.Clone() };
 			return R;
 		}
-		static List<int[]> _SolveSibAll( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+		static List<int[]> _SolveSibAll( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote, bool bOldOnly ) {
 			bGood = false;
 			sNote = "";
 			int[] FOrd = FailOrd, FRot = FailRot;
@@ -1832,10 +1843,11 @@ namespace Unpasm {
 				sNote += " [old vertices' faces by number: " + s.Note + "]";
 				if( R != null ) { OldSolved++; return R; }
 			}
+			if( bOldOnly ) return null;
 			if( Drift && ListFaces.Count + StripFaces.Count <= WideMaxFaces ) {
 				for( int nW = 0; nW < 2; nW++ ) {
 					StripInvert s = new StripInvert();
-					s.m_bDrift = s.m_bHidOwn = true;
+					s.m_bDrift = s.m_bHidOwn = s.m_bDriftAlone = true;
 					s.m_bOld = nW == 1;
 					if( nW == 1 && !ListFaces.Concat( StripFaces ).Any( f => f.Max() < nLo ) ) break;
 					DriftTried++;
@@ -1866,7 +1878,9 @@ namespace Unpasm {
 		public static int DriftMore = 6, DriftBack = 20000;
 		static readonly double[] s_afDrift = { 2.0, 1.2, 0.7, 0.4 };		// (how readily a loss is kept: another each time it goes back to the furthest)
 		public static int DriftTried, DriftSolved;
-		bool m_bDrift;
+		bool m_bDrift, m_bDriftAlone;
+		public static bool OldSoon = true;				// (--nooldsoon)
+		public static long DriftAlone = 100000;			// (where all else has left the list: runs since the last gain at most; 0: by DriftFaces only.  grzazomba00's 24 faces: 2 x 2.5 million runs, none solved)
 		static int _DriftScore( Res R ) { return R.Solved ? int.MaxValue : R.Bad > R.Rounds ? (R.Rounds + 1) * 4 + R.Sub : R.Bad * 4 + (R.Off < 0 || R.Off >= 1000 ? 0 : R.Off == 1 ? 3 : R.Off <= 3 ? 2 : 1); }
 		bool _Drift( ref int[] Ord, ref int[] Rot, ref Res Cur, int nSeed, out int nRuns ) {
 			Random Rnd = new Random( nSeed ^ 0x2f6e2b1 );
@@ -1875,6 +1889,7 @@ namespace Unpasm {
 			long nX;
 			if( long.TryParse( Environment.GetEnvironmentVariable( "UNPASM_DRIFTFACES" ), out nX ) ) nMax = nX / N;
 #endif
+			if( m_bDriftAlone && DriftAlone > 0 ) nMax = Math.Min( nMax, DriftAlone );
 			// (the faces that hang together over shared vertices)
 			int[] Up = Enumerable.Range( 0, N ).ToArray();
 			Func<int, int> Top = i => { while( Up[i] != i ) i = Up[i] = Up[Up[i]]; return i; };

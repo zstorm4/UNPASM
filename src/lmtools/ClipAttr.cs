@@ -1,0 +1,41 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// ClipAttr.cs - lmtools clipattr <mst> <folder of whole-triangle .wld> [<world>...]: what the clipper's port makes of normals, UVs and alphas at the cut, against the compiled vertices
+//////////////////////////////////////////////////////////////////////////////////////
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace Unpasm {
+	static class ClipAttr {
+		static string _P( Vec3 p ) { return FBits.Of( p.X + 0f ).ToString( "x8" ) + FBits.Of( p.Y + 0f ).ToString( "x8" ) + FBits.Of( p.Z + 0f ).ToString( "x8" ); }
+		public static int Run( string[] asArgs ) {
+			var Want = new HashSet<string>( asArgs.Skip( 3 ), StringComparer.OrdinalIgnoreCase );
+			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
+				string sFile = Path.Combine( asArgs[2], e.Base.ToLowerInvariant() + ".wld" ); if( !File.Exists( sFile ) ) continue;
+				XbWorld w = XbWorld.Read( M, e ); var C = new PasmClip( M.Read( e ) ); PasmClip.AlphaAt = 5; ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) ); var Tri = new Dictionary<string, List<XbMesh.Vertex[]>>();
+				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbMaterial m in X.Materials ) foreach( XbCluster c in m.Clusters ) foreach( int[] t in X.Triangles( c ) ) {
+					XbMesh.Vertex[] q = t.Select( i => X.GetVertex( c.VB, i ) ).ToArray(); string k = v.ID + "|" + (m.Layers[0] == null ? "" : (m.Layers[0].Name ?? "").ToLowerInvariant()) + string.Join( "", q.Select( x => _P( x.Pos ) ).OrderBy( z => z, StringComparer.Ordinal ) );
+					List<XbMesh.Vertex[]> L; if( !Tri.TryGetValue( k, out L ) ) Tri[k] = L = new List<XbMesh.Vertex[]>(); L.Add( q ); } }
+				int nCut = 0, nN = 0, nU = 0, nA = 0, nNear = 0, nLit = 0, nLitA = 0; var Say = new List<string>();
+				foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) if( ((m.Flags | m.Commands.Flags) & 1) == 0 && m.Layers[0].TwoSided == 0 ) for( int i = 0; i + 2 < m.NumIndices; i += 3 ) {
+					ApeVert[] o = Enumerable.Range( 0, 3 ).Select( k => sg.Verts[(int)sg.Indices[(int)m.FirstIndex + i + k]] ).ToArray(); var t = o.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z, x.U[0], x.V[0], x.A } } ).ToArray(); bool bVr = ((m.Flags | m.Commands.Flags) & 0x80) != 0;
+					foreach( PasmClip.Piece p in C.Clip( t, PasmClip.FaceNormal( t ) ) ) {
+						if( !p.Cut ) continue; List<XbMesh.Vertex[]> L;
+						if( !Tri.TryGetValue( p.Vol + "|" + (m.Layers[0].Texnames[0] ?? "").ToLowerInvariant() + string.Join( "", p.V.Select( x => _P( x.P ) ).OrderBy( z => z, StringComparer.Ordinal ) ), out L ) || L.Count > 1 ) continue;
+						foreach( PasmClip.Vert x in p.V ) {
+							if( x.Orig ) continue; XbMesh.Vertex y = L[0].First( z => _P( z.Pos ) == _P( x.P ) ); nCut++;
+							if( FBits.Of( y.Norm.X + 0f ) == FBits.Of( x.A[0] + 0f ) && FBits.Of( y.Norm.Y + 0f ) == FBits.Of( x.A[1] + 0f ) && FBits.Of( y.Norm.Z + 0f ) == FBits.Of( x.A[2] + 0f ) ) nN++;
+							if( FBits.Of( y.U[0] + 0f ) == FBits.Of( x.A[3] + 0f ) && FBits.Of( y.V[0] + 0f ) == FBits.Of( x.A[4] + 0f ) ) nU++;
+							int a = (int)((double)x.A[5] * 255.0) & 255, b = (int)(y.ARGB >> 24); if( a == b ) nA++; else { if( Math.Abs( a - b ) == 1 ) nNear++; if( bVr ) nLitA++; if( Say.Count < 12 && a != 255 || Say.Count < 6 ) Say.Add( string.Format( "  {0}{1}: made {2} retail {3}; corners {4}; at {5}", m.Layers[0].Texnames[0], bVr ? " vr" : "", a, b, string.Join( " ", o.Select( z => (z.A * 255).ToString( "F2" ) ) ), string.Join( " ", o.Select( z => { double d = Math.Sqrt( Math.Pow( (double)z.Pos.X - x.P.X, 2 ) + Math.Pow( (double)z.Pos.Y - x.P.Y, 2 ) + Math.Pow( (double)z.Pos.Z - x.P.Z, 2 ) ); return d.ToString( "F2" ); } ) ) ) ); }
+							if( bVr ) nLit++;
+						}
+					}
+				}
+				Console.WriteLine( "{0,-12} {1} cut vertices: normals {2}, UVs {3}, alphas {4} right ({5} one off); vertex radiosity {6}, {7} of them wrong", e.Base, nCut, nN, nU, nA, nNear, nLit, nLitA ); foreach( string s in Say ) Console.WriteLine( s );
+			}
+			return 0;
+		}
+	}
+}

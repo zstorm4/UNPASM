@@ -305,7 +305,14 @@ namespace Unpasm {
 				if( L.Count == 0 ) { nEmpty++; continue; }
 				var Src = L.GroupBy( d => From[d].Seg + "." + From[d].Mtl ).OrderByDescending( g => g.Count() ).First().Key;
 				if( L.All( d => Bare.Contains( d ) ) ) BareKinds.Add( Out.Count( z => z.StartsWith( "#! walk kind " ) ) );
-				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) );
+				// (what it collides with is read from the master, but of a kind that left no trace there only the art tells; so of one the art lets collide with nothing)
+				ApeCommands cA = m.Commands, cM = f.Segments[int.Parse( Src.Split( '.' )[0] )].Materials[int.Parse( Src.Split( '.' )[1] )].Commands; string sColl = "";
+				if( cA.NoColl != cM.NoColl || cA.CollID != cM.CollID || cA.CollMask != cM.CollMask || cA.ReactType != cM.ReactType || cA.SurfaceType != cM.SurfaceType ) {
+					bool bBare = (_Flags( m ) & 1) != 0 && L.Where( d => Bare.Contains( d ) ).Sum( d => d.Area ) > 0.5 * L.Sum( d => d.Area );
+					string sC = string.Format( "c{0}/{1}/{2}/{3}/{4}", cA.NoColl, cA.CollID, cA.CollMask, cA.ReactType, cA.SurfaceType );
+					if( bBare ) sColl = " " + sC; if( s_bSay ) Say.AppendFormat( "  collision: {0} {1} flags {2:x}, {3} triangles: the art {4}, the master c{5}/{6}/{7}/{8}/{9}{10}\n", Src, L[0].Tex, _Flags( m ), L.Count, sC, cM.NoColl, cM.CollID, cM.CollMask, cM.ReactType, cM.SurfaceType, bBare ? ", the art's taken" : "" );
+				}
+				Out.Add( string.Format( "#! walk kind {0} {1:x} {2} {3}", Src, _Flags( m ), _Two( m ) ? 1 : 0, m.Commands.OrderNum ) + sColl );
 				var S = new StringBuilder( "#! walk tris" );
 				for( int i = 0; i < L.Count; ) {
 					string s = Item[L[i]]; int n = 1;

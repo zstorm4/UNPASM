@@ -4,8 +4,9 @@
 //
 // Author: 3DS port
 //////////////////////////////////////////////////////////////////////////////////////
-// walklists <mst> <folder of .wld> <out folder> [<world>...] [-v] [-solve]: <out>\<world>.tsv as "wldkinds -strips", a line a world printed; -solve: each list drawn
-//   otherwise with all its triangles there searched (KindOrder.Search), its order now and the one found into <out>\<world>.lines
+// walklists <mst> <folder of .wld> <out folder> [<world>...] [-v] [-solve] [-wld]: <out>\<world>.tsv as "wldkinds -strips", a line a world printed; -solve: each list drawn
+//   otherwise with all its triangles there searched (KindOrder.Search), its order now and the one found into <out>\<world>.lines;
+//   -wld: the pieces written as <out>\<world>.wld with the source's .aid beside it, for "lmpack ... -check" (not for pasm)
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -132,14 +133,29 @@ namespace Unpasm {
 		}
 
 		public static int Run( string[] asArgs ) {
+			bool bWld = asArgs.Contains( "-wld" ); asArgs = asArgs.Where( x => x != "-wld" ).ToArray();
 			bool bSolve = asArgs.Contains( "-solve" ); asArgs = asArgs.Where( x => x != "-solve" ).ToArray();
 			KindOrder.s_bSay = asArgs.Contains( "-v" ); asArgs = asArgs.Where( x => x != "-v" ).ToArray(); Directory.CreateDirectory( asArgs[3] );
 			var Want = new HashSet<string>( asArgs.Skip( 4 ), StringComparer.OrdinalIgnoreCase );
 			using( Mst M = new Mst( asArgs[1] ) ) foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
 				string sFile = Path.Combine( asArgs[2], e.Base.ToLowerInvariant() + ".wld" ); if( !File.Exists( sFile ) ) continue;
 				XbWorld w = XbWorld.Read( M, e ); KindOrder.Both.Clear();
-				ApeFile f = Cut( ApeFile.Read( File.ReadAllBytes( sFile ) ), M.Read( e ), KindOrder.Both );
+				ApeFile a = ApeFile.Read( File.ReadAllBytes( sFile ) );
+				if( bWld ) { int k = 0; foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) m.Layers[0].Texnames[Decompile.LIGHTMAP_SLOT] = "k" + k++; }		// (each a kind of its own, as the walk has them)
+				ApeFile f = Cut( a, M.Read( e ), KindOrder.Both );
 				using( var Tsv = new StreamWriter( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".tsv" ) ) ) Console.WriteLine( "{0}: {1}", e.Base, KindOrder.Strips( f, w, Tsv, e.Base.ToLowerInvariant() ) );
+				if( bWld ) {
+					// (the backs are there already; a first segment holds the kinds in the source's order, as KindOrder.Apply's)
+					var Seeds = new ApeSegment { Name = "kinds", Unused = f.Segments[0].Unused }; Seeds.Verts.Add( f.Segments[0].Verts[0] );
+					foreach( ApeMaterial m in a.Segments.SelectMany( s => s.Materials ) ) { ApeMaterial q = LmWalk.Copy( m ); q.FirstIndex = (uint)Seeds.Indices.Count; q.NumIndices = 3; Seeds.Indices.AddRange( new uint[3] ); Seeds.Materials.Add( q ); }
+					ApeFile o = ApeFile.Read( File.ReadAllBytes( sFile ) ); o.Segments.Clear(); o.Segments.Add( Seeds ); o.Segments.AddRange( f.Segments );
+					foreach( ApeMaterial m in o.Segments.SelectMany( s => s.Materials ) ) {
+						foreach( ApeLayer l in m.Layers ) l.TwoSided = 0;
+						// (KongDef.cpp 1842: a surface that glows evenly, over 0.9 in each colour with no mask, takes no lightmap)
+						ApeLayer b = m.Layers[0]; if( b.Commands.UseEmissiveColor != 0 && b.SelfIllumRGB.X > 0.9f && b.SelfIllumRGB.Y > 0.9f && b.SelfIllumRGB.Z > 0.9f && string.IsNullOrEmpty( b.Texnames[2] ) && m.Commands.ShaderNum != 4 ) { m.Flags |= 4; m.Commands.Flags |= 4; }
+					}
+					File.WriteAllBytes( Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".wld" ), o.Write() ); File.Copy( Path.ChangeExtension( sFile, ".aid" ), Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".aid" ), true );
+				}
 				if( bSolve ) {
 					string sOut = Path.Combine( asArgs[3], e.Base.ToLowerInvariant() + ".lines" ); File.Delete( sOut );
 					foreach( KindOrder.ListIn L in KindOrder.Lists( f, w ) ) if( L.In.Count == L.Want.Count && !KindOrder.Right( L, L.In ) ) File.AppendAllLines( sOut, KindOrder.OrderLine( L, L.In ).Select( x => "now " + x ) );

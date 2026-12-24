@@ -1753,7 +1753,9 @@ namespace Unpasm {
 		static void _Segs( World x, List<Mat> All, List<LJ> Ls, Links Lk, Dictionary<string, List<Alt>> Alts, Dictionary<int, int> Par, Dictionary<int, Cut3> Cu, Dictionary<int, int> OffOf, Random Rng, string sWorld, bool bSay ) {
 			var Kong = KindOrder.KongOrder( x.F ); int nAll = 0, nBox = 0, nWas = 0, nPut = 0, nHopeless = 0; float f; var Un = new Dictionary<ApeMaterial, KindOrder.UnList>(); foreach( var u in KindOrder.UndrawnLists( x.F, x.W ) ) Un[u.A.M] = u;
 			// (one segment: 0 right or its box's centre, 1 put right, 2 left)
+			double fLeast = 0; Func<float, double> UlpOf = v => Math.Pow( 2, Math.Floor( Math.Log( Math.Max( 1e-3, Math.Abs( v ) ), 2 ) ) - 23 );
 			Func<IGrouping<int, Mat>, int, bool, int> One = ( g, nMost, bTell ) => {
+				fLeast = 0;
 				if( g.All( m => m.Mine.Count == 0 ) ) return 0; ApeSegment sg = x.F.Segments[g.Key]; Vec3 W = g.First( m => m.Mine.Count > 0 ).Mine[0].L.Mesh.Segs[0].Sphere.Pos; nAll++;
 				var Seq = new List<List<float[]>>(); var AltsOf = new List<List<Alt>>(); var MatOf = new List<Mat>(); int nC = 0; var UnOf = new List<Tuple<ApeMaterial, List<int[]>>>();
 				foreach( ApeMaterial am in Kong[sg] ) {
@@ -1774,8 +1776,13 @@ namespace Unpasm {
 				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && AltsOf[i].Count == 1 && !MatOf[i].Two ) { var More = _Others( MatOf[i], AltsOf[i][0], Par, Cu, Lk, OffOf, 40, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
 				for( int i = 0; i < Seq.Count; i++ ) if( AltsOf[i] != null && MatOf[i].Mine.Count > 1 && !MatOf[i].Two ) { var More = _Mixes( MatOf[i], AltsOf[i], Par, Lk, OffOf, 60, Rng ); AltsOf[i] = AltsOf[i].Concat( More ).ToList(); foreach( Alt q in More ) Seq[i].Add( _AltCorners( x, MatOf[i], q ) ); }
 				nWas++; var Seen = new[] { new SortedDictionary<long, int>(), new SortedDictionary<long, int>(), new SortedDictionary<long, int>() }; bool bDone = false; int nTried = 0, nHits = 0; double fWays = 1; foreach( var q in Seq ) fWays *= q.Count;
+				fLeast = double.MaxValue;
+				if( fWays <= 1 ) { Vec3 V1; _Chain3( Seq.Select( q => q[0] ), nC, W, out f ); V1 = s_vLast; fLeast = Math.Abs( (double)V1.X - W.X ) / UlpOf( W.X ) + Math.Abs( (double)V1.Y - W.Y ) / UlpOf( W.Y ) + Math.Abs( (double)V1.Z - W.Z ) / UlpOf( W.Z ); } nMost = (int)Math.Min( nMost, 4 * fWays + 10 );
+				int[] anCur = null; double fDCur = 0; int[] Many = Enumerable.Range( 0, Seq.Count ).Where( i => Seq[i].Count > 1 ).ToArray(); Func<float, double> Ulp = v => Math.Pow( 2, Math.Floor( Math.Log( Math.Max( 1e-3, Math.Abs( v ) ), 2 ) ) - 23 );
 				for( ; nTried < nMost && fWays > 1 && !bDone; nTried++ ) {
-					int[] an = Seq.Select( q => q.Count == 1 ? 0 : Rng.Next( q.Count ) ).ToArray(); bool bHit = _Chain3( Seq.Select( ( q, i ) => q[an[i]] ), nC, W, out f ); if( bTell && nTried < 100000 ) for( int e = 0; e < 3; e++ ) { float v = e == 0 ? s_vLast.X : e == 1 ? s_vLast.Y : s_vLast.Z, t = e == 0 ? W.X : e == 1 ? W.Y : W.Z; long n = (long)FBits.Of( v ) - FBits.Of( t ); int h; Seen[e].TryGetValue( n, out h ); Seen[e][n] = h + 1; } if( !bHit ) continue;
+					// (one or two of the materials' orders changed at a time, and near retail's sum kept)
+					int[] an = anCur == null || nTried % 5000 == 0 ? Seq.Select( q => q.Count == 1 ? 0 : Rng.Next( q.Count ) ).ToArray() : (int[])anCur.Clone(); if( anCur != null && nTried % 5000 != 0 ) for( int c = 1 + Rng.Next( 3 ); c > 0; c-- ) { int i = Many[Rng.Next( Many.Length )]; an[i] = Rng.Next( Seq[i].Count ); }
+					bool bHit = _Chain3( Seq.Select( ( q, i ) => q[an[i]] ), nC, W, out f ); { double fD = Math.Abs( (double)s_vLast.X - W.X ) / Ulp( W.X ) + Math.Abs( (double)s_vLast.Y - W.Y ) / Ulp( W.Y ) + Math.Abs( (double)s_vLast.Z - W.Z ) / Ulp( W.Z ); if( anCur == null || nTried % 5000 == 0 || fD < fDCur - (1 + nTried / 5000 % 4 * 3) * Math.Log( Math.Max( 1e-9, Rng.NextDouble() ) ) ) { anCur = an; fDCur = fD; } if( fD < fLeast ) fLeast = fD; } if( bTell && nTried < 100000 ) for( int e = 0; e < 3; e++ ) { float v = e == 0 ? s_vLast.X : e == 1 ? s_vLast.Y : s_vLast.Z, t = e == 0 ? W.X : e == 1 ? W.Y : W.Z; long n = (long)FBits.Of( v ) - FBits.Of( t ); int h; Seen[e].TryGetValue( n, out h ); Seen[e][n] = h + 1; } if( !bHit ) continue;
 					nHits++; var Was = _AltOf( g.SelectMany( m => m.Mine ).Distinct(), g.ToList() );
 					for( int i = 0; i < an.Length; i++ ) if( UnOf[i] != null && an[i] > 0 ) { ApeMaterial am = UnOf[i].Item1; uint[] v = sg.Indices.GetRange( (int)am.FirstIndex, (int)am.NumIndices ).ToArray(); int[] o = UnOf[i].Item2[an[i]]; for( int n = 0; n < o.Length; n++ ) for( int c = 0; c < 3; c++ ) sg.Indices[(int)am.FirstIndex + n * 3 + c] = v[o[n] * 3 + c]; }
 					for( int i = 0; i < an.Length; i++ ) if( AltsOf[i] != null ) { foreach( var kv in AltsOf[i][an[i]].L ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } MatOf[i].M = AltsOf[i][an[i]].M[MatOf[i]]; Lk.Put( MatOf[i] ); }
@@ -1789,12 +1796,12 @@ namespace Unpasm {
 				}
 				if( bTell && !bDone ) for( int e = 0; e < 3; e++ ) Console.WriteLine( "      {0}: steps from retail's: {1}", "xyz"[e], string.Join( " ", Seen[e].Take( 14 ).Select( q => q.Key + ":" + q.Value ) ) );
 				if( bDone ) nPut++; if( bTell ) Console.WriteLine( "    segment of volume {0}: {1} ({2:0} ways, {3} tried, {4} met the sum)", g.First().Vol, bDone ? "put right" : "left", fWays, nTried, nHits );
-				return bDone ? 1 : 2;
+				if( bDone ) fLeast = 0; return bDone ? 1 : 2;
 			};
-			var Gs = All.GroupBy( m => m.Seg ).ToList(); var Bad = new List<IGrouping<int, Mat>>(); foreach( var g in Gs ) if( One( g, s_nSegTries, bSay ) == 2 ) Bad.Add( g ); int nAll1 = nAll, nBox1 = nBox, nWas1 = nWas;
+			var DOf = new Dictionary<int, double>(); var Gs = All.GroupBy( m => m.Seg ).ToList(); var Bad = new List<IGrouping<int, Mat>>(); foreach( var g in Gs ) { if( One( g, s_nSegTries, bSay ) == 2 ) Bad.Add( g ); DOf[g.Key] = fLeast; } int nAll1 = nAll, nBox1 = nBox, nWas1 = nWas;
 			// (where the cut triangles' own order must be another: a list of the segment made anew without it, the lists of the other volumes made to follow, and
 			// every segment the kind lies in right again)
-			var Clock = System.Diagnostics.Stopwatch.StartNew(); var Dist = new Dictionary<string, int>(); int nAsked = 0, nFollowed = 0, nHit = 0; var ByC = Ls.ToDictionary( a => a.L.C, a => a );
+			var Clock = System.Diagnostics.Stopwatch.StartNew(); var Dist = new Dictionary<string, int>(); int nAsked = 0, nFollowed = 0, nHit = 0, nShown = int.MaxValue; var ByC = Ls.ToDictionary( a => a.L.C, a => a );
 			while( Bad.Count > 0 && Clock.Elapsed.TotalSeconds < s_nSegSecs ) {
 				var g = Bad[Rng.Next( Bad.Count )]; var Cand = g.Where( q => !q.Two && q.Mine.Any( a => a.Strip && a.Right && a.T.Any( i => Par.ContainsKey( i ) ) ) ).ToList(); if( Cand.Count == 0 ) { Bad.Remove( g ); nHopeless++; continue; }
 				Mat m = Cand[Rng.Next( Cand.Count )]; string sKind = KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ); var Ms = All.Where( q => KindOrder.FullKey( x.F.Segments[q.Seg].Materials[q.Mtl] ) == sKind ).ToList(); var Segs = Ms.Select( q => q.Seg ).Distinct().ToList(); var Touch = All.Where( q => Segs.Contains( q.Seg ) ).ToList();
@@ -1818,13 +1825,17 @@ namespace Unpasm {
 					_Rank( x, Ms.Select( q => q.M.Select( n => q.First + n ).ToList() ), Par, null, Rng, out nC ); b = b && nC == 0;
 				}
 				if( !b && sWhy == "" ) sWhy = "volumes"; if( !b ) { string sD = m.Vol + ": " + m.Mtl + " no: " + sWhy; int h; Dist.TryGetValue( sD, out h ); Dist[sD] = h + 1; }
-				if( b ) { nFollowed++; foreach( var q in Ms.Where( q => q.Mine.Count > 0 ) ) Alts.Remove( q.Mine[0].L.M.Vol + "." + q.Mine[0].L.M.Compiled ); b = One( g, 20000, false ) != 2; if( !b ) { Vec3 W = g.First( q => q.Mine.Count > 0 ).Mine[0].L.Mesh.Segs[0].Sphere.Pos; string sD = g.First().Vol + ": " + m.Mtl + " " + string.Join( ",", new[] { s_vLast.X, s_vLast.Y, s_vLast.Z }.Zip( new[] { W.X, W.Y, W.Z }, ( v, t ) => (long)FBits.Of( v ) - FBits.Of( t ) ) ); int h; Dist.TryGetValue( sD, out h ); Dist[sD] = h + 1; } }
-				if( b ) { nHit++; foreach( var h in Gs.Where( h => h.Key != g.Key && Segs.Contains( h.Key ) && !Bad.Contains( h ) ) ) if( One( h, 60000, false ) == 2 ) { b = false; break; } }
-				if( b ) { Bad.Remove( g ); foreach( var h in Bad.Where( h => Segs.Contains( h.Key ) ).ToList() ) if( One( h, 60000, false ) != 2 ) Bad.Remove( h ); if( bSay ) Console.WriteLine( "      the cut triangles of {0} in another order: volume {1} right, {2} segments left, {3:0} s", x.F.Segments[m.Seg].Materials[m.Mtl].Layers[0].Texnames[0], m.Vol, Bad.Count, Clock.Elapsed.TotalSeconds ); continue; }
+				if( !b ) { string sD = m.Vol + ": " + m.Mtl + " no: " + sWhy; int h; Dist.TryGetValue( sD, out h ); Dist[sD] = h + 1; }
+				if( b ) {
+					// (all the segments the kind lies in measured again, the small ones first: kept where together they come nearer)
+					nFollowed++; foreach( var q in Ms.Where( q => q.Mine.Count > 0 ) ) Alts.Remove( q.Mine[0].L.M.Vol + "." + q.Mine[0].L.M.Compiled ); double fOld = Segs.Sum( q => DOf[q] ), fNew = 0, fMay = fOld - 1.5 * Math.Log( Math.Max( 1e-9, Rng.NextDouble() ) ); var New = new Dictionary<int, double>();
+					foreach( var h in Gs.Where( h => Segs.Contains( h.Key ) ).OrderBy( h => h.Count() ) ) { One( h, 3000, false ); New[h.Key] = fLeast; fNew += fLeast; if( fNew > fMay ) { b = false; break; } }
+					if( b ) { foreach( var kv in New ) DOf[kv.Key] = kv.Value; Bad = Gs.Where( h => DOf[h.Key] > 0 ).ToList(); if( fNew < fOld ) nHit++; if( bSay && fNew < fOld && Bad.Count < nShown ) { nShown = Bad.Count; Console.WriteLine( "      {0} segments left ({1}), {2:0} s", Bad.Count, string.Join( " ", Bad.Select( h => h.First().Vol + ":" + DOf[h.Key].ToString( "0" ) ) ), Clock.Elapsed.TotalSeconds ); } continue; }
+				}
 				foreach( var kv in WasL ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var q in WasM ) { q.q.M = q.M; q.q.Forced = q.Forced; q.q.BackForced = q.BackForced; q.q.End = q.End; q.q.Hot = q.Hot; q.q.Prio = q.Prio; Lk.Put( q.q ); } foreach( var kv in WasI ) { x.F.Segments[kv.Key].Indices.Clear(); x.F.Segments[kv.Key].Indices.AddRange( kv.Value ); } Alts.Clear(); foreach( var kv in WasA ) Alts[kv.Key] = kv.Value;
 			}
 			if( bSay ) foreach( var q in Dist.OrderBy( q => q.Key ) ) Console.WriteLine( "      volume {0} x{1}", q.Key, q.Value );
-			if( nAsked > 0 ) Console.WriteLine( "{0}: segments with another order of the cut triangles: {1} asked, {2} followed by the other volumes, {3} met the sum; {4} segments left", sWorld, nAsked, nFollowed, nHit, Bad.Count + nHopeless );
+			if( nAsked > 0 ) Console.WriteLine( "{0}: segments with another order of the cut triangles: {1} asked, {2} followed by the other volumes, {3} came nearer; {4} segments left", sWorld, nAsked, nFollowed, nHit, Bad.Count + nHopeless );
 			nAll = nAll1; nBox = nBox1; nWas = nWas1; nPut = nWas1 - Bad.Count - nHopeless;
 			Console.WriteLine( "{0}: segments' average positions: {1} volumes ({2} with the box's centre), {3} not retail's, {4} put right", sWorld, nAll, nBox, nWas, nPut );
 		}
@@ -1855,7 +1866,7 @@ namespace Unpasm {
 			if( !bOk ) { foreach( var kv in Was ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var q in MWas ) { q.m.M = q.M; q.m.Forced = q.Forced; q.m.BackForced = q.BackForced; q.m.End = q.End; q.m.Hot = q.Hot; Lk.Put( q.m ); } }
 			return bOk;
 		}
-		static int s_nAlts = 1, s_nSegTries = 200000, s_nSegSecs = 60;
+		static int s_nAlts = 1, s_nSegTries = 1500000, s_nSegSecs = 60;
 		static void _Sums( World x, List<Mat> All, List<LJ> Ls, Links Lk, string sFile, int nMax, string sWorld, bool bSay ) {
 			var Par = _ParentOf( sFile, Ls ); var Cu = _Cuts( x, Ls, sFile, Par, sWorld, false ); var Rng = new Random( 3 + s_nSums % 1009 ); var ByC = Ls.ToDictionary( a => a.L.C ); int nAll = 0, nBox = 0, nWrong = 0, nPut = 0, nFixed = 0; long nTotal = 0;
 			var OffOf = new Dictionary<int, int>(); foreach( int v in All.Select( m => m.Vol ).Distinct() ) OffOf[v] = Lk.Off( v, All.First( m => m.Vol == v ).Of, null );

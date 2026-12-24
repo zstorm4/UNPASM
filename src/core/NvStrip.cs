@@ -697,6 +697,9 @@ namespace Unpasm {
 		}
 
 		public static bool Perfect( List<int[]> R ) { return R != null && _LastScore != null && (_LastFirstUse == null || _LastFirstUse( R ) == _nLastFUPerfect) && _LastWhole( R ); }
+		// (the measures of an open list kept, and set again: two lists asked in turn)
+		public static object[] Snap() { return new object[] { _LastScore, _LastWhole, _LastFirstUse, _nLastPerfect, _nLastFUPerfect, TargetStrips, LastLo }; }
+		public static void Restore( object[] a ) { _LastScore = (Func<List<int[]>, long>)a[0]; _LastWhole = (Func<List<int[]>, bool>)a[1]; _LastFirstUse = (Func<List<int[]>, long>)a[2]; _nLastPerfect = (long)a[3]; _nLastFUPerfect = (long)a[4]; TargetStrips = (List<int[]>)a[5]; LastLo = (int)a[6]; }
 		public static long ScoreNow( List<int[]> R ) { return _LastScore( R ); }		// (triangles drawn in place from the first on, times 100,000, and those in place)
 		public static bool Whole( List<int[]> R ) { return _LastWhole( R ); }		// (the strips and the list alone)
 		static Func<List<int[]>, bool> _LastWhole;

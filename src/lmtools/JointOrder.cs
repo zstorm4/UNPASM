@@ -1270,6 +1270,7 @@ namespace Unpasm {
 				}
 			}
 			{ int nOut = 0; foreach( string k in Kinds ) { var Pos = new Dictionary<long, int>(); for( int i = 0; i < Orders[k].Count; i++ ) Pos[Orders[k][i]] = i; foreach( var L in Ch[k] ) { int nLast = -1; foreach( long i in L ) { int p; int q = Pos[Key.TryGetValue( i, out p ) ? -1L - p : i]; if( q < nLast ) nOut++; nLast = Math.Max( nLast, q ); } } } Console.WriteLine( "{0}: {1} triangles of the volumes' orders out of it in the one order", sWorld, nOut ); }
+			foreach( LJ q in Ls ) { int nTC = q.L.Mesh.VBs[q.L.C.VB].TCCount; for( int k = 0; k < q.T.Count; k++ ) { int i = q.T[k]; if( i < 0 ) continue; ApeSegment sg = x.F.Segments[x.T[i].Seg]; ApeMaterial a = sg.Materials[x.T[i].Mtl]; for( int c = 0; c < 3; c++ ) { ApeVert v = sg.Verts[(int)sg.Indices[(int)a.FirstIndex + x.T[i].Index * 3 + c]]; for( int l = Math.Max( 1, nTC ); l < 4; l++ ) if( v.U[l] == 0 && v.V[l] == 0 ) v.U[l] = v.V[l] = float.NaN; } } }
 			foreach( string k in Kinds ) {
 				List<long> Order = Orders[k]; var Pieces = PiecesOf;
 				BinWriter Wm = new BinWriter(); MatOf[k].Write( Wm ); ApeMaterial M = ApeMaterial.Read( new ApeReader( Wm.ToArray() ) ); M.FirstIndex = (uint)One.Indices.Count; M.NumIndices = 0;
@@ -1295,7 +1296,8 @@ namespace Unpasm {
 				}
 				// (a second set of texture coordinates that nothing reads is 0,0 in some volumes and the first set again in others; pasm compares all of them when it
 				// merges corners, and the art's was the first set: W5)
-				if( M.LayersUsed > 1 ) for( int l = 1; l < 4; l++ ) { bool bAll0 = false, bSome = false; for( int i = 0; i < M.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)M.FirstIndex + i]]; if( v.U[l] == 0 && v.V[l] == 0 ) bAll0 = true; else bSome = true; } if( !bAll0 || !bSome ) continue; int nFill = 0; for( int i = 0; i < M.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)M.FirstIndex + i]]; if( v.U[l] == 0 && v.V[l] == 0 && l < M.LayersUsed ) { v.U[l] = v.U[0]; v.V[l] = v.V[0]; nFill++; } } if( bSay && nFill > 0 ) Console.WriteLine( "    {0}: set {1} filled at {2} of {3} corners", M.Layers[0].Texnames[0], l, nFill, M.NumIndices ); }
+				// (only where the volume's buffer has no room for the set, marked before: where it has, 0,0 is what the art had)
+				for( int l = 1; l < 4; l++ ) { bool bSome = false; int nFill = 0; for( int i = 0; i < M.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)M.FirstIndex + i]]; if( !float.IsNaN( v.U[l] ) && (v.U[l] != 0 || v.V[l] != 0) ) bSome = true; } for( int i = 0; i < M.NumIndices; i++ ) { ApeVert v = One.Verts[(int)One.Indices[(int)M.FirstIndex + i]]; if( !float.IsNaN( v.U[l] ) ) continue; if( bSome && l < M.LayersUsed ) { v.U[l] = v.U[0]; v.V[l] = v.V[0]; nFill++; } else v.U[l] = v.V[l] = 0; } if( bSay && nFill > 0 ) Console.WriteLine( "    {0}: set {1} filled at {2} of {3} corners", M.Layers[0].Texnames[0], l, nFill, M.NumIndices ); }
 				One.Materials.Add( M );
 			}
 			Console.WriteLine( "{0}: {1} kinds, {2} triangles never cut, {3} whole again ({4} with a corner in no piece here left cut; {6} corners carried on from a piece), {5} times no order all volumes share", sWorld, Kinds.Count, nWhole, nPar - nNoCorner, nNoCorner, nCircles, nCarried );
@@ -1936,7 +1938,7 @@ namespace Unpasm {
 		// (lab: lmjoint -at <.wld> <x,y,z>: the triangles of a source with a corner there)
 		static int _At( string sFile, string sAt ) {
 			float[] q = sAt.Split( ',' ).Select( s => float.Parse( s, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray(); ApeFile f = ApeFile.Read( File.ReadAllBytes( sFile ) );
-			for( int s = 0; s < f.Segments.Count; s++ ) for( int m = 0; m < f.Segments[s].Materials.Count; m++ ) { ApeSegment sg = f.Segments[s]; ApeMaterial a = sg.Materials[m]; for( int n = 0; n < a.NumIndices / 3; n++ ) { var P = Enumerable.Range( 0, 3 ).Select( c => sg.Verts[(int)sg.Indices[(int)a.FirstIndex + n * 3 + c]].Pos ).ToArray(); if( P.Any( p => Math.Abs( p.X - q[0] ) + Math.Abs( p.Y - q[1] ) + Math.Abs( p.Z - q[2] ) < 0.02 ) ) Console.WriteLine( "{0}.{1}:{2} {3} {4}", sg.Name, m, n, a.Layers[0].Texnames[0], string.Join( " ", P.Select( p => string.Format( "({0:0.###},{1:0.###},{2:0.###})", p.X, p.Y, p.Z ) ) ) ); } }
+			for( int s = 0; s < f.Segments.Count; s++ ) for( int m = 0; m < f.Segments[s].Materials.Count; m++ ) { ApeSegment sg = f.Segments[s]; ApeMaterial a = sg.Materials[m]; for( int n = 0; n < a.NumIndices / 3; n++ ) { var P = Enumerable.Range( 0, 3 ).Select( c => sg.Verts[(int)sg.Indices[(int)a.FirstIndex + n * 3 + c]].Pos ).ToArray(); if( P.Any( p => Math.Abs( p.X - q[0] ) + Math.Abs( p.Y - q[1] ) + Math.Abs( p.Z - q[2] ) < 0.02 ) ) Console.WriteLine( "{0}.{1}:{2} {3} {4}", sg.Name, m, n, a.Layers[0].Texnames[0], string.Join( " ", P.Select( p => string.Format( "({0:0.###},{1:0.###},{2:0.###})", p.X, p.Y, p.Z ) ) ) + "  n " + string.Join( " ", Enumerable.Range( 0, 3 ).Select( c => { Vec3 w = sg.Verts[(int)sg.Indices[(int)a.FirstIndex + n * 3 + c]].Norm; return string.Format( "({0:0.##},{1:0.##},{2:0.##})", w.X, w.Y, w.Z ); } ) ) ); } }
 			return 0;
 		}
 

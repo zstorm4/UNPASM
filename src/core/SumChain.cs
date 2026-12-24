@@ -321,45 +321,114 @@ namespace Unpasm {
 				s.A = (float)(s.A + l[i]); s.B = (float)(s.B + l[i + 1]); s.C = (float)(s.C + l[i + 2]);
 			}
 		}
-		// (states at one place, distinct)
+		// (states at one place, distinct, in the order they were come to; the arrays are used again for other places: hundreds of places a list, each of up to
+		// ChainStates * 12 states)
 		class _Place {
-			public List<_S6> S = new List<_S6>(); public List<int> From = new List<int>(), Var = new List<int>(); public Dictionary<ulong, int> At = new Dictionary<ulong, int>();
+			public _S6[] S = new _S6[4096]; public int Count;
+			public int[] From = new int[4096 * _ChainPar], Var = new int[4096 * _ChainPar];
+			ulong[] _anKey = new ulong[4096];
+			int[] _anTab = new int[1 << 14];		// (a state's index + 1, by its key)
+			int _nShift = 64 - 14;
+			static Stack<_Place> _Pool = new Stack<_Place>();
+			public static _Place New() { return _Pool.Count > 0 ? _Pool.Pop() : new _Place(); }
+			public static void Free( ref _Place P ) {
+				if( P == null ) return;
+				P.Count = 0; Array.Clear( P._anTab, 0, P._anTab.Length );
+				if( _Pool.Count < 64 ) _Pool.Push( P );
+				P = null;
+			}
+			int _Find( ulong k ) {
+				int n = (int)((k * 11400714819323198485UL) >> _nShift), nMask = _anTab.Length - 1;
+				while( _anTab[n] != 0 && _anKey[_anTab[n] - 1] != k ) n = (n + 1) & nMask;
+				return n;
+			}
 			public void Put( ref _S6 s, int nFrom, int nVar, bool bStand = false ) {
 				ulong k = _Key6( ref s );
-				int i;
-				if( !At.TryGetValue( k, out i ) ) {
-					if( S.Count >= ChainStates * 12 && !bStand ) return;		// (bStand: the triangle as it stands, always let in)
-					At[k] = S.Count; S.Add( s ); From.Add( nFrom ); Var.Add( nVar );
-					for( int j = 1; j < _ChainPar; j++ ) { From.Add( -1 ); Var.Add( 0 ); }
+				int n = _Find( k ), i = _anTab[n] - 1;
+				if( i < 0 ) {
+					if( Count >= ChainStates * 12 && !bStand ) return;		// (bStand: the triangle as it stands, always let in)
+					if( Count == S.Length ) {
+						int nNew = Count * 2;
+						Array.Resize( ref S, nNew ); Array.Resize( ref _anKey, nNew ); Array.Resize( ref From, nNew * _ChainPar ); Array.Resize( ref Var, nNew * _ChainPar );
+					}
+					i = Count++;
+					S[i] = s; _anKey[i] = k; _anTab[n] = i + 1;
+					From[i * _ChainPar] = nFrom; Var[i * _ChainPar] = nVar;
+					for( int j = 1; j < _ChainPar; j++ ) { From[i * _ChainPar + j] = -1; Var[i * _ChainPar + j] = 0; }
+					if( Count * 2 > _anTab.Length ) {
+						_anTab = new int[_anTab.Length * 4]; _nShift -= 2;
+						for( int q = 0; q < Count; q++ ) _anTab[_Find( _anKey[q] )] = q + 1;
+					}
 					return;
 				}
 				for( int j = 1; j < _ChainPar; j++ ) if( From[i * _ChainPar + j] < 0 ) { From[i * _ChainPar + j] = nFrom; Var[i * _ChainPar + j] = nVar; return; }
 			}
+			public int[] FromCopy() { int[] a = new int[Count * _ChainPar]; Array.Copy( From, a, a.Length ); return a; }
+			public int[] VarCopy() { int[] a = new int[Count * _ChainPar]; Array.Copy( Var, a, a.Length ); return a; }
+			// (a distance as a number that sorts as OrderBy would: what is none first)
+			static ulong _Sort( double f ) { return double.IsNaN( f ) ? 0 : (ulong)BitConverter.DoubleToInt64Bits( f + 0.0 ) + 1; }
+			static ulong[] _k1 = new ulong[0], _k2 = new ulong[0];
+			static bool _Less( int a, int b ) { return _k1[a] != _k1[b] ? _k1[a] < _k1[b] : _k2[a] != _k2[b] ? _k2[a] < _k2[b] : a < b; }
+			// (the first m of an[0..n) by _k1, then _k2, then their number, put in that order at its front)
+			static void _First( int[] an, int n, int m ) {
+				if( m > n ) m = n;
+				int lo = 0, hi = n - 1;
+				while( lo < hi && m > 0 && m < n ) {
+					int x = an[(lo + hi) >> 1], i = lo, j = hi;
+					while( i <= j ) {
+						while( _Less( an[i], x ) ) i++;
+						while( _Less( x, an[j] ) ) j--;
+						if( i <= j ) { int t = an[i]; an[i] = an[j]; an[j] = t; i++; j--; }
+					}
+					if( m - 1 <= j ) hi = j; else if( m - 1 >= i ) lo = i; else break;
+				}
+				_SortRun( an, 0, m - 1 );
+			}
+			static void _SortRun( int[] an, int lo, int hi ) {
+				while( lo < hi ) {
+					if( hi - lo < 16 ) {
+						for( int a = lo + 1; a <= hi; a++ ) { int x0 = an[a], q = a - 1; while( q >= lo && _Less( x0, an[q] ) ) { an[q + 1] = an[q]; q--; } an[q + 1] = x0; }
+						return;
+					}
+					int x = an[(lo + hi) >> 1], i = lo, j = hi;
+					while( i <= j ) {
+						while( _Less( an[i], x ) ) i++;
+						while( _Less( x, an[j] ) ) j--;
+						if( i <= j ) { int t = an[i]; an[i] = an[j]; an[j] = t; i++; j--; }
+					}
+					if( j - lo < hi - i ) { _SortRun( an, lo, j ); lo = i; } else { _SortRun( an, i, hi ); hi = j; }
+				}
+			}
 			// (the nearest half and a drawn half where they are too many)
 			// (nOwn: the sum of the lists as they stand, which stays whatever its distance: a list far from its target else loses the one way that is known to be right)
 			public void Cut( Func<_S6, double> Off, ulong nOwn, Func<_S6, double> Other = null ) {
-				if( S.Count <= ChainStates ) return;
-				double[] af = new double[S.Count];
-				for( int i = 0; i < af.Length; i++ ) af[i] = Off( S[i] );
-				int[] anBy = Enumerable.Range( 0, S.Count ).OrderBy( i => af[i] ).ToArray();
-				List<int> K = anBy.Take( ChainStates / 2 ).ToList();
-				List<_S6> s0 = S;
-				int nAtOwn;
-				// (Other: how far the list's own other sum is.  It must come out exact, and among thousands of sums near the target those that keep it would be crowded out:
-				// a quarter of the places are theirs, of the nearest to the target)
-				if( Other != null ) {
-					K = anBy.Take( ChainStates / 4 ).ToList();
-					HashSet<int> In = new HashSet<int>( K );
-					K.AddRange( anBy.Where( i => !In.Contains( i ) ).OrderBy( i => Other( s0[i] ) ).ThenBy( i => af[i] ).Take( ChainStates / 4 ).ToList() );
+				if( Count <= ChainStates ) return;
+				if( _k1.Length < Count ) { _k1 = new ulong[S.Length]; _k2 = new ulong[S.Length]; }
+				int nAtOwn = _anTab[_Find( nOwn )] - 1;
+				int[] an = new int[Count], K = new int[ChainStates / 2 + ChainStates / 2];
+				ulong[] anOff = new ulong[Count];
+				for( int i = 0; i < Count; i++ ) { an[i] = i; _k1[i] = anOff[i] = _Sort( Off( S[i] ) ); _k2[i] = 0; }
+				int nK = 0, nLeft = Count, nTake = Other != null ? ChainStates / 4 : ChainStates / 2;
+				bool bOwn = false;
+				for( int nWay = 0; nWay < 3; nWay++ ) {
+					// (Other: how far the list's own other sum is.  It must come out exact, and among thousands of sums near the target those that keep it would be crowded out:
+					// a quarter of the places are theirs, of the nearest to the target; then the drawn half)
+					if( nWay == 1 ) { if( Other == null ) continue; for( int i = 0; i < nLeft; i++ ) { int q = an[i]; _k1[q] = _Sort( Other( S[q] ) ); _k2[q] = anOff[q]; } }
+					if( nWay == 2 ) { nTake = ChainStates / 2; for( int i = 0; i < nLeft; i++ ) { int q = an[i]; _k1[q] = _anKey[q] * 11400714819323198485UL; _k2[q] = anOff[q]; } }
+					int m = Math.Min( nTake, nLeft );
+					_First( an, nLeft, m );
+					for( int i = 0; i < m; i++ ) { K[nK++] = an[i]; if( an[i] == nAtOwn ) bOwn = true; }
+					nLeft -= m;
+					Array.Copy( an, m, an, 0, nLeft );
 				}
-				HashSet<int> Has = new HashSet<int>( K );
-				K.AddRange( anBy.Where( i => !Has.Contains( i ) ).OrderBy( i => { _S6 q = s0[i]; return _Key6( ref q ) * 11400714819323198485UL; } ).Take( ChainStates / 2 ) );
-				if( At.TryGetValue( nOwn, out nAtOwn ) && !K.Contains( nAtOwn ) ) K[K.Count - 1] = nAtOwn;
-				List<_S6> S2 = new List<_S6>( K.Count ); List<int> F2 = new List<int>(), V2 = new List<int>();
-				foreach( int i in K ) { S2.Add( S[i] ); for( int j = 0; j < _ChainPar; j++ ) { F2.Add( From[i * _ChainPar + j] ); V2.Add( Var[i * _ChainPar + j] ); } }
-				S = S2; From = F2; Var = V2;
+				if( nAtOwn >= 0 && !bOwn ) K[nK - 1] = nAtOwn;
+				_S6[] S2 = new _S6[nK]; int[] F2 = new int[nK * _ChainPar], V2 = new int[nK * _ChainPar];
+				for( int i = 0; i < nK; i++ ) { S2[i] = S[K[i]]; for( int j = 0; j < _ChainPar; j++ ) { F2[i * _ChainPar + j] = From[K[i] * _ChainPar + j]; V2[i * _ChainPar + j] = Var[K[i] * _ChainPar + j]; } }
+				Array.Copy( S2, S, nK ); Array.Copy( F2, From, F2.Length ); Array.Copy( V2, Var, V2.Length );
+				Count = nK;		// (the table is of the states before: nothing is put in after a cut)
 			}
 		}
+
 
 		// The chain gone through.  w: the sum it is for (0 the segment's, 1 the material's).  Its ends the nearest first, those under nWas steps off that have legal
 		// orders: handed to Take (an order for each link's list) until it says true, and those given back; else the first of them, null where there is
@@ -387,24 +456,25 @@ namespace Unpasm {
 			double[] afD = { afWant[0] / (double)fMul - b0.X, afWant[1] / (double)fMul - b0.Y, afWant[2] / (double)fMul - b0.Z };
 			double[] afU = { Ulp( afMax[0] ), Ulp( afMax[1] ), Ulp( afMax[2] ) };		// (about zero a step of the sum's own means nothing: the steps it was summed in)
 			Func<float, float, float, long[]> OffEnd = ( x, y, z ) => new[] { Math.Abs( _FStepsL( (float)(x * fMul), afWant[0] ) ), Math.Abs( _FStepsL( (float)(y * fMul), afWant[1] ) ), Math.Abs( _FStepsL( (float)(z * fMul), afWant[2] ) ) };
-			_Place P0 = new _Place();
+			_Place P0 = _Place.New();
 			{ _S6 s = new _S6(); P0.Put( ref s, -1, 0 ); }
 			for( int c = 0; c < Chain.Count; c++ ) {
 				_Link K = Chain[c];
 				if( K.L == null ) {
-					_Place Q = new _Place();
+					_Place Q = _Place.New();
 					_S6 e = c + 1 < Base.Count ? Base[c + 1] : b0;
 					e.A = e.B = e.C = 0;
 					Func<_S6, double> Off = s => Math.Abs( (double)s.X - e.X - afD[0] ) / afU[0] + Math.Abs( (double)s.Y - e.Y - afD[1] ) / afU[1] + Math.Abs( (double)s.Z - e.Z - afD[2] ) / afU[2];
-					for( int o = 0; o < (K.Orders == null ? 1 : K.Orders.Count); o++ ) for( int i = 0; i < P0.S.Count; i++ ) {
+					for( int o = 0; o < (K.Orders == null ? 1 : K.Orders.Count); o++ ) for( int i = 0; i < P0.Count; i++ ) {
 						_S6 s = P0.S[i];
 						if( K.Orders == null ) for( int k = 0; k < K.Fix.Length; k += 3 ) { s.X = (float)(s.X + K.Fix[k]); s.Y = (float)(s.Y + K.Fix[k + 1]); s.Z = (float)(s.Z + K.Fix[k + 2]); }
 						else foreach( int t in K.Orders[o] ) for( int k = t * 9; k < t * 9 + 9; k += 3 ) { s.X = (float)(s.X + K.Fix[k]); s.Y = (float)(s.Y + K.Fix[k + 1]); s.Z = (float)(s.Z + K.Fix[k + 2]); }
 						Q.Put( ref s, i, o );
 					}
-					if( K.Orders != null ) _ComboNote( "  chain: undrawn material of {0} triangles, {1} orders: {2} sums go on", K.Fix.Length / 9, K.Orders.Count, Q.S.Count );
+					if( K.Orders != null ) _ComboNote( "  chain: undrawn material of {0} triangles, {1} orders: {2} sums go on", K.Fix.Length / 9, K.Orders.Count, Q.Count );
 					Q.Cut( Off, _Key6( ref e ) );
-					K.EndOf = Q.From.ToArray(); K.EndNet = Q.Var.ToArray();
+					K.EndOf = Q.FromCopy(); K.EndNet = Q.VarCopy();
+					_Place.Free( ref P0 );
 					P0 = Q;
 					continue;
 				}
@@ -412,7 +482,7 @@ namespace Unpasm {
 				int N = L.N;
 				float[] m = L.Pos[w], l = L.Pos[1 - w];
 				float[] afT = new float[3];
-				_Place R = new _Place();
+				_Place R = _Place.New();
 				List<int> RNet = new List<int>();
 				Dictionary<ulong, bool> Right = new Dictionary<ulong, bool>();
 				_S6 Own = Path( L, K.Nets[0].Base, Base[c] )[N];
@@ -422,8 +492,8 @@ namespace Unpasm {
 					_S6[] B = Path( L, T.Base, Base[c] );
 					_Place[] aP = new _Place[N + 1];
 					T.From = new int[N + 1][]; T.Var = new int[N + 1][];
-					aP[0] = new _Place();
-					for( int i = 0; i < P0.S.Count; i++ ) { _S6 s = P0.S[i]; s.A = L.Start[1 - w][0]; s.B = L.Start[1 - w][1]; s.C = L.Start[1 - w][2]; aP[0].Put( ref s, i, 0 ); }
+					aP[0] = _Place.New();
+					for( int i = 0; i < P0.Count; i++ ) { _S6 s = P0.S[i]; s.A = L.Start[1 - w][0]; s.B = L.Start[1 - w][1]; s.C = L.Start[1 - w][2]; aP[0].Put( ref s, i, 0 ); }
 					// (how far the sum must move against this order's, and the list's other sum)
 					double[] afM = { afD[0] + Own.X - B[N].X, afD[1] + Own.Y - B[N].Y, afD[2] + Own.Z - B[N].Z }, afL = new double[3], afLU = { 1, 1, 1 };
 					if( K.Hold ) {
@@ -435,7 +505,7 @@ namespace Unpasm {
 						}
 					}
 					for( int p = 0; p <= N; p++ ) {
-						_Place A = aP[p] ?? (aP[p] = new _Place());
+						_Place A = aP[p] ?? (aP[p] = _Place.New());
 						_S6 b = B[p], own = b;
 						if( !K.Hold ) { own.A = p == 0 ? L.Start[1 - w][0] : 0; own.B = p == 0 ? L.Start[1 - w][1] : 0; own.C = p == 0 ? L.Start[1 - w][2] : 0; }
 						A.Cut( s => {
@@ -443,23 +513,23 @@ namespace Unpasm {
 							if( K.Hold ) f += Math.Abs( (double)s.A - b.A - afL[0] ) / afLU[0] + Math.Abs( (double)s.B - b.B - afL[1] ) / afLU[1] + Math.Abs( (double)s.C - b.C - afL[2] ) / afLU[2];
 							return f;
 						}, _Key6( ref own ), K.Hold ? s => Math.Abs( (double)s.A - b.A - afL[0] ) / afLU[0] + Math.Abs( (double)s.B - b.B - afL[1] ) / afLU[1] + Math.Abs( (double)s.C - b.C - afL[2] ) / afLU[2] : (Func<_S6, double>)null );
-						T.From[p] = A.From.ToArray(); T.Var[p] = A.Var.ToArray();
+						T.From[p] = A.FromCopy(); T.Var[p] = A.VarCopy();
 						if( p == N ) break;
-						if( aP[p + 1] == null ) aP[p + 1] = new _Place();
-						s_nChainWork += A.S.Count;
-						foreach( _Var V in T.At[p] ) s_nChainWork += (long)A.S.Count * V.An.Length;
-						for( int i = 0; i < A.S.Count; i++ ) { _S6 s = A.S[i]; _Add6( ref s, m, l, T.Base[p] ); if( !K.Hold ) s.A = s.B = s.C = 0; aP[p + 1].Put( ref s, i, 0, true ); }
+						if( aP[p + 1] == null ) aP[p + 1] = _Place.New();
+						s_nChainWork += A.Count;
+						foreach( _Var V in T.At[p] ) s_nChainWork += (long)A.Count * V.An.Length;
+						for( int i = 0; i < A.Count; i++ ) { _S6 s = A.S[i]; _Add6( ref s, m, l, T.Base[p] ); if( !K.Hold ) s.A = s.B = s.C = 0; aP[p + 1].Put( ref s, i, 0, true ); }
 						for( int v = 0; v < T.At[p].Count; v++ ) {
 							_Var V = T.At[p][v];
-							_Place Q = aP[V.Hi + 1] ?? (aP[V.Hi + 1] = new _Place());
-							for( int i = 0; i < A.S.Count; i++ ) { _S6 s = A.S[i]; for( int t = 0; t < V.An.Length; t++ ) _Add6( ref s, m, l, V.An[t] ); if( !K.Hold ) s.A = s.B = s.C = 0; Q.Put( ref s, i, p * ChainPerPlace + v + 1 ); }
+							_Place Q = aP[V.Hi + 1] ?? (aP[V.Hi + 1] = _Place.New());
+							for( int i = 0; i < A.Count; i++ ) { _S6 s = A.S[i]; for( int t = 0; t < V.An.Length; t++ ) _Add6( ref s, m, l, V.An[t] ); if( !K.Hold ) s.A = s.B = s.C = 0; Q.Put( ref s, i, p * ChainPerPlace + v + 1 ); }
 						}
-						aP[p] = null;
+						_Place.Free( ref aP[p] );
 					}
 					// (at its end: those with the other sum right, and of them the sum that goes on alone)
 					_Place End = aP[N];
-					nEndsHere += End.S.Count;
-					for( int i = 0; i < End.S.Count; i++ ) {
+					nEndsHere += End.Count;
+					for( int i = 0; i < End.Count; i++ ) {
 						_S6 s = End.S[i];
 						if( K.Hold ) {
 							ulong k = _SumKey( s.A, s.B, s.C );
@@ -474,14 +544,16 @@ namespace Unpasm {
 						s.A = s.B = s.C = 0;
 						R.Put( ref s, i, nNet );
 					}
+					_Place.Free( ref aP[N] );
 				}
-				_ComboNote( "  chain: list at {0}: {1} sums at its end, {2} go on", L.C.ListStart, nEndsHere, R.S.Count );
-				K.EndOf = R.From.ToArray(); K.EndNet = R.Var.ToArray();
+				_ComboNote( "  chain: list at {0}: {1} sums at its end, {2} go on", L.C.ListStart, nEndsHere, R.Count );
+				K.EndOf = R.FromCopy(); K.EndNet = R.VarCopy();
+				_Place.Free( ref P0 );
 				P0 = R;
 				nBest = long.MaxValue;
-				if( P0.S.Count == 0 ) return null;
+				if( P0.Count == 0 ) return null;
 			}
-			List<KeyValuePair<long, int>> Ends = Enumerable.Range( 0, P0.S.Count ).Select( i => new KeyValuePair<long, int>( OffEnd( P0.S[i].X, P0.S[i].Y, P0.S[i].Z ).Sum(), i ) ).OrderBy( q => q.Key ).ThenBy( q => q.Value ).ToList();
+			List<KeyValuePair<long, int>> Ends = Enumerable.Range( 0, P0.Count ).Select( i => new KeyValuePair<long, int>( OffEnd( P0.S[i].X, P0.S[i].Y, P0.S[i].Z ).Sum(), i ) ).OrderBy( q => q.Key ).ThenBy( q => q.Value ).ToList();
 			nBest = Ends[0].Key;
 #if LMTOOLS
 			if( _ComboDiag ) Console.WriteLine( "  combo:   chain: {0} sums, nearest: {1}", Ends.Count, string.Join( "; ", Ends.Take( 10 ).Select( q => string.Join( " ", OffEnd( P0.S[q.Value].X, P0.S[q.Value].Y, P0.S[q.Value].Z ) ) ) ) );

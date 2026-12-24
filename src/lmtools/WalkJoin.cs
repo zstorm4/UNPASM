@@ -77,6 +77,7 @@ namespace Unpasm {
 							foreach( PasmClip.Piece y in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) { string[] c = y.V.Select( z => Fine( z.P ) ).ToArray(); string sHas; if( kv.Value.TryGetValue( string.Join( "|", c.OrderBy( z => z, StringComparer.Ordinal ) ), out sHas ) ) n += sHas == c[0] ? 101 : 100; }
 							if( n > nTop ) { nTop = n; nR = q; }
 						}
+						if( nTop != kv.Value.Count * 101 ) Console.WriteLine( "  item {0}: {1} of {2} pieces found, {3} from the right corner (first corner {4}): {5}", kv.Key, nTop / 100, kv.Value.Count, nTop % 100, nR, string.Join( " ", v.Select( y => y.Pos.ToString() ) ) );
 						if( nR == 0 ) continue;
 						uint[] i0 = { sg.Indices[n0], sg.Indices[n0 + 1], sg.Indices[n0 + 2] }; for( int k = 0; k < 3; k++ ) sg.Indices[n0 + k] = i0[(nR + k) % 3];
 						Turn[kv.Key] = nR; nTurned++;
@@ -99,6 +100,33 @@ namespace Unpasm {
 				var Cur = Slots.ToList(); foreach( One o in Lists ) o.Cost = Ask( o, Cur ); int nCur = Lists.Sum( o => o.Cost );
 				Console.WriteLine( "{0} kind {1}: {2} lists, {3} items in them, {4} not the designers'; cost {5}: {6}", sWorld, nKind, Lists.Count, Slots.Length, Free.Count, nCur, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ) );
 				if( Free.Count == 0 || nCur == 0 ) return 0;
+				// (-links: what the lists say for certain of one item before another: a face that alone can bring a vertex in stands before every face with a
+				// later one, and a collision packet has its faces in their order.  The order now, moved no more than those ask)
+				Dictionary<int, HashSet<int>> After = null, Before = null;
+				if( asArgs.Contains( "-links" ) ) {
+					After = Slots.ToDictionary( x => x, x => new HashSet<int>() ); int nHard = 0; Action<int, int, string> Link = ( a, b, sWhy ) => { if( a != b && After[a].Add( b ) ) nHard++; };
+					foreach( One o in Lists ) {
+						var Faces = o.Of.SelectMany( x => x.Value.Select( t => new { Item = x.Key, T = t } ) ).ToList();
+						foreach( int u in Faces.SelectMany( x => x.T ).Where( i => i >= o.nLo ).Distinct().ToList() ) {
+							// (the faces that can bring u in: every vertex they have over u is the next after it, in their own order)
+							var Can = Faces.Where( x => x.T.Contains( u ) ).Where( x => { int nNext = u; for( int k = Array.IndexOf( x.T, u ) + 1; k < 3; k++ ) if( x.T[k] > u ) { if( x.T[k] != nNext + 1 ) return false; nNext++; } for( int k = 0; k < Array.IndexOf( x.T, u ); k++ ) if( x.T[k] > u ) return false; return true; } ).Select( x => x.Item ).Distinct().ToList();
+							if( Can.Count != 1 ) continue;
+							foreach( var g in Faces ) if( g.Item != Can[0] && (g.T.Max() > u || g.T.Contains( u )) ) Link( Can[0], g.Item, "vertex" );
+						}
+						// (a list under 12 is the order itself)
+						if( o.L.Want.Count < 12 ) for( int k = 1; k < o.L.Want.Count; k++ ) Link( Faces.First( x => _K( x.T ) == _K( o.L.Want[k - 1] ) ).Item, Faces.First( x => _K( x.T ) == _K( o.L.Want[k] ) ).Item, "short" );
+						foreach( var P in KindOrder.PacketsOf( o.L, Faces.Select( x => x.T ).ToList() ) ) for( int k = 1; k < P.Count; k++ ) Link( Faces[P[k - 1]].Item, Faces[P[k]].Item, "packet" );
+					}
+					var In = Slots.ToDictionary( x => x, x => 0 ); foreach( var kv in After ) foreach( int b in kv.Value ) In[b]++;
+					var Left = Cur.ToList(); var O = new List<int>(); int nBroken = 0;
+					while( Left.Count > 0 ) { int x = Left.FindIndex( y => In[y] == 0 ); if( x < 0 ) { nBroken++; x = Enumerable.Range( 0, Left.Count ).OrderBy( y => In[Left[y]] ).ThenBy( y => y ).First(); } int a = Left[x]; Left.RemoveAt( x ); O.Add( a ); foreach( int b in After[a] ) if( Left.Contains( b ) ) In[b]--; }
+					int nWas = nCur; foreach( One o in Lists ) o.Cost = Ask( o, O ); int nThen = Lists.Sum( o => o.Cost );
+					Console.WriteLine( "  {0} links, {1} against each other; the order they ask for: cost {2} (was {3}): {4}", nHard, nBroken, nThen, nWas, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ) );
+					Cur = O; nCur = nThen; Before = Slots.ToDictionary( x => x, x => new HashSet<int>() ); foreach( var kv in After ) foreach( int b in kv.Value ) Before[b].Add( kv.Key );
+				}
+				// (where a run may stand among the others, by the links)
+				Action<List<int>, int[], int[]> Bounds = ( Rest, Run, an ) => { an[0] = 0; an[1] = Rest.Count; if( After == null ) return; var A = new HashSet<int>( Run.SelectMany( x => Before[x] ) ); var B = new HashSet<int>( Run.SelectMany( x => After[x] ) ); for( int k = 0; k < Rest.Count; k++ ) { if( A.Contains( Rest[k] ) ) an[0] = k + 1; if( an[1] == Rest.Count && B.Contains( Rest[k] ) ) an[1] = k; } };
+				Func<int[], bool> Turns = Run => { if( After == null ) return true; for( int a = 0; a < Run.Length; a++ ) for( int b = a + 1; b < Run.Length; b++ ) if( After[Run[a]].Contains( Run[b] ) ) return false; return true; };
 				var Rnd = new Random( nSeed ); List<int> Best = new List<int>( Cur ); int nBest = nCur; var FreeSet = new HashSet<int>( Free );
 				// (first each free item, and each run of them, at every place in turn, the best taken, until none helps; then again from a shaken order)
 				Func<List<int>, int[], int> With = ( O, Items ) => { int n = nCur; foreach( One o in Items.SelectMany( x => In0[x] ).Distinct() ) n += Ask( o, O ) - o.Cost; return n; };
@@ -106,7 +134,7 @@ namespace Unpasm {
 				int nRounds = int.Parse( Opt( "-rounds" ) ?? "0" );
 				for( int nRound = 0; nRound < nRounds && nBest > 0; nRound++ ) {
 					if( nRound > 0 ) {
-						var O = new List<int>( Best ); for( int k = 0; k < 1 + Rnd.Next( 4 ); k++ ) { int x = Free[Rnd.Next( Free.Count )]; O.Remove( x ); One o = In0[x][Rnd.Next( In0[x].Count )]; List<int> K = o.Of.Keys.Where( y => y != x ).ToList(); O.Insert( O.IndexOf( K[Rnd.Next( K.Count )] ) + Rnd.Next( 2 ), x ); }
+						var O = new List<int>( Best ); for( int k = 0; k < 2 + Rnd.Next( 8 ); k++ ) { int x = Free[Rnd.Next( Free.Count )]; O.Remove( x ); int[] anB = new int[2]; Bounds( O, new[] { x }, anB ); O.Insert( anB[0] + Rnd.Next( anB[1] - anB[0] + 1 ), x ); }
 						Take( O );
 					}
 					for( bool bAny = true; bAny && nCur > 0; ) {
@@ -114,9 +142,10 @@ namespace Unpasm {
 						foreach( int nItem in Free.OrderBy( x => Rnd.Next() ).ToList() ) for( int nLen = 1; nLen < 5; nLen++ ) {
 							int a = Cur.IndexOf( nItem ); if( a + nLen > Cur.Count || !Cur.GetRange( a, nLen ).All( FreeSet.Contains ) ) break;
 							int[] Run = Cur.GetRange( a, nLen ).ToArray(); var Near = new HashSet<int>( Run.SelectMany( x => In0[x] ).SelectMany( o => o.Of.Keys ) ); var Rest = new List<int>( Cur ); Rest.RemoveRange( a, nLen ); int nLow = nCur; List<int> Low = null;
-							for( int b = 0; b <= Rest.Count; b++ ) {
+							int[] anB = new int[2]; Bounds( Rest, Run, anB ); bool bTurns = nLen > 1 && Turns( Run );
+							for( int b = anB[0]; b <= anB[1]; b++ ) {
 								if( b == a || (b > 0 && !Near.Contains( Rest[b - 1] )) ) continue;		// (between two that share no list with it nothing changes)
-								for( int nBack = 0; nBack < (nLen > 1 ? 2 : 1); nBack++ ) { var O = new List<int>( Rest ); O.InsertRange( b, nBack == 0 ? Run : Run.Reverse() ); int n = With( O, Run ); if( n < nLow ) { nLow = n; Low = O; } }
+								for( int nBack = 0; nBack < (bTurns ? 2 : 1); nBack++ ) { var O = new List<int>( Rest ); O.InsertRange( b, nBack == 0 ? Run : Run.Reverse() ); int n = With( O, Run ); if( n < nLow ) { nLow = n; Low = O; } }
 							}
 							if( Low != null ) { Take( Low ); bAny = true; }
 						}
@@ -124,7 +153,7 @@ namespace Unpasm {
 					Console.WriteLine( "  round {0}: {1}, best {2}: {3}", nRound, nCur, nBest, string.Join( " ", Lists.Where( o => o.Cost > 0 ).Select( o => KindOrder.KeyOf( o.L ) + ":" + o.Cost ) ) ); Console.Out.Flush();
 				}
 				for( int n = 0; n < nRuns && nBest > 0; n++ ) {
-					int nQ = Math.Max( 1, nRuns / 4 ); double fHeat = 2.5 * (1.0 - (double)(n % nQ) / nQ) + 0.15; if( n % nQ == 0 && n > 0 ) { Cur = new List<int>( Best ); foreach( One o in Lists ) o.Cost = Ask( o, Cur ); nCur = nBest; }
+					int nQ = Math.Max( 1, nRuns / 4 ); double fHeat = double.Parse( Opt( "-heat" ) ?? "2.5", System.Globalization.CultureInfo.InvariantCulture ) * (1.0 - (double)(n % nQ) / nQ) + 0.15; if( n % nQ == 0 && n > 0 ) { Cur = new List<int>( Best ); foreach( One o in Lists ) o.Cost = Ask( o, Cur ); nCur = nBest; }
 					int nItem = Free[Rnd.Next( Free.Count )], a = Cur.IndexOf( nItem ), nLen = 1; if( Rnd.Next( 3 ) == 0 ) while( nLen < 6 && a + nLen < Cur.Count && FreeSet.Contains( Cur[a + nLen] ) && Rnd.Next( 3 ) > 0 ) nLen++;
 					List<int> Run = Cur.GetRange( a, nLen ); One Of = In0[nItem][Rnd.Next( In0[nItem].Count )]; List<int> K = Of.Of.Keys.Where( x => !Run.Contains( x ) ).ToList(); if( K.Count == 0 ) continue;
 					var O = new List<int>( Cur ); O.RemoveRange( a, nLen ); int b = O.IndexOf( K[Rnd.Next( K.Count )] ) + Rnd.Next( 2 ); if( nLen > 1 && Rnd.Next( 4 ) == 0 ) Run.Reverse(); O.InsertRange( b, Run );

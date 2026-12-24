@@ -791,6 +791,15 @@ namespace Unpasm {
 		// Whether an order gives all the compiled list shows: the strips index for index and the list, the vertices' numbers as first
 		// used, and the collision data's packets and first corners...
 		public static int LoOf( ListIn L ) { return _LoOf( L ); }
+		// The faces of P by their collision packets, each packet's in its order...
+		public static List<List<int>> PacketsOf( ListIn L, List<int[]> P ) {
+			Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( L.Mesh, L.C.VB ); var Out = new Dictionary<long, List<int[]>>();
+			for( int i = 0; i < P.Count; i++ ) {
+				List<XbCollTri> h; if( !ByFace.TryGetValue( Decompile._RotKey( P[i][0], P[i][1], P[i][2] ), out h ) || h.Count != 1 ) continue;
+				long k = ((long)h[0].Tree << 40) | ((long)h[0].Node << 16) | (uint)h[0].Packet; List<int[]> q; if( !Out.TryGetValue( k, out q ) ) Out[k] = q = new List<int[]>(); q.Add( new[] { h[0].Order, i } );
+			}
+			return Out.Values.Select( q => q.OrderBy( x => x[0] ).Select( x => x[1] ).ToList() ).ToList();
+		}
 		public static List<int[]> CornersOf( ListIn L, List<int[]> P ) { return _Corners( L, P ); }
 		static int _LoOf( ListIn L ) {		// (the first vertex the list brought into its buffer)
 			int nLo = 0, nOwn = L.Want.Max( t => t.Max() );

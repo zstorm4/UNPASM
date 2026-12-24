@@ -4712,10 +4712,11 @@ namespace Unpasm {
 			List<int[]> WasForce = _ForceOrder;
 			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _GivenOrder( Mesh, Cluster, VBTris );
 #if LMTOOLS
+			// (UNPASM_TRYORDERS before the resumed file's order: a list solved alone put into a mesh whose other lists are kept)
+			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _TryOrders( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum );
 			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _ResumeOrder( Mesh, Cluster, Tris, VBTris );
 #endif
 #if LMTOOLS
-			if( _ForceOrder == null && _SolveInput == null && !abFlip.Any( b => b ) ) _ForceOrder = _TryOrders( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum );
 			if( Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) != null && _SolveInput == null && !s_bCollectOnly && !abFlip.Any( b => b ) && StripFaces.Count > 0 ) {
 				string sNote; List<int[]> U = _UseOrder( Mesh, Cluster, ListFaces, StripFaces, bColl ? MakeChain : null, Sum, out sNote );
 				if( U == null && _ForceOrder != null && Environment.GetEnvironmentVariable( "UNPASM_USEORDERTEST" ) == "2" ) {

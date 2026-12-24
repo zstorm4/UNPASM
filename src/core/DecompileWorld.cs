@@ -103,11 +103,14 @@ namespace Unpasm {
 		// makes one material of each kind over the whole world (ApeToKongFormat.cpp 505-560), and every volume takes them in that
 		// order.  Returns what puts the switches back...
 		static Action _DataFileRules() {
-			bool bPlace = Decompile.CollOnlyPlace, bPacket = Decompile.CollOnlyPacketOrder, bInvert = Decompile.Invert, bFold = Decompile.FoldRepeats, bIndex = StripOrder.IndexCheck, bCopy = Decompile.CopyPlace, bLo = Decompile.LoPlace;
+			bool bPlace = Decompile.CollOnlyPlace, bPacket = Decompile.CollOnlyPacketOrder, bInvert = Decompile.Invert, bFold = Decompile.FoldRepeats, bIndex = StripOrder.IndexCheck, bCopy = Decompile.CopyPlace, bLo = Decompile.LoPlace,
+				bUse = UseOrder.On, bClimb = Decompile.FirstUseClimbOn, bShape = Decompile.ShapeCarry, bSib = Decompile.SiblingColl;
 			int nX87 = NvStrip.X87;
 			Decompile.CollOnlyPlace = Decompile.CollOnlyPacketOrder = Decompile.Invert = Decompile.FoldRepeats = Decompile.CopyPlace = Decompile.LoPlace = StripOrder.IndexCheck = false;
+			UseOrder.On = Decompile.FirstUseClimbOn = Decompile.ShapeCarry = Decompile.SiblingColl = false;		// (UseOrder gave lists the searches leave other first corners: Factory 7 lists, Ruins 2 1)
 			NvStrip.X87 = 0;
-			return () => { Decompile.CollOnlyPlace = bPlace; Decompile.CollOnlyPacketOrder = bPacket; Decompile.Invert = bInvert; Decompile.FoldRepeats = bFold; StripOrder.IndexCheck = bIndex; Decompile.CopyPlace = bCopy; Decompile.LoPlace = bLo; NvStrip.X87 = nX87; };
+			return () => { Decompile.CollOnlyPlace = bPlace; Decompile.CollOnlyPacketOrder = bPacket; Decompile.Invert = bInvert; Decompile.FoldRepeats = bFold; StripOrder.IndexCheck = bIndex; Decompile.CopyPlace = bCopy; Decompile.LoPlace = bLo;
+				UseOrder.On = bUse; Decompile.FirstUseClimbOn = bClimb; Decompile.ShapeCarry = bShape; Decompile.SiblingColl = bSib; NvStrip.X87 = nX87; };
 		}
 
 		public static Result World( XbWorld w, string sName ) {

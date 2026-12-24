@@ -29,6 +29,8 @@ namespace Unpasm {
 			Func<IEnumerable<float>, string> S = z => string.Join( "/", z.Select( x => x.ToString( "R", System.Globalization.CultureInfo.InvariantCulture ) ) );
 			return S( new[] { o.Pos.X, o.Pos.Y, o.Pos.Z, o.Norm.X, o.Norm.Y, o.Norm.Z }.Concat( Enumerable.Range( 0, n ).SelectMany( z => new[] { o.U[z], o.V[z] } ) ) ) + "#" + S( new[] { o.R, o.G, o.B, o.A } );
 		}
+		// A triangle with a corner where the master has no vertex at all: not a face pasm dropped, one that was changed...
+		static bool _NoCorner( Tri d, Dictionary<string, List<Vec3>> AtPos ) { return d.V.Any( v => !AtPos.ContainsKey( _Bits( "", new[] { v.Pos } ) ) ); }
 		static bool _Two( ApeMaterial m ) { return m.Layers.Count > 0 && m.Layers[0].TwoSided != 0; }
 		static uint _Flags( ApeMaterial m ) { return m.Flags | m.Commands.Flags; }
 
@@ -197,6 +199,9 @@ namespace Unpasm {
 			// (what pasm's own cut makes of a triangle of theirs must be in retail's compiled world; where it is not, retail's artists went on after that
 			// file was kept (Comm 3's terrain).  Then retail's own pieces stand there, whole triangles where the finder can tell them)
 			int nReject = 0, nParent = 0, nPiece = 0;
+			var AtPos = new Dictionary<string, List<Vec3>>();
+			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
+				XbMesh.Vertex y = X.GetVertex( b, i ); string k = _Bits( "", new[] { y.Pos } ); foreach( string z in new[] { k, v.ID + k } ) { List<Vec3> L; if( !AtPos.TryGetValue( z, out L ) ) AtPos[z] = L = new List<Vec3>(); L.Add( y.Norm ); } } }
 			if( Clip != null ) {
 				var There = new Dictionary<string, List<Vec3[]>>();
 				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) foreach( XbMaterial m in w.Meshes[v.WorldGeo].Materials ) {
@@ -206,23 +211,40 @@ namespace Unpasm {
 				// (bit for bit whichever way round: the stripper turns some faces; near ones are looked for only where that fails)
 				foreach( var p in There ) foreach( Vec3[] t in p.Value ) { string k = _Bits( p.Key, t ); int n; Left.TryGetValue( k, out n ); Left[k] = n + 1; }
 				var AllBits = new HashSet<string>( Left.Keys );
+				// (every face that collides is in the collision, a repeated one the stripper dropped too: a colliding one of theirs in neither was changed, Sneak 2's statue base)
+				var InColl = new HashSet<string>();
+				foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; foreach( XbCollTri c in X.CollTris ) InColl.Add( _Bits( v.ID + "", c.Idx.Select( i => X.GetVertex( c.VB, i ).Pos ).ToArray() ) ); }
+				var Changed = new HashSet<Tri>();
 				var Bad = new List<KeyValuePair<ApeMaterial, Tri>>();
 				foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) == 0 ) foreach( Tri d in In[m] ) {
 					if( !Item.ContainsKey( d ) ) continue;
-					var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); List<Vec3[]> L; bool bAll = true;
+					var t = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); List<Vec3[]> L; bool bAll = true; int nExact = 0; var Close = new List<string>();
 					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) {
-						string sB = _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ); if( AllBits.Contains( sB ) ) { Left[sB]--; Theirs2.Add( sB ); continue; }
+						string sB = _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ); if( AllBits.Contains( sB ) ) { nExact++; Left[sB]--; Theirs2.Add( sB ); continue; }
 						double[] z = _X( _D( p.V[1].P, p.V[0].P ), _D( p.V[2].P, p.V[0].P ) ); if( Math.Sqrt( _Dot( z, z ) ) < 0.2 ) continue;
+						// (a whole one has to be there exactly: a changed object may lie within a hair of the old one)
+						if( Item[d][0] == 'P' && m.Commands.NoColl == 0 && !p.Cut && !InColl.Contains( _Bits( p.Vol + "", p.V.Select( x => x.P ).ToArray() ) ) ) { bAll = false; continue; }
 						Vec3[] y0 = There.TryGetValue( p.Vol + "|" + d.Tex, out L ) ? L.FirstOrDefault( r => p.V.All( x => r.Any( y => _Far( x.P, y ) < 0.05 ) ) ) : null;
-						if( y0 != null ) { sB = _Bits( p.Vol + "|" + d.Tex, y0 ); Left[sB]--; Theirs2.Add( sB ); } else bAll = false;
+						if( y0 != null && (m.Commands.NoColl != 0 || p.V.All( x => AtPos.ContainsKey( p.Vol + _Bits( "", new[] { x.P } ) ) )) ) Close.Add( _Bits( p.Vol + "|" + d.Tex, y0 ) ); else bAll = false;
 					}
+					// (near is good enough beside pieces exactly there, one near tie in pasm's fan, Factory; not where none is)
+					if( Close.Count > 1 && nExact == 0 && Item[d][0] == 'P' && m.Commands.NoColl == 0 ) bAll = false; else foreach( string sB in Close ) { Left[sB]--; Theirs2.Add( sB ); }
 					// (only one retail's pieces had to be found for, or a large one no piece was found for: a whole one that is not compiled is a repeated or thin face the stripper dropped, and the keys count it)
-					if( !bAll && Item[d][0] == 'P' && ((By.ContainsKey( d ) && By[d].Count > 0) || d.Area > 1) ) Bad.Add( new KeyValuePair<ApeMaterial, Tri>( m, d ) );
+					if( !bAll && Item[d][0] == 'P' && m.Commands.NoColl == 0 && !Clip.Clip( t, PasmClip.FaceNormal( t ) ).Any( p => InColl.Contains( _Bits( p.Vol + "", p.V.Select( x => x.P ).ToArray() ) ) ) ) { Changed.Add( d ); Bad.Add( new KeyValuePair<ApeMaterial, Tri>( m, d ) ); continue; }
+					if( !bAll && Item[d][0] == 'P' && ((By.ContainsKey( d ) && By[d].Count > 0) || d.Area > 1 || _NoCorner( d, AtPos )) ) Bad.Add( new KeyValuePair<ApeMaterial, Tri>( m, d ) );
 				}
 				if( Bad.Count > 0 ) {
 					var Places = Bad.Select( b => Tuple.Create( b.Key, In[b.Key].IndexOf( b.Value ), b.Value ) ).ToList(); var Add = new List<Tuple<ApeMaterial, int, Tri>>();
-					foreach( var b in Bad ) { nReject++; if( !By.ContainsKey( b.Value ) ) By[b.Value] = new List<Tri> { From[b.Value] }; foreach( Tri x in By[b.Value] ) x.Used = false; Item.Remove( b.Value ); if( s_bSay ) Say.AppendFormat( "  not retail's: {0} at {1}\n", b.Value.Tex, string.Join( " ", b.Value.V.Select( v => v.Pos.ToString() ) ) ); }
+					foreach( var b in Bad ) { nReject++; if( !By.ContainsKey( b.Value ) ) By[b.Value] = _NoCorner( b.Value, AtPos ) || Changed.Contains( b.Value ) ? new List<Tri>() : new List<Tri> { From[b.Value] }; foreach( Tri x in By[b.Value] ) x.Used = false; Item.Remove( b.Value ); if( s_bSay ) Say.AppendFormat( "  not retail's: {0} at {1}\n", b.Value.Tex, string.Join( " ", b.Value.V.Select( v => v.Pos.ToString() ) ) ); }
 					Func<string, Vec3, Tuple<ApeMaterial, int, Tri>> Next = ( sTex, c ) => Places.Where( z => z.Item3.Tex == sTex ).OrderBy( z => z.Item3.V.Min( v => _Far( v.Pos, c ) ) + z.Item3.V.Max( v => _Far( v.Pos, c ) ) ).FirstOrDefault();
+					// (its kind by what it is compiled in, a texture may have several, Comm 3's terrain by W3; its place beside the one of that kind it is nearest to)
+					var KindOf = new Dictionary<string, ApeMaterial>(); var BadT = new HashSet<Tri>( Bad.Select( b => b.Value ) );
+					foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) && !BadT.Contains( d ) && !KindOf.ContainsKey( From[d].Seg + "." + From[d].Mtl ) ) KindOf[From[d].Seg + "." + From[d].Mtl] = m;
+					Func<Tri, Vec3, Tuple<ApeMaterial, int, Tri>> NextK = ( x, c ) => {
+						ApeMaterial K; if( !KindOf.TryGetValue( x.Seg + "." + x.Mtl, out K ) ) return Next( x.Tex, c );
+						return Places.Where( z => z.Item1 == K ).OrderBy( z => z.Item3.V.Min( v => _Far( v.Pos, c ) ) + z.Item3.V.Max( v => _Far( v.Pos, c ) ) ).FirstOrDefault()
+							?? Enumerable.Range( 0, In[K].Count ).OrderBy( i => In[K][i].V.Min( v => _Far( v.Pos, c ) ) + In[K][i].V.Max( v => _Far( v.Pos, c ) ) ).Select( i => Tuple.Create( K, i, In[K][i] ) ).FirstOrDefault();
+					};
 					foreach( var q in ParentFinder.Of( w ) ) {
 						if( !Bad.Any( b => b.Value.Tex == q.Item1 ) ) continue;
 						Tri d = new Tri { Tex = q.Item1, V = q.Item2.Select( x => new ApeVert { Pos = x } ).ToArray(), M = null }; double[] c = _X( _D( d.V[1].Pos, d.V[0].Pos ), _D( d.V[2].Pos, d.V[0].Pos ) ); double l = Math.Sqrt( _Dot( c, c ) ); if( l <= 0 ) continue;
@@ -230,15 +252,18 @@ namespace Unpasm {
 						var Got = Near( d ).Where( x => x.Tex == d.Tex && _Dot( x.N, d.N ) > 0.9 && x.V.All( v => In3( d, v.Pos, 0.03 ) ) ).ToList(); if( Got.Count < 2 || Math.Abs( Got.Sum( x => x.Area ) - d.Area ) > 0.005 * d.Area + 0.02 ) continue;
 						string[] C = new string[3];
 						for( int k = 0; k < 3; k++ ) foreach( Tri x in Got ) for( int j = 0; j < 3 && C[k] == null; j++ ) if( _Far( x.V[j].Pos, d.V[k].Pos ) < 0.0005 ) { C[k] = x.Seg + ":" + x.I[j]; d.V[k] = x.V[j]; }
-						var at = Next( d.Tex, d.V[0].Pos ); if( C.Any( x => x == null ) || at == null ) continue;
+						var at = NextK( Got[0], d.V[0].Pos ); if( C.Any( x => x == null ) || at == null ) continue;
+						// (and pasm's cut of it has to give just those: else the pieces stand as they are)
+						var tq = d.V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray();
+						if( Clip.Clip( tq, PasmClip.FaceNormal( tq ) ).Any( p => !AllBits.Contains( _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ) ) ) ) continue;
 						foreach( Tri x in Got ) x.Used = true;
 						d.M = at.Item1; Item[d] = "P" + string.Join( ",", C ); From[d] = Got[0]; Add.Add( Tuple.Create( at.Item1, at.Item2, d ) ); nParent++;
 					}
-					foreach( var b in Bad ) foreach( Tri x in By[b.Value] ) if( !x.Used ) { var at = Next( x.Tex, x.V[0].Pos ); if( at == null ) continue; x.Used = true; Item[x] = x.Seg + "." + x.Mtl + "." + x.At + "a"; From[x] = x; Add.Add( Tuple.Create( at.Item1, at.Item2, x ) ); nPiece++; }
-					foreach( var g in Bad.GroupBy( b => b.Key ) ) {
-						var L = new List<Tri>(); var Old = In[g.Key]; var Gone = new HashSet<Tri>( g.Select( b => b.Value ) );
-						for( int i = 0; i < Old.Count; i++ ) { if( !Gone.Contains( Old[i] ) ) { L.Add( Old[i] ); continue; } L.AddRange( Add.Where( z => z.Item1 == g.Key && z.Item2 == i ).Select( z => z.Item3 ) ); }
-						In[g.Key] = L;
+					foreach( var b in Bad ) foreach( Tri x in By[b.Value] ) if( !x.Used ) { var at = NextK( x, x.V[0].Pos ); if( at == null ) continue; x.Used = true; Item[x] = x.Seg + "." + x.Mtl + "." + x.At + "a"; From[x] = x; Add.Add( Tuple.Create( at.Item1, at.Item2, x ) ); nPiece++; }
+					foreach( ApeMaterial gm in Bad.Select( b => b.Key ).Concat( Add.Select( z => z.Item1 ) ).Distinct().ToList() ) {
+						var L = new List<Tri>(); var Old = In[gm]; var Gone = BadT;
+						for( int i = 0; i < Old.Count; i++ ) { if( !Gone.Contains( Old[i] ) ) L.Add( Old[i] ); L.AddRange( Add.Where( z => z.Item1 == gm && z.Item2 == i ).Select( z => z.Item3 ) ); }
+						In[gm] = L;
 					}
 				}
 			}
@@ -283,9 +308,7 @@ namespace Unpasm {
 			foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) if( Item.ContainsKey( d ) ) foreach( Tri x in Near( d ).Where( x => (x.Tex == d.Tex || (_Flags( x.M ) & 1) != 0) && x.V.All( v => In3( d, v.Pos, 0.15 ) ) ).ToList() ) { x.Used = true; nSliver++; }
 			// (an undrawn one that collides has all its cut corners in the buffers of its volumes; one that has not was changed after the art's file was kept, Trace's
 			// "clip_vehicle32": the master's own undrawn triangles there that none of theirs covers stand in its place)
-			int nSwap = 0, nTheirs = 0; var AtPos = new Dictionary<string, List<Vec3>>();
-			if( w != null ) foreach( XbVisVolume v in w.Volumes ) if( v.WorldGeo >= 0 ) { XbMesh X = w.Meshes[v.WorldGeo]; for( int b = 0; b < X.VBs.Count; b++ ) for( int i = 0; i < X.VBs[b].VtxCount; i++ ) {
-				XbMesh.Vertex y = X.GetVertex( b, i ); string k = _Bits( "", new[] { y.Pos } ); foreach( string z in new[] { k, v.ID + k } ) { List<Vec3> L; if( !AtPos.TryGetValue( z, out L ) ) AtPos[z] = L = new List<Vec3>(); L.Add( y.Norm ); } } }
+			int nSwap = 0, nTheirs = 0;
 			if( Clip != null ) foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) != 0 && m.Commands.NoColl == 0 ) {
 				var Gone = new List<Tri>(); var Vols = new HashSet<int>();
 				foreach( Tri d in In[m] ) {
@@ -323,6 +346,8 @@ namespace Unpasm {
 				string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) return null;
 				string[] r = c.TrimStart( '-' ).Split( ':' ); return f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )];
 			};
+			// (one of an object retail moved by a hair stands by the master's triangle and must not get the art's places back: Sneak 2's statue base)
+			Func<Tri, Tri, bool> Moved = ( d, h ) => Enumerable.Range( 0, 3 ).Any( k => { ApeVert y = Now( d, h, k ); return y != null && _Far( y.Pos, d.V[k].Pos ) > 0.0002; } );
 			Func<ApeMaterial, Tri, Tri, string> Whole = ( m, d, h ) => {
 				var S = new string[3];
 				for( int k = 0; k < 3; k++ ) {
@@ -339,7 +364,7 @@ namespace Unpasm {
 			// the right one: Mines 3's white corners among black ones)
 			foreach( ApeMaterial m in Made ) if( (_Flags( m ) & 1) == 0 ) foreach( Tri d in In[m] ) {
 				bool bVr = (_Flags( m ) & 0x80) != 0; Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
-				string sI = Item[d]; bool bOff = false;
+				if( Moved( d, h ) ) continue; string sI = Item[d]; bool bOff = false;
 				for( int k = 0; k < 3 && !bOff; k++ ) {
 					ApeVert o = d.V[k], y = null; bool bBack = sI[0] != 'P' && LmWalk.LETTERS.IndexOf( sI[sI.Length - 1] ) > 2;
 					if( sI[0] == 'P' ) { string c = sI.Substring( 1 ).Split( ',' )[k]; if( c.IndexOf( '@' ) >= 0 ) continue; bBack = c[0] == '-'; string[] r = c.TrimStart( '-' ).Split( ':' ); y = f.Segments[int.Parse( r[0] )].Verts[int.Parse( r[1] )]; }
@@ -361,6 +386,7 @@ namespace Unpasm {
 				List<XbMesh.Vertex[]> L; if( !Comp.TryGetValue( k, out L ) ) Comp[k] = L = new List<XbMesh.Vertex[]>(); L.Add( q ); } }
 			if( Clip != null ) foreach( ApeMaterial m in Made ) foreach( Tri d in In[m] ) {
 				bool bDrawn = (_Flags( m ) & 1) == 0; Tri h; if( !Item.ContainsKey( d ) || !From.TryGetValue( d, out h ) || h == d ) continue;
+				if( Moved( d, h ) ) continue;
 				Func<ApeVert[], int> Off = V => {
 					var t = V.Select( x => new PasmClip.Vert { P = x.Pos, A = new[] { x.Norm.X, x.Norm.Y, x.Norm.Z } } ).ToArray(); int n = 0;
 					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) if( p.Cut && bDrawn ) {

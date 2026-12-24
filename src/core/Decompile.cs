@@ -367,6 +367,7 @@ namespace Unpasm {
 		}
 
 		public static bool OneLayerLerp = true, EnvSlotUnused = true;
+		public static bool OneLayerWorlds = true;		// (--noonelayerworlds: the lerp rule for object meshes only, as before)
 		public static int OneLayerLerpCount, EnvSlotUnusedCount;
 		static bool _bObjectMesh;
 
@@ -450,8 +451,8 @@ namespace Unpasm {
 				m.Layers.Add( new ApeLayer() );
 			}
 			// A two-layer lerp shader on a material of one layer (the art names the shader itself): pasm made one texture
-			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00).  Object meshes only...
-			if( OneLayerLerp && _bObjectMesh && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
+			// instance and both layer registers point to it (gocc_prptk0, gomc_ghut00; in worlds too: Station 1 tess_grat01)...
+			if( OneLayerLerp && (_bObjectMesh || OneLayerWorlds) && nLayers == 2 && !bEnvInLayer && Mtl.Layers[0] != null && Mtl.Layers[1] != null && Mtl.Layers[1].Offset == Mtl.Layers[0].Offset
 				&& Mtl.Layers[2] == null ) {
 				nLayers = 1;
 				OneLayerLerpCount++;

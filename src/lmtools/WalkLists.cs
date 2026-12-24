@@ -213,6 +213,21 @@ namespace Unpasm {
 			}
 		}
 
+		// A kind's items in another order: those at Slots become Items (each its number before and the corner it starts at)...
+		public static void PutItems( string sFrom, string sTo, ApeFile f, int nMtl, int[] Slots, List<int[]> Items ) {
+			string[] asLines = File.ReadAllLines( sFrom ); var Kinds = new List<List<string>>(); var At = new List<int>(); int nKind = -1;
+			for( int i = 0; i < asLines.Length; i++ ) {
+				if( asLines[i].StartsWith( "#! walk kind " ) ) { nKind++; Kinds.Add( new List<string>() ); At.Add( -1 ); }
+				else if( asLines[i].StartsWith( "#! walk tris " ) ) { Kinds[nKind].AddRange( _Items( asLines[i] ) ); if( At[nKind] < 0 ) At[nKind] = i; else asLines[i] = null; }
+			}
+			List<ApeMaterial> Mats = f.Segments.SelectMany( s => s.Materials ).ToList(); var KindOf = new List<int>();
+			for( int k = 0; k < Kinds.Count; k++ ) if( Kinds[k].Count > 0 && KindOf.Count < Mats.Count && Kinds[k].Count == Mats[KindOf.Count].NumIndices / 3 ) KindOf.Add( k );
+			if( KindOf.Count != Mats.Count ) throw new Exception( "the data file's kinds are not the world's materials" );
+			List<string> K = Kinds[KindOf[nMtl]]; List<string> New = Items.Select( x => _Turned( K[x[0]], x[1] ) ).ToList(); int nMoved = 0;
+			for( int k = 0; k < Slots.Length; k++ ) { if( K[Slots[k]] != New[k] ) nMoved++; K[Slots[k]] = New[k]; }
+			for( int k = 0; k < Kinds.Count; k++ ) if( At[k] >= 0 ) asLines[At[k]] = "#! walk tris " + string.Join( " ", _Runs( Kinds[k] ) );
+			File.WriteAllLines( sTo, asLines.Where( x => x != null ) ); Console.WriteLine( "  {0} of {1} items stand elsewhere or are turned", nMoved, Slots.Length );
+		}
 		static List<string> _Runs( List<string> L ) {
 			var Out = new List<string>();
 			for( int i = 0; i < L.Count; ) {

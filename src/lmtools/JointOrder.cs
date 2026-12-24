@@ -1791,7 +1791,7 @@ namespace Unpasm {
 			var Gs = All.GroupBy( m => m.Seg ).ToList(); var Bad = new List<IGrouping<int, Mat>>(); foreach( var g in Gs ) if( One( g, s_nSegTries, bSay ) == 2 ) Bad.Add( g ); int nAll1 = nAll, nBox1 = nBox, nWas1 = nWas;
 			// (where the cut triangles' own order must be another: a list of the segment made anew without it, the lists of the other volumes made to follow, and
 			// every segment the kind lies in right again)
-			var Clock = System.Diagnostics.Stopwatch.StartNew(); int nAsked = 0, nFollowed = 0, nHit = 0; var ByC = Ls.ToDictionary( a => a.L.C, a => a );
+			var Clock = System.Diagnostics.Stopwatch.StartNew(); var Dist = new Dictionary<string, int>(); int nAsked = 0, nFollowed = 0, nHit = 0; var ByC = Ls.ToDictionary( a => a.L.C, a => a );
 			while( Bad.Count > 0 && Clock.Elapsed.TotalSeconds < s_nSegSecs ) {
 				var g = Bad[Rng.Next( Bad.Count )]; var Cand = g.Where( q => !q.Two && q.Mine.Any( a => a.Strip && a.Right && a.T.Any( i => Par.ContainsKey( i ) ) ) ).ToList(); if( Cand.Count == 0 ) { Bad.Remove( g ); nHopeless++; continue; }
 				Mat m = Cand[Rng.Next( Cand.Count )]; string sKind = KindOrder.FullKey( x.F.Segments[m.Seg].Materials[m.Mtl] ); var Ms = All.Where( q => KindOrder.FullKey( x.F.Segments[q.Seg].Materials[q.Mtl] ) == sKind ).ToList(); var Segs = Ms.Select( q => q.Seg ).Distinct().ToList(); var Touch = All.Where( q => Segs.Contains( q.Seg ) ).ToList();
@@ -1799,14 +1799,28 @@ namespace Unpasm {
 				bool b = true; bool bB; var Fixed = m.Mine.Where( a => a.Strip && a.Right ).ToList(); nAsked++;
 				foreach( LJ a in Fixed ) { int[] Nr = new int[a.K.Count]; int nBy = 4 << Rng.Next( 7 ); for( int z = 0; z < a.K.Count; z++ ) Nr[a.K[z]] = z * 4 + Rng.Next( nBy ); string s2; s_Open = null; List<int[]> P = _SolveUnits( a, Par, Cu, 100, Rng.Next(), out s2, k => Nr[k] ); s_Open = null; if( P == null ) { b = false; break; } _Take( a, P ); }
 				if( b ) b = _SumOff( Fixed[0].L.Mesh, Fixed[0].L.Mesh.Materials[Fixed[0].L.M.Compiled], c => ByC[c].P, out bB ) == 0;
+				string sWhy = b ? "" : "list"; if( b == false && sWhy == "" ) sWhy = "average";
 				if( b ) { int nF = m.Forced + m.BackForced; b = m.Run() && m.Forced + m.BackForced <= nF; Lk.Put( m ); if( b ) b = Lk.Off( m.Vol, m.Of, null ) <= OffOf[m.Vol]; }
+				if( !b && sWhy == "" ) sWhy = "charts";
 				if( b ) b = _Follow( x, Ms, Fixed, Lk, Par, Cu, OffOf, Rng, ByC ) && Ms.Where( q => q.Mine.Count > 0 && !q.Two ).All( q => { bool b2; LJ a0 = q.Mine[0]; return _SumOff( a0.L.Mesh, a0.L.Mesh.Materials[a0.L.M.Compiled], c => ByC[c].P, out b2 ) == 0; } );
-				if( b ) { int nC; _Rank( x, Ms.Select( q => q.M.Select( n => q.First + n ).ToList() ), Par, null, Rng, out nC ); b = nC == 0; }
-				if( b ) { nFollowed++; foreach( var q in Ms.Where( q => q.Mine.Count > 0 ) ) Alts.Remove( q.Mine[0].L.M.Vol + "." + q.Mine[0].L.M.Compiled ); b = One( g, 20000, false ) != 2; }
+				if( !b && sWhy == "" ) sWhy = "followers";
+				if( b ) {
+					// (all the volumes laid by one order that has every list's in it, else as chance has it: how a volume's two lists lie among each other is free but for the charts)
+					int nC; var Chains = Ms.SelectMany( q => q.Mine ).Distinct().Select( a => a.K.Select( k => a.T[k] ).Where( i => i >= 0 && !x.T[i].Back ).ToList() ).ToList(); var R0 = _Rank( x, Chains, Par, null, Rng, out nC ); var Was0 = new Dictionary<long, int>(); int nBy = 1 << Rng.Next( 11 ); foreach( var kv in R0 ) Was0[kv.Key] = kv.Value * 4 + Rng.Next( nBy * 4 ); if( Rng.Next( 3 ) == 0 ) { int nPush = Rng.Next( 4 * R0.Count + 1 ); var L0 = new HashSet<long>( Fixed[0].K.Select( k => { int i = Fixed[0].T[k], p; return Par.TryGetValue( i, out p ) ? -1L - p : (long)i; } ) ); foreach( long k in Was0.Keys.ToList() ) if( L0.Contains( k ) ) Was0[k] += nPush - 2 * R0.Count; }
+					for( int nR = 0; nR < 4 && nC == 0; nR++ ) {
+						var Rank = _Rank( x, Chains.Concat( nR == 0 ? new List<List<int>>() : new List<List<int>> { m.M.Select( n => m.First + n ).ToList() } ), Par, Was0, Rng, out nC ); if( nC > 0 ) break;
+						foreach( Mat q in Ms.Where( q => !q.Two ) ) { int nF = q.Forced + q.BackForced; q.Prio = Enumerable.Range( 0, q.Tris ).Select( i => { int p, r; return Rank.TryGetValue( Par.TryGetValue( q.First + i, out p ) ? -1L - p : q.First + i, out r ) ? r : i; } ).ToArray(); if( !q.Run() || q.Forced + q.BackForced > nF ) b = false; Lk.Put( q ); if( b && Lk.Off( q.Vol, q.Of, null ) > OffOf[q.Vol] ) b = false; if( !b ) break; }
+						if( !b ) break; _Rank( x, Ms.Select( q => q.M.Select( n => q.First + n ).ToList() ), Par, null, Rng, out nC ); if( nC == 0 ) break; nC = 0;
+					}
+					_Rank( x, Ms.Select( q => q.M.Select( n => q.First + n ).ToList() ), Par, null, Rng, out nC ); b = b && nC == 0;
+				}
+				if( !b && sWhy == "" ) sWhy = "volumes"; if( !b ) { string sD = m.Vol + ": " + m.Mtl + " no: " + sWhy; int h; Dist.TryGetValue( sD, out h ); Dist[sD] = h + 1; }
+				if( b ) { nFollowed++; foreach( var q in Ms.Where( q => q.Mine.Count > 0 ) ) Alts.Remove( q.Mine[0].L.M.Vol + "." + q.Mine[0].L.M.Compiled ); b = One( g, 20000, false ) != 2; if( !b ) { Vec3 W = g.First( q => q.Mine.Count > 0 ).Mine[0].L.Mesh.Segs[0].Sphere.Pos; string sD = g.First().Vol + ": " + m.Mtl + " " + string.Join( ",", new[] { s_vLast.X, s_vLast.Y, s_vLast.Z }.Zip( new[] { W.X, W.Y, W.Z }, ( v, t ) => (long)FBits.Of( v ) - FBits.Of( t ) ) ); int h; Dist.TryGetValue( sD, out h ); Dist[sD] = h + 1; } }
 				if( b ) { nHit++; foreach( var h in Gs.Where( h => h.Key != g.Key && Segs.Contains( h.Key ) && !Bad.Contains( h ) ) ) if( One( h, 60000, false ) == 2 ) { b = false; break; } }
 				if( b ) { Bad.Remove( g ); foreach( var h in Bad.Where( h => Segs.Contains( h.Key ) ).ToList() ) if( One( h, 60000, false ) != 2 ) Bad.Remove( h ); if( bSay ) Console.WriteLine( "      the cut triangles of {0} in another order: volume {1} right, {2} segments left, {3:0} s", x.F.Segments[m.Seg].Materials[m.Mtl].Layers[0].Texnames[0], m.Vol, Bad.Count, Clock.Elapsed.TotalSeconds ); continue; }
 				foreach( var kv in WasL ) { kv.Key.P = kv.Value.Item1; kv.Key.K = kv.Value.Item2; } foreach( var q in WasM ) { q.q.M = q.M; q.q.Forced = q.Forced; q.q.BackForced = q.BackForced; q.q.End = q.End; q.q.Hot = q.Hot; q.q.Prio = q.Prio; Lk.Put( q.q ); } foreach( var kv in WasI ) { x.F.Segments[kv.Key].Indices.Clear(); x.F.Segments[kv.Key].Indices.AddRange( kv.Value ); } Alts.Clear(); foreach( var kv in WasA ) Alts[kv.Key] = kv.Value;
 			}
+			if( bSay ) foreach( var q in Dist.OrderBy( q => q.Key ) ) Console.WriteLine( "      volume {0} x{1}", q.Key, q.Value );
 			if( nAsked > 0 ) Console.WriteLine( "{0}: segments with another order of the cut triangles: {1} asked, {2} followed by the other volumes, {3} met the sum; {4} segments left", sWorld, nAsked, nFollowed, nHit, Bad.Count + nHopeless );
 			nAll = nAll1; nBox = nBox1; nWas = nWas1; nPut = nWas1 - Bad.Count - nHopeless;
 			Console.WriteLine( "{0}: segments' average positions: {1} volumes ({2} with the box's centre), {3} not retail's, {4} put right", sWorld, nAll, nBox, nWas, nPut );

@@ -8,6 +8,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/24/26 Claude      Created.
+// 12/25/26 Claude      The chart rules walkjoin asks (ChartVol: Rings, May, Cost), kindcharts; W4's last -sums work merged (96c7cc4).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -18,7 +19,7 @@ using System.Linq;
 namespace Unpasm {
 	static class JointOrder {
 		// One of retail's charts, read from the lightmap coordinates: the triangles whose corners lie at one offset on the page...
-		class RChart { public List<int> Tris = new List<int>(); public int U, V, W, H, Rank = int.MaxValue; public bool Whole = true, Squeezed; public List<RChart> Under = new List<RChart>(); }		// (Under: those lower in its columns: begun after it they would lie buried)
+		internal class RChart { public List<int> Tris = new List<int>(); public int U, V, W, H, Rank = int.MaxValue; public bool Whole = true, Squeezed; public List<RChart> Under = new List<RChart>(); }		// (Under: those lower in its columns: begun after it they would lie buried)
 
 		// The place pasm's packing gives a box now (the lowest, of several the left-most); Top is each column's height...
 		static bool _Place( int[] Top, int W, int H, int w, int h, out int nAt, out int nLow ) {
@@ -35,6 +36,169 @@ namespace Unpasm {
 			public ApeFile F; public XbWorld W; public List<KindOrder.ListIn> Lists; public List<LightPack.Tri> T; public double Lumel; public Mst M; public string Aid;
 			public Dictionary<Tuple<int, int, int, bool>, Tuple<KindOrder.ListIn, int>> Of = new Dictionary<Tuple<int, int, int, bool>, Tuple<KindOrder.ListIn, int>>();
 			public Dictionary<string, XbTex> Tex = new Dictionary<string, XbTex>( StringComparer.OrdinalIgnoreCase );
+		}
+
+		// The charts one kind of whole triangles begins, volume by volume, for walkjoin: retail's charts, what each needs begun before it (without it the packing
+		// never gives the other its place), and which of its triangles may begin it...
+		public class ChartVol {
+			public int Vol; public Dictionary<int, List<int>> Of = new Dictionary<int, List<int>>(); public List<int[]> Links = new List<int[]>(); public int Charts, Stuck;
+			// (the volume laid out in full, neighbours' links and all, with the kind's triangles in this order: how many are not where retail has them.  The links
+			// are found over the volumes' triangles in order, three to a triangle, so those of other volumes about this one are in it)
+			internal List<LightPack.Tri> Tn; internal List<int> No; internal Dictionary<int, RChart> OfAll; internal double Lumel; internal int First0, First1, N0, N1;
+			internal int PgW, PgH; internal Dictionary<int, List<int[]>> m_Pairs; internal Dictionary<int, HashSet<int>> Req = new Dictionary<int, HashSet<int>>(); internal void Rings() { if( m_Pairs == null ) _Pair(); } public bool bFull;
+			void _Pair() {
+				var G = new Dictionary<Tuple<int, int, int>, List<int>>(); const double EPS = 0.01; Func<float, int> Cell = x => (int)Math.Floor( x / 0.05 ); m_Pairs = No.ToDictionary( i => i, i => new List<int[]>() );
+				foreach( int i in No ) for( int c = 0; c < 3; c++ ) { var k = Tuple.Create( Cell( All[i].P[3 * c] ), Cell( All[i].P[3 * c + 1] ), Cell( All[i].P[3 * c + 2] ) ); List<int> L; if( !G.TryGetValue( k, out L ) ) G[k] = L = new List<int>(); if( !L.Contains( i ) ) L.Add( i ); }
+				Func<int, int, int> EdgeOf = ( c0, c1 ) => (c0 == 0 && c1 == 1) || (c0 == 1 && c1 == 0) ? 0 : (c0 + c1 == 3 ? 1 : 2);
+				foreach( int i in No ) {
+					var Near = new HashSet<int>(); for( int c = 0; c < 3; c++ ) for( int dx = -1; dx <= 1; dx++ ) for( int dy = -1; dy <= 1; dy++ ) for( int dz = -1; dz <= 1; dz++ ) { List<int> L; if( G.TryGetValue( Tuple.Create( Cell( All[i].P[3 * c] ) + dx, Cell( All[i].P[3 * c + 1] ) + dy, Cell( All[i].P[3 * c + 2] ) + dz ), out L ) ) foreach( int j in L ) if( j != i ) Near.Add( j ); }
+					foreach( int j in Near ) {
+						int[] ci = new int[2], cj = new int[2]; int n = 0; float[] p = All[i].P, q = All[j].P;
+						for( int a = 0; a < 3 && n < 2; a++ ) for( int b = 0; b < 3; b++ ) if( Math.Abs( (double)p[3 * a] - q[3 * b] ) < EPS && Math.Abs( (double)p[3 * a + 1] - q[3 * b + 1] ) < EPS && Math.Abs( (double)p[3 * a + 2] - q[3 * b + 2] ) < EPS ) { ci[n] = a; cj[n] = b; n++; break; }
+						if( n == 2 && !LightPack.Apart( All[i], All[j] ) ) m_Pairs[i].Add( new[] { j, EdgeOf( ci[0], ci[1] ), EdgeOf( cj[0], cj[1] ) } );
+					}
+				}
+			}
+			public int Exact( List<int> O, HashSet<int> Hot = null ) {
+				var P0 = new List<int>(); var P1 = new List<int>(); foreach( int i in O ) { List<int> L; if( Mine.TryGetValue( i, out L ) ) foreach( int t in L ) (Side[t] == 0 ? P0 : P1).Add( t ); }
+				var Perm = No.ToList(); for( int k = 0; k < P0.Count; k++ ) Perm[Slot0[k]] = P0[k]; for( int k = 0; k < P1.Count; k++ ) Perm[Slot1[k]] = P1[k];
+				if( bFull ) {
+				var T = Perm.Select( i => All[i] ).ToList(); LightPack.Volume V = LightPack.Layout( T, LightPack.Neighbours( T ), Vol, Lumel ); int nBadF = 0;
+				foreach( LightPack.Chart c in V.Charts ) { RChart r; bool bOk = OfAll.TryGetValue( Perm[c.Tris[0]], out r ) && r.U == c.U && r.V == c.V && r.Tris.Count == c.Tris.Count && c.Tris.All( t => { RChart q; return OfAll.TryGetValue( Perm[t], out q ) && q == r; } ); if( !bOk ) { if( nBadF == 0 && Environment.GetEnvironmentVariable( "W3_SAY" ) != null ) Console.WriteLine( "    vol {0} chart {1} of {2}: {3} tris at {4},{5}; retail {6}; page {7}x{8} lumel {9}", Vol, V.Charts.IndexOf( c ), V.Charts.Count, c.Tris.Count, c.U, c.V, r == null ? "-" : r.U + "," + r.V + " of " + r.Tris.Count, V.PageW, V.PageH, V.Lumel ); nBadF += c.Tris.Count; if( Hot != null ) foreach( int t in c.Tris ) { int h; if( ItemAt.TryGetValue( Perm[t], out h ) ) Hot.Add( h ); } } }
+					return nBadF;
+				}
+				// (the same by hand: the pairs that share an edge are found once, each triangle takes its first three by the order; the charts then, and their places)
+				if( m_Pairs == null ) _Pair();
+				int nT = Perm.Count; var Rk = new Dictionary<int, int>( nT ); for( int k = 0; k < nT; k++ ) Rk[Perm[k]] = k; var E = new int[nT * 3]; for( int k = 0; k < E.Length; k++ ) E[k] = -1; var nFd = new int[nT]; var Nx = new List<int[]>();
+				for( int k = 0; k < nT; k++ ) {
+					if( nFd[k] >= 3 ) continue; Nx.Clear(); foreach( int[] q in m_Pairs[Perm[k]] ) { int r = Rk[q[0]]; if( r > k ) Nx.Add( new[] { r, q[1], q[2] } ); } if( Nx.Count > 1 ) Nx.Sort( ( a, b ) => a[0].CompareTo( b[0] ) );
+					foreach( int[] q in Nx ) { if( nFd[k] >= 3 ) break; E[3 * k + q[1]] = q[0]; nFd[k]++; E[3 * q[0] + q[2]] = k; nFd[q[0]]++; }
+				}
+				var Taken = new bool[nT]; int[] Top = new int[PgW]; int nBad = 0; var Todo = new Stack<int>(); var Ct = new List<int>();
+				for( int k0 = 0; k0 < nT; k0++ ) {
+					LightPack.Tri t0 = All[Perm[k0]]; if( Taken[k0] || t0.Vol != Vol || t0.Unlit ) continue; float[] n0 = t0.N; int nAxis = LightPack._Axis( n0 ); Taken[k0] = true; Ct.Clear(); Ct.Add( Perm[k0] ); Todo.Push( k0 );
+					while( Todo.Count > 0 ) { int k = Todo.Pop(); for( int e = 0; e < 3; e++ ) { int z = E[3 * k + e]; if( z < 0 || Taken[z] ) continue; LightPack.Tri tz = All[Perm[z]]; if( tz.Unlit || tz.Vol != Vol ) continue; float[] m = tz.N; float fDot = n0[0] * m[0] + n0[1] * m[1] + n0[2] * m[2]; if( !(fDot > 0.9f) || LightPack._Axis( m ) != nAxis ) continue; Taken[z] = true; Ct.Add( Perm[z] ); Todo.Push( z ); } }
+					RChart r; bool bSame = OfAll.TryGetValue( Perm[k0], out r ) && r.Tris.Count == Ct.Count; if( bSame ) foreach( int t in Ct ) { RChart q; if( !OfAll.TryGetValue( t, out q ) || q != r ) { bSame = false; break; } }
+					int w, h; if( bSame ) { w = r.W; h = r.H; } else { var c = new LightPack.Chart(); c.Tris = Ct.ToList(); LightPack._Boxes( All, new List<LightPack.Chart> { c }, (float)Lumel ); w = Math.Min( Math.Max( c.W, 6 ), PgW ); h = Math.Min( Math.Max( c.H, 6 ), PgH ); }
+					int nAt, nLow; bool bFit = _Place( Top, PgW, PgH, w, h, out nAt, out nLow ); if( !bFit ) { nBad += 1000; break; } for( int k = 0; k < w; k++ ) Top[nAt + k] = nLow + h;
+					if( !bSame || r.U != nAt || r.V != nLow ) { nBad += Ct.Count; if( Hot != null ) foreach( int t in Ct ) { int hh; if( ItemAt.TryGetValue( t, out hh ) ) Hot.Add( hh ); } }
+				}
+				return nBad;
+			}
+			internal List<LightPack.Tri> All; internal Dictionary<int, List<int>> Mine = new Dictionary<int, List<int>>(); internal Dictionary<int, int> Side = new Dictionary<int, int>(), ItemAt = new Dictionary<int, int>(); internal List<int> Slot0 = new List<int>(), Slot1 = new List<int>();
+			public bool HasItem( int i ) { return Mine.ContainsKey( i ); }
+			// (the items with a corner at one of these items' corners)
+			public HashSet<int> Round( HashSet<int> Hot ) { Func<int, IEnumerable<string>> C3 = t => Enumerable.Range( 0, 3 ).Select( c => Math.Round( All[t].P[3 * c] * 20 ) + "," + Math.Round( All[t].P[3 * c + 1] * 20 ) + "," + Math.Round( All[t].P[3 * c + 2] * 20 ) ); var S = new HashSet<string>( Hot.SelectMany( i => Mine[i] ).SelectMany( C3 ) ); return new HashSet<int>( Mine.Where( q => q.Value.SelectMany( C3 ).Any( S.Contains ) ).Select( q => q.Key ) ); }
+			internal List<RChart> C; internal Page Begin; internal Dictionary<int, int[]> At = new Dictionary<int, int[]>(); internal HashSet<int> Bad = new HashSet<int>(); internal Dictionary<int, int> ChartOf = new Dictionary<int, int>();
+			// (an order made item by item: whether this one may come next, its charts fitting now, and what it lays)
+			Page m_Now; bool[] m_Seen; public void Start() { m_Now = Begin.Copy(); m_Seen = new bool[C.Count]; }
+			public bool May( int nItem ) { List<int> L; if( !Of.TryGetValue( nItem, out L ) ) return true; HashSet<int> rq; foreach( int t in L ) if( At[t][1] == 0 && !m_Seen[ChartOf[t]] && (Bad.Contains( t ) || (Req.TryGetValue( t, out rq ) && rq.Any( z => !m_Seen[z] )) || !_Low( m_Now, C[ChartOf[t]] ) || !m_Now.Fits( C[ChartOf[t]] )) ) return false; return true; }
+			public void Do( int nItem ) { List<int> L; if( Of.TryGetValue( nItem, out L ) ) foreach( int t in L ) if( At[t][1] == 0 && !m_Seen[ChartOf[t]] ) { m_Seen[ChartOf[t]] = true; m_Now.Lay( C[ChartOf[t]] ); } }
+			// (the charts begun in this order of the items: how many do not fit where retail has them, or begin with a triangle that cannot)
+			public int Cost( List<int> O, List<int> OffAt = null ) {
+				Page g = Begin.Copy(); int n = 0; var Seen = new bool[C.Count];
+				for( int nSide = 0; nSide < 2; nSide++ ) foreach( int i in O ) {
+					List<int> L; if( !Of.TryGetValue( i, out L ) ) continue;
+					foreach( int t in L ) { if( At[t][1] != nSide ) continue; int c = ChartOf[t]; if( Seen[c] ) continue; Seen[c] = true; int nWas = n; if( Bad.Contains( t ) ) n += 2; HashSet<int> rq; if( Req.TryGetValue( t, out rq ) && rq.Any( z => !Seen[z] ) ) n++; if( !g.Fits( C[c] ) ) n++; if( n > nWas && OffAt != null ) OffAt.Add( i ); g.Lay( C[c] ); }
+				}
+				return n;
+			}
+		}
+		static bool _Low( Page g, RChart c ) { int n = 0; for( int k = 0; k < c.W; k++ ) if( g.Top[c.U + k] > n ) n = g.Top[c.U + k]; return n == c.V; }
+		// The volumes' keys as the kind's own triangles must answer them: the last triangle to touch each volume, counted from the source's end...
+		public class KeyRun {
+			public int N, From; public List<int[]> Want = new List<int[]>(); public List<string> No = new List<string>(); public Dictionary<int, HashSet<int>> Tch = new Dictionary<int, HashSet<int>>();		// (Want: volume, how many of the kind stand after its last toucher)
+			public int Cost( List<int> Full, List<int> Pick = null ) {
+				int n = 0; foreach( int[] v in Want ) { int e = 0; while( e < N && !Tch[Full[N - 1 - e]].Contains( v[0] ) ) e++; n += Math.Abs( e - v[1] ); if( Pick == null || e == v[1] ) continue; if( e > v[1] ) for( int k = 0; k < e; k++ ) Pick.Add( Full[N - 1 - k] ); else for( int k = e; k <= v[1]; k++ ) Pick.Add( Full[N - 1 - k] ); }
+				return n;
+			}
+		}
+		public static KeyRun KeysOf( ApeFile f, XbWorld w, byte[] aWorld, int nKind ) {
+			var K = new KeyRun(); List<ApeMaterial> Src = f.Segments.SelectMany( s => s.Materials ).ToList(), Seq = KindOrder.Linked( Src ); Func<ApeMaterial, int> Count = m => (int)m.NumIndices / 3 * (m.Layers[0].TwoSided != 0 ? 2 : 1); ApeMaterial Mine = Src[nKind]; K.N = (int)Mine.NumIndices / 3; K.From = Seq.Skip( Seq.IndexOf( Mine ) + 1 ).Sum( Count );
+			ApeSegment sg = f.Segments.First( s => s.Materials.Contains( Mine ) ); Touch T = new Touch( w, aWorld ); for( int i = 0; i < K.N; i++ ) { Vec3[] q = Enumerable.Range( 0, 3 ).Select( c => sg.Verts[(int)sg.Indices[(int)Mine.FirstIndex + 3 * i + c]].Pos ).ToArray(); K.Tch[i] = T.Of( q[0], q[1], q[2] ); }
+			var V = w.Volumes.Where( v => v.Key != 0 ).ToList(); if( V.Count == 0 ) return K; long nTop = V.Max( v => (long)v.Key );
+			foreach( var v in V ) { long d = nTop - (long)v.Key; if( d < K.From ) continue; if( d < K.From + K.N ) { K.Want.Add( new[] { (int)v.ID, (int)(d - K.From) } ); continue; } int n = K.Tch.Count( q => q.Value.Contains( (int)v.ID ) ); if( n > 0 && d >= K.From + Count( Mine ) ) K.No.Add( v.ID + ": " + n + " touch it, its key before them all" ); }
+			return K;
+		}
+		// (the pieces as lmpack takes them while the triangles are read, as WalkLists.ForPack: the backs are there already; a surface that glows evenly over 0.9 takes no lightmap)
+		static Action _Packed( ApeFile f ) {
+			var Undo = new List<Action>();
+			foreach( ApeMaterial m0 in f.Segments.SelectMany( s => s.Materials ) ) {
+				ApeMaterial m = m0; foreach( ApeLayer l0 in m.Layers ) { ApeLayer l = l0; var n = l.TwoSided; Undo.Add( () => l.TwoSided = n ); l.TwoSided = 0; }
+				ApeLayer b = m.Layers[0]; if( b.Commands.UseEmissiveColor != 0 && b.SelfIllumRGB.X > 0.9f && b.SelfIllumRGB.Y > 0.9f && b.SelfIllumRGB.Z > 0.9f && string.IsNullOrEmpty( b.Texnames[2] ) && m.Commands.ShaderNum != 4 ) { var fl = m.Flags; var fc = m.Commands.Flags; Undo.Add( () => { m.Flags = fl; m.Commands.Flags = fc; } ); m.Flags |= 4; m.Commands.Flags |= 4; }
+			}
+			return () => { foreach( Action a in Undo ) a(); };
+		}
+		public static List<ChartVol> ChartsOf( ApeFile f, string sAid, Mst M, XbWorld w, Dictionary<ApeMaterial, List<int[]>> Whence, int nKind, List<ApeMaterial> Src ) {
+			List<ApeMaterial> Seq = KindOrder.Linked( Src );
+			var Out = new List<ChartVol>(); var Was = _Packed( f ); World x = _Open( f, sAid, M, w ); Was(); if( x == null ) return Out; int[][] E = LightPack.Neighbours( x.T ); Links Lk = new Links( x );
+			foreach( int nVol in x.T.Select( t => t.Vol ).Distinct().OrderBy( v => v ).ToList() ) {
+				var Mine = new HashSet<int>(); for( int i = 0; i < x.T.Count; i++ ) if( x.T[i].Vol == nVol ) { int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; if( q[0] == nKind ) Mine.Add( i ); }
+				if( Mine.Count == 0 ) continue;
+				LightPack.Volume Vo = LightPack.Layout( x.T, E, nVol, x.Lumel ); var Say = new List<string>(); int W, H; var Off = new Dictionary<RChart, double[]>();
+				List<RChart> C = _Parted( x, _Charts( x, nVol, Vo.Lumel, out W, out H, Say, Off ), Vo.Lumel, W, H, Off ); if( W == 0 ) continue; if( !C.All( c => c.Whole ) ) { Console.WriteLine( "  vol {0}: retail's charts not read ({1} of {2} off the grid)", nVol, C.Count( c => !c.Whole ), C.Count ); continue; }
+				foreach( RChart c in C ) foreach( RChart d in C ) if( d.V < c.V && d.U < c.U + c.W && c.U < d.U + d.W ) c.Under.Add( d );
+				var Of = new Dictionary<int, RChart>(); foreach( RChart c in C ) foreach( int i in c.Tris ) Of[i] = c;
+				// (the charts of the kinds before go in first, as far as they fit)
+				var PlaceOf = new Dictionary<int, int>(); foreach( var t in x.T.Where( q => q.Vol == nVol ) ) { ApeMaterial q = x.F.Segments[t.Seg].Materials[t.Mtl]; PlaceOf[t.Seg * 1000 + t.Mtl] = Seq.IndexOf( Src[Whence[q][t.Index][0]] ); }
+				Page Pg = new Page { Top = new int[W], W = W, H = H }; int nFirst = Mine.Min(); var Ours = C.Where( c => c.Tris.Min( i => PlaceOf[x.T[i].Seg * 1000 + x.T[i].Mtl] ) == PlaceOf[x.T[nFirst].Seg * 1000 + x.T[nFirst].Mtl] ).ToList(); if( Ours.Count == 0 ) continue;
+				var Of1 = C.Where( c => !Ours.Contains( c ) ).GroupBy( c => c.Tris.Min( i => PlaceOf[x.T[i].Seg * 1000 + x.T[i].Mtl] ) ).OrderBy( g => g.Key ).ToList(); int nMine = PlaceOf[x.T[nFirst].Seg * 1000 + x.T[nFirst].Mtl], nStuck = 0;
+				foreach( var g in Of1.Where( g => g.Key < nMine ) ) { var Left = g.ToList(); while( Left.Count > 0 ) { RChart c = Left.FirstOrDefault( y => _Low( Pg, y ) && Pg.Fits( y ) ); if( c == null ) { nStuck++; if( nStuck == 1 && Environment.GetEnvironmentVariable( "W3_SAY" ) != null ) Console.WriteLine( "    vol {0}: stuck at kind {1} of {2} (ours {3}) {4}, {5} of its {6} charts left", nVol, g.Key, Src.Count, nMine, x.F.Segments[x.T[Left[0].Tris[0]].Seg].Materials[x.T[Left[0].Tris[0]].Mtl].Layers[0].Texnames[0], Left.Count, g.Count() ); c = Left[0]; } Pg.Lay( c ); Left.Remove( c ); } }
+				ChartVol V = new ChartVol { PgW = W, PgH = H, Vol = nVol, C = Ours, Begin = Pg, Charts = Ours.Count, Stuck = nStuck };
+				foreach( int i in Mine.Where( i => Of.ContainsKey( i ) && Ours.Contains( Of[i] ) ) ) { int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; List<int> L; if( !V.Of.TryGetValue( q[1], out L ) ) V.Of[q[1]] = L = new List<int>(); L.Add( i ); V.At[i] = new[] { q[1], x.T[i].Back || q[2] == 1 ? 1 : 0 }; V.ChartOf[i] = Ours.IndexOf( Of[i] ); }
+				foreach( RChart c in Ours ) foreach( int i in Lk.BadSeeds( c, nVol, Of, false ) ) V.Bad.Add( i );
+				// (for Exact: the volume's triangles and two rings about it, in pasm's order)
+				{
+					Func<int, int> Rank = i => { ApeMaterial q = x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]; return Seq.IndexOf( Src[Whence[q][x.T[i].Index][0]] ); }; Func<int, IEnumerable<Tuple<int, int, int>>> C3 = t => Enumerable.Range( 0, 3 ).Select( c => Tuple.Create( (int)Math.Round( x.T[t].P[3 * c] ), (int)Math.Round( x.T[t].P[3 * c + 1] ), (int)Math.Round( x.T[t].P[3 * c + 2] ) ) );
+					var In = new HashSet<int>( Enumerable.Range( 0, x.T.Count ).Where( i => x.T[i].Vol == nVol ) ); for( int nRing = 0; nRing < 2; nRing++ ) { var S = new HashSet<Tuple<int, int, int>>( In.SelectMany( C3 ) ); for( int i = 0; i < x.T.Count; i++ ) if( !In.Contains( i ) && C3( i ).Any( S.Contains ) ) In.Add( i ); }
+					var Rk = In.ToDictionary( i => i, Rank ); V.No = In.OrderBy( i => x.T[i].Vol ).ThenBy( i => Rk[i] ).ThenBy( i => i ).ToList(); V.All = x.T; V.OfAll = Of; V.Lumel = Vo.Lumel;
+					for( int k = 0; k < V.No.Count; k++ ) { int i = V.No[k]; if( !Mine.Contains( i ) ) continue; int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; int nSd = x.T[i].Back || q[2] == 1 ? 1 : 0; V.Side[i] = nSd; V.ItemAt[i] = q[1]; List<int> L; if( !V.Mine.TryGetValue( q[1], out L ) ) V.Mine[q[1]] = L = new List<int>(); L.Add( i ); (nSd == 0 ? V.Slot0 : V.Slot1).Add( k ); }
+				}
+				// (a triangle that would take a neighbour of another chart's along, over an edge only those two share, may begin its chart only when that one is begun)
+				V.Rings(); {
+					var Sole = new Dictionary<int, List<int>>(); foreach( var kv in V.m_Pairs ) foreach( var g in kv.Value.GroupBy( q => q[1] ) ) if( g.Count() == 1 ) { int j = g.First()[0], ej = g.First()[2]; if( V.m_Pairs[j].Count( q => q[1] == ej ) != 1 ) continue; List<int> L; if( !Sole.TryGetValue( kv.Key, out L ) ) Sole[kv.Key] = L = new List<int>(); L.Add( j ); }
+					foreach( RChart c in Ours ) foreach( int i in c.Tris.Where( V.At.ContainsKey ) ) {
+						float[] n0 = x.T[i].N; int nAxis = LightPack._Axis( n0 ); var Set = new HashSet<int> { i }; var Todo = new Stack<int>(); Todo.Push( i ); var R = new HashSet<RChart>();
+						while( Todo.Count > 0 ) { List<int> L; if( !Sole.TryGetValue( Todo.Pop(), out L ) ) continue; foreach( int j in L ) { if( Set.Contains( j ) || x.T[j].Unlit || x.T[j].Vol != nVol ) continue; float[] m = x.T[j].N; if( !(n0[0] * m[0] + n0[1] * m[1] + n0[2] * m[2] > 0.9f) || LightPack._Axis( m ) != nAxis ) continue; RChart d; if( !Of.TryGetValue( j, out d ) ) continue; if( d != c ) { R.Add( d ); continue; } Set.Add( j ); Todo.Push( j ); } }
+						foreach( RChart d in R ) { int k = Ours.IndexOf( d ); if( k >= 0 ) { HashSet<int> h; if( !V.Req.TryGetValue( i, out h ) ) V.Req[i] = h = new HashSet<int>(); h.Add( k ); } else if( d.Tris.Min( t => PlaceOf[x.T[t].Seg * 1000 + x.T[t].Mtl] ) > PlaceOf[x.T[nFirst].Seg * 1000 + x.T[nFirst].Mtl] ) V.Bad.Add( i ); }
+					}
+					// (where that leaves a chart no triangle to begin with, it is not so)
+					foreach( RChart c in Ours ) { var Mn = c.Tris.Where( V.At.ContainsKey ).ToList(); if( Mn.Count > 0 && Mn.All( V.Bad.Contains ) ) foreach( int i in Mn ) V.Bad.Remove( i ); }
+				}
+				Action<int, int> Link = ( a, b ) => { if( V.At[a][0] != V.At[b][0] && V.At[a][1] == V.At[b][1] ) V.Links.Add( new[] { V.At[a][0], V.At[b][0] } ); };
+				for( int a = 0; a < Ours.Count; a++ ) {
+					List<int> Can = Ours[a].Tris.Where( i => V.At.ContainsKey( i ) && !V.Bad.Contains( i ) ).ToList(); if( Can.Select( i => V.At[i][0] * 2 + V.At[i][1] ).Distinct().Count() != 1 ) continue;
+					foreach( int i in Ours[a].Tris.Where( V.At.ContainsKey ) ) Link( Can[0], i );
+					// (without it: what is never laid needs it)
+					Page g = Pg.Copy(); var Left = Ours.Where( c => c != Ours[a] ).ToList(); for( bool bAny = true; bAny; ) { bAny = false; for( int k = 0; k < Left.Count; k++ ) if( _Low( g, Left[k] ) && g.Fits( Left[k] ) ) { g.Lay( Left[k] ); Left.RemoveAt( k-- ); bAny = true; } }
+					g = Pg.Copy(); foreach( RChart c in Left ) foreach( int i in c.Tris.Where( V.At.ContainsKey ) ) Link( Can[0], i );
+				}
+				// (all of them laid once: none may be left)
+				{ Page g = Pg.Copy(); var Left = Ours.ToList(); for( bool bAny = true; bAny; ) { bAny = false; for( int k = 0; k < Left.Count; k++ ) if( _Low( g, Left[k] ) && g.Fits( Left[k] ) ) { g.Lay( Left[k] ); Left.RemoveAt( k-- ); bAny = true; } } V.Stuck += Left.Count; if( Left.Count > 0 ) V.Links.Clear(); }
+				Out.Add( V );
+			}
+			return Out;
+		}
+
+		// lmtools kindcharts <mst> <folder of a whole .wld> <out> <world>: which kinds' charts must be laid before which, volume by volume ("vol TAB before TAB after")...
+		public static int KindCharts( string[] asArgs ) {
+			using( Mst M = new Mst( asArgs[1] ) ) {
+				string sWorld = asArgs[4]; MstEntry e = M.Entries.First( q => q.Ext == "wld" && q.Base.ToLowerInvariant() == sWorld ); XbWorld w = XbWorld.Read( M, e ); ApeFile f = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[2], sWorld + ".wld" ) ) );
+				var Whence = new Dictionary<ApeMaterial, List<int[]>>(); KindOrder.Both.Clear(); WalkLists.Tag( f ); ApeFile p = WalkLists.Cut( f, M.Read( e ), KindOrder.Both, Whence ); _Packed( p ); World x = _Open( p, Path.Combine( asArgs[2], sWorld + ".aid" ), M, w ); int[][] E = LightPack.Neighbours( x.T ); var Lines = new List<string>();
+				foreach( int nVol in x.T.Select( t => t.Vol ).Distinct().OrderBy( v => v ).ToList() ) {
+					LightPack.Volume Vo = LightPack.Layout( x.T, E, nVol, x.Lumel ); var Say = new List<string>(); int W, H; var Off = new Dictionary<RChart, double[]>();
+					List<RChart> C = _Parted( x, _Charts( x, nVol, Vo.Lumel, out W, out H, Say, Off ), Vo.Lumel, W, H, Off ); if( W == 0 ) continue; if( !C.All( c => c.Whole ) ) { Console.WriteLine( "  vol {0}: not read", nVol ); continue; }
+					foreach( RChart c in C ) foreach( RChart d in C ) if( d.V < c.V && d.U < c.U + c.W && c.U < d.U + d.W ) c.Under.Add( d );
+					Func<RChart, int> KindOf = c => c.Tris.Min( i => Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index][0] ); var By = C.GroupBy( KindOf ).ToDictionary( g => g.Key, g => g.ToList() );
+					foreach( int a in By.Keys.Concat( new[] { -1 } ).OrderBy( k => k ).ToList() ) {
+						Page g = new Page { Top = new int[W], W = W, H = H }; var Left = C.Where( c => KindOf( c ) != a ).ToList(); for( bool bAny = true; bAny; ) { bAny = false; for( int k = 0; k < Left.Count; k++ ) if( _Low( g, Left[k] ) && g.Fits( Left[k] ) ) { g.Lay( Left[k] ); Left.RemoveAt( k-- ); bAny = true; } }
+						if( a < 0 ) { Console.WriteLine( "  vol {0}: {1} charts of {2} kinds, {3} not to be laid in any order", nVol, C.Count, By.Count, Left.Count ); if( Left.Count > 0 ) break; continue; }
+						// (kinds with charts it leaves out, and whether all of the kind's wait)
+						foreach( var q in Left.GroupBy( KindOf ) ) Lines.Add( string.Format( "{0}\t{1}\t{2}\t{3}\t{4}", nVol, a, q.Key, q.Count(), By[q.Key].Count ) );
+					}
+				}
+				File.WriteAllLines( asArgs[3], Lines ); return 0;
+			}
 		}
 
 		static World _Open( World y ) { return _Open( y.F, y.Aid, y.M, y.W ); }
@@ -521,7 +685,7 @@ namespace Unpasm {
 		// One volume's materials gone through in pasm's order, each one's triangles merged from its lists so that every chart begins where
 		// the packing gives it retail's place; where no list's next triangle does, one that would is moved up in its list as far as the list
 		// stays retail's...
-		class Page {
+		internal class Page {
 			public int[] Top; public int W, H; public HashSet<RChart> Begun = new HashSet<RChart>();
 			public Page Copy() { return new Page { Top = (int[])Top.Clone(), W = W, H = H, Begun = new HashSet<RChart>( Begun ) }; }
 			public bool Fits( RChart c ) { int u, v; foreach( RChart d in c.Under ) if( !Begun.Contains( d ) ) return false; return _Place( Top, W, H, c.W, c.H, out u, out v ) && u == c.U && v == c.V; }
@@ -1286,7 +1450,7 @@ namespace Unpasm {
 					if( bSay ) foreach( string k in Kinds.Where( Und ) ) Console.WriteLine( "      undrawn kind {0}: shader {1}, order {2}, place {3} of {4}, {5} triangles, {6} translucent drawn kinds", MatOf[k].Layers[0].Texnames[0], MatOf[k].Commands.ShaderNum, MatOf[k].Commands.OrderNum, Kinds.IndexOf( k ), Kinds.Count, Orders[k].Count, Kinds.Count( q => KindOrder.IsTranslucent( MatOf[q] ) && !Und( q ) ) );
 					var Kong = KindOrder.KongOrder( x.F ); foreach( ApeSegment sg in x.F.Segments ) { if( sg.Name == "kinds" ) continue; var L = Kong[sg].Select( m => KindOrder.FullKey( m ) ).ToList(); for( int i = 0; i < L.Count; i++ ) for( int j = 0; j < i; j++ ) if( L[i] != L[j] ) (Und( L[i] ) != Und( L[j] ) ? Tl.Soft : Tl.After)[L[i]].Add( L[j] ); }
 					if( bSay ) Console.WriteLine( "    volumes by their keys: {0}", string.Join( " ", Tl.Far.OrderBy( q => q.Value ).Select( q => q.Key + ":" + q.Value ) ) ); if( Environment.GetEnvironmentVariable( "W4_KEYS" ) != null ) return x.F;
-					for( int nWay = 0; nWay < 2 && !bGood; nWay++ )
+					for( int nWay = 0; nWay < 2 && !bGood && Environment.GetEnvironmentVariable( "W3_NOKEYS" ) == null; nWay++ )
 					foreach( int nSoft in new[] { 0, 2, 4, 6, 20, 200 } ) {
 						if( bGood ) break; Tl.Tos = nWay == 0 ? Tos : TosL;
 						var Got = new List<string>(); var New = new Dictionary<string, List<long>>(); Tl.Steps = 0; bGood = Tl.Find( Linked, Got, New, 0, nSoft ); if( !bGood ) continue;

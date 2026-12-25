@@ -56,6 +56,7 @@
 // 12/16/26 Claude      Created, from the cloud light fitter's packing simulator.
 // 12/16/26 Claude      The lumel as pasm has it in floats (0.1f times the whole number): we07's 0.9 is 0.90000004.
 // 12/20/26 Claude      Neighbours: EdgeMatch's bounding-sphere test, with pasm's approximate fmath_Sqrt (we06 vol 1).
+// 12/25/26 Claude      Apart: Neighbours' sphere test for two triangles.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -157,6 +158,16 @@ namespace Unpasm {
 		public static int _Axis( float[] n ) {
 			float ax = Math.Abs( n[0] ), ay = Math.Abs( n[1] ), az = Math.Abs( n[2] );
 			return ax >= ay && ax >= az ? 0 : (ay >= ax && ay >= az ? 1 : 2);
+		}
+
+		// (EdgeMatch's sphere test for two triangles, as in Neighbours)
+		public static bool Apart( Tri a, Tri b ) {
+			float[] ca, cb; float fD = _Ball( a, out ca ) + _Ball( b, out cb ); for( int k = 0; k < 3; k++ ) if( Math.Abs( ca[k] - cb[k] ) > fD ) return true; return false;
+		}
+		static float _Ball( Tri t, out float[] Cen ) {
+			Cen = new float[3]; float[] o = new float[3];
+			for( int k = 0; k < 3; k++ ) { float lo = Math.Min( t.P[k], Math.Min( t.P[3 + k], t.P[6 + k] ) ), hi = Math.Max( t.P[k], Math.Max( t.P[3 + k], t.P[6 + k] ) ); Cen[k] = (float)(((double)lo + hi) * 0.5); o[k] = hi - Cen[k]; }
+			return IntelSse.Rcp( IntelSse.Rsqrt( (float)((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]) ) );
 		}
 
 		// Each triangle's neighbour on each of its three edges (-1: none)...

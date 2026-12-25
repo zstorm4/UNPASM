@@ -28,10 +28,12 @@ namespace Unpasm {
 			if( d13 > d ) { d = d13; p = a; q = c; o = b; }
 			if( d23 > d ) { d = d23; p = b; q = c; o = a; }
 			Vec3 Mid = new Vec3( (float)(q.X + (p.X - q.X) * 0.5), (float)(q.Y + (p.Y - q.Y) * 0.5), (float)(q.Z + (p.Z - q.Z) * 0.5) );
-			double r = Math.Sqrt( d ) * 0.5, r2 = _Mag2( Mid, o );
-			if( r2 > r * r ) r = Math.Sqrt( r2 );
+			double r = _Sqrt( d ) * 0.5, r2 = _Mag2( Mid, o );		// (fmath_Sqrt: rsqrtss, then rcpss, 12 bits each)
+			if( (float)r2 > (float)(r * r) ) r = _Sqrt( r2 );
 			return new Tri { Sg = sg, M = m, At = nAt, C = Mid, R = (float)(r * 1.001) };
 		}
+		static double _Sqrt( double d ) { return s_bExact ? Math.Sqrt( d ) : IntelSse.Rcp( IntelSse.Rsqrt( (float)d ) ); }
+		static readonly bool s_bExact = Environment.GetEnvironmentVariable( "KEYS_EXACT" ) != null;
 		static double _Mag2( Vec3 a, Vec3 b ) { double x = (double)a.X - b.X, y = (double)a.Y - b.Y, z = (double)a.Z - b.Z; return x * x + y * y + z * z; }
 
 		// _IntersectNodeAndSphere: true where the sphere lies wholly in a cell met on the way...
@@ -110,6 +112,9 @@ namespace Unpasm {
 						Hit.Clear(); _Walk( T, nRoot, w, L[i], Hit );
 						foreach( int v in Hit ) if( !Last.ContainsKey( v ) ) Last[v] = i;
 					}
+					if( Array.IndexOf( asArgs, "-touch" ) > 0 ) { for( int i = 0; i < L.Count; i++ ) { Hit.Clear(); _Walk( T, nRoot, w, L[i], Hit ); Console.WriteLine( "TOUCH\t{0}\t{1}\t{2}\t{3}\t{4}", i, L[i].Kind, L[i].M.Layers[0].Texnames[0], L[i].InKind, string.Join( " ", Hit.OrderBy( h => h ) ) ); } foreach( var v in w.Volumes ) for( int q = v.CellFirst; q < v.CellFirst + v.CellCount; q++ ) { XbVisCell c = w.Cells[q]; Console.WriteLine( "CELL\t{0}\t{1}\t{2}", v.ID, q, string.Join( " | ", c.Planes.Select( p => string.Format( "{0:0.###} {1:0.###} {2:0.###} : {3:0.###}", p.Normal.X, p.Normal.Y, p.Normal.Z, (double)p.Normal.X * p.Point.X + (double)p.Normal.Y * p.Point.Y + (double)p.Normal.Z * p.Point.Z ) ) ) ); } for( int q = 0; q < T.Count; q++ ) Console.WriteLine( "NODE\t{0}\t{1} {2} cell {3}\t{4:R} {5:R} {6:R}\t{7:R} {8:R} {9:R}", q, T[q].A, T[q].B, T[q].Cell, T[q].Min.X, T[q].Min.Y, T[q].Min.Z, T[q].Max.X, T[q].Max.Y, T[q].Max.Z ); for( int i = 0; i < L.Count; i++ ) Console.WriteLine( "SPH\t{0}\t{1}\t{2}\t{3:R} {4:R} {5:R}\t{6:R}", i, L[i].M.Layers[0].Texnames[0], L[i].InKind, L[i].C.X, L[i].C.Y, L[i].C.Z, L[i].R );
+						Console.WriteLine( "ROOT {0} {1} {2} / {3} {4} {5}", T[nRoot].Min.X, T[nRoot].Min.Y, T[nRoot].Min.Z, T[nRoot].Max.X, T[nRoot].Max.Y, T[nRoot].Max.Z );
+						foreach( var v in w.Volumes ) Console.WriteLine( "KEY\t{0}\t{1}", v.ID, v.Key ); continue; }
 					var V = w.Volumes.Where( v => v.Key != 0 && Last.ContainsKey( v.ID ) ).OrderBy( v => v.Key ).ToList();
 					if( V.Count == 0 ) continue;
 					long nBase = V.GroupBy( v => (long)v.Key - Last[v.ID] ).OrderByDescending( g => g.Count() ).ThenByDescending( g => g.Key ).First().Key;

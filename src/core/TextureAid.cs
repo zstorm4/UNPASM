@@ -17,7 +17,7 @@
 //                   left above 127): a texture a material uses as its detail map without the art
 //                   having said so was compiled at full range (tfm_scorch1), and doubling that
 //                   clips it.  cutout: not needed (the TGA's alpha is only 0/255, which pasm
-//                   treats as a cutout itself).  bump: not written: the compiled texture is the
+//                   treats as a cutout itself) but where lmtexel.csv gives a mask's corner another alpha (MaskTexel.cs).  bump: not written: the compiled texture is the
 //                   normal map pasm made from a height map, so it's compiled as it is (a note says so).
 //   dither, bump_scale, bump_wrap, gc_*: no trace in an Xbox texture.
 // From a GameCube master the same keys, with the Xbox format its own stands for (GcTex.cs XboxFormat), and:

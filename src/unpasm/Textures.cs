@@ -143,7 +143,7 @@ namespace Unpasm {
 							nMasterTexel = Tex.ARGB[0];
 						}
 						uint nArtTexel = Tex.ARGB[0];
-						int nSetAlpha = MaskTexel.Alpha( Entry.Base, aData, Tex, bBump, Master.IsGameCube );
+						int nSetAlpha = MaskTexel.Alpha( Entry.Base, aData, Tex, bBump, Master.IsGameCube, ref sAid );
 						Tex.ARGB[0] = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, Tex.ARGB[0], nSetAlpha, TexelLines, Master.IsGameCube, ref nMaskCleared );
 						// What the art changed for pasm's lightmapper: the texel this run writes against the one the master alone
 						// gives, by how much light each lets through a mask (_TexelPass)...

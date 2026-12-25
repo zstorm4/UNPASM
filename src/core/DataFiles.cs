@@ -111,7 +111,7 @@ namespace Unpasm {
 		// whose colour a ray through the mask is multiplied by (with 1 - alpha and the material's tint). For masks where retail's
 		// lightmaps show another colour than the master's texel gives (11/20: Station 1's pit glass tess_glas03, 128/128/128 at
 		// alpha 236 lets 3.7% through, retail's pools under it fit 7.5%, white), or another alpha within the master's DXT3 step
-		// (12/25: Hangar's tesh_wind02; MaskTexel.cs checks it).
+		// or on the same side of a DXT1 cutout's threshold (12/25: Hangar's tesh_wind02, Repair 1's tegc_grat01; MaskTexel.cs checks it).
 		// (an unpasm before 12/25 takes rows of four columns only and passes over the others: a texture with both should have two
 		// rows, its colour's and its alpha's, so that the older one still gets the colour)...
 		public static Dictionary<string, MaskTexelRow> LmTexel() {

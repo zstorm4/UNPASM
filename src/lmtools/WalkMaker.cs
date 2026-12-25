@@ -222,6 +222,8 @@ namespace Unpasm {
 					foreach( PasmClip.Piece p in Clip.Clip( t, PasmClip.FaceNormal( t ) ) ) {
 						string sB = _Bits( p.Vol + "|" + d.Tex, p.V.Select( x => x.P ).ToArray() ); if( AllBits.Contains( sB ) ) { nExact++; Left[sB]--; Theirs2.Add( sB ); continue; }
 						double[] z = _X( _D( p.V[1].P, p.V[0].P ), _D( p.V[2].P, p.V[0].P ) ); if( Math.Sqrt( _Dot( z, z ) ) < 0.2 ) continue;
+						// (a whole one that is in the collision just so is retail's, drawn or not: a doubled object's faces the strip hides, we02)
+						if( Item[d][0] == 'P' && m.Commands.NoColl == 0 && !p.Cut && InColl.Contains( _Bits( p.Vol + "", p.V.Select( x => x.P ).ToArray() ) ) ) { nExact++; continue; }
 						// (a whole one has to be there exactly: a changed object may lie within a hair of the old one)
 						if( Item[d][0] == 'P' && m.Commands.NoColl == 0 && !p.Cut && !InColl.Contains( _Bits( p.Vol + "", p.V.Select( x => x.P ).ToArray() ) ) ) { bAll = false; continue; }
 						Vec3[] y0 = There.TryGetValue( p.Vol + "|" + d.Tex, out L ) ? L.FirstOrDefault( r => p.V.All( x => r.Any( y => _Far( x.P, y ) < 0.05 ) ) ) : null;

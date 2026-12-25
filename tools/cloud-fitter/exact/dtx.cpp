@@ -1,0 +1,3 @@
+// dtx <scene> <lights A> <lights B> <aid> <ret>: the texels whose bytes differ between two light lists
+#include "model.h"
+int main( int a, char **v ) { Model M, N; M.Load( v[1], v[2], v[4], v[5] ); N.Load( v[1], v[3], v[4], v[5] ); vector<Rgb> I, J; M.Light_( I ); N.Light_( J ); int n = 0; for( int i = 0; i < M.nT; i++ ) { uint8_t p[4], q[4]; Bytes( I[i], p ); Bytes( J[i], q ); if( memcmp( p, q, 3 ) && n++ < 400 ) { auto &x = M.S.X[i]; printf( "p%d %d,%d (block %d,%d) %.1f %.1f %.1f  %.5f %.5f %.5f -> %.5f %.5f %.5f\n", x.page, x.x, x.y, x.x / 4, x.y / 4, x.pos.x, x.pos.y, x.pos.z, I[i].r * 255, I[i].g * 255, I[i].b * 255, J[i].r * 255, J[i].g * 255, J[i].b * 255 ); } } printf( "%d texels\n", n ); }

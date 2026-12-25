@@ -21,6 +21,9 @@ pasm compresses lightmaps to DXT3, and small input changes win or lose whole blo
 
 Lessons: take only the top 25-40 changes by gain (all of them scored worse each time). Keep retail's own lamps out of the search: their in-game light on placed objects (not in the lightmaps) can go wrong. Build each candidate from the latest data file and commit only the lines it changes. A channel search does not model pasm's brightness cap (a colour longer than 2 is scaled to length 2), so raising red near capped texels lowers blue there; skip lights whose footprint reaches capped texels.
 
+## Exact solver (exact/)
+`exact/` models pasm's whole bake to the byte and solves lamps against retail's pages. It made we08's four pages equal. See `exact/README.md`.
+
 ## Driving pasm under Wine (pasm-wine/)
 xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions are for that layout.
 - `runround4.sh <round> <variants...>` (env `W`, `WD`): for each built variant, `prep3.sh` clears the world's old lightmaps, VIS and master, copies the `.wld`/`.aid` in, rescans (`waitscan.sh`) and selects the world (`select3.sh`, checked by `selcheck.py`); then compiles and `finish2.sh` saves the master, pasm's uncompressed TGAs, the `.lmv` and the score.

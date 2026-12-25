@@ -10,6 +10,8 @@
 // 12/17/26 Claude      StripOrder.Refine: a solved order's faces put in the collision data's order and first corners.
 // 12/18/26 Claude      StripOrder.Solve: a search among the orders whose first uses are in the VB's index order (_VBSkeleton),
 //                      in the collision data's order, and for one that gives the material's average position.
+// 12/25/26 Claude      A list's order against the compiled one, round by round (FirstOdd), strips told apart index by index and rules on which strip
+//                      comes first: for lmtools' walkjoind.
 
 using System;
 using System.Collections.Generic;
@@ -1611,6 +1613,96 @@ namespace Unpasm {
 			if( c < a && c < b ) return new[] { c, a, b };
 			return new[] { a, b, c };
 		}
+#if LMTOOLS
+		// (walkjoin -probe: the first round that does not give the compiled list's next faces.  anWant: the list's faces' places in P.  Out: the faces that
+		// would give them if the round started from them, the places the round looked from, the faces it found there; false when no round is wrong)
+		// (which of the compiled strips must be committed before which for them to come out in their sequence: StripSim.OrderConstraints, by their places in it)
+		public bool ExactStrips; Dictionary<SPiece, int> _ExactNo = new Dictionary<SPiece, int>(); Dictionary<string, int> _ExactBy; public List<int>[] StripFirst; Dictionary<SPiece, int> _StripNo = new Dictionary<SPiece, int>(); Dictionary<string, int> _StripBy;
+		static string _VertsOf( IEnumerable<int> v ) { return string.Join( ",", v.Distinct().OrderBy( z => z ) ); }
+		public void SetStripRules( List<int[]> Pairs ) { StripFirst = null; if( Pairs == null || Pairs.Count == 0 ) return; _StripNo.Clear(); _StripBy = new Dictionary<string, int>(); for( int i = 0; i < _T.Count; i++ ) _StripBy[_VertsOf( _T[i] )] = i; StripFirst = new List<int>[_T.Count]; for( int i = 0; i < _T.Count; i++ ) StripFirst[i] = new List<int>(); foreach( int[] q in Pairs ) StripFirst[q[1]].Add( q[0] ); }
+		public int OddAt, OddDone; public float OddDo, OddGain, SayWhy, OddSum; public bool SumUp, SayDead, Sum2; HashSet<int> SeenRiv = new HashSet<int>(); public int Paths, PathLeft, PathWhole; public string PathSay, PathStops; public int DeadOut; public List<string> Dead = new List<string>(); public int OddRounds; public List<int> Rivals = new List<int>(); public float[] Worth; public System.Text.StringBuilder Why; public List<string> WhySay = new List<string>(); public string OddSay; List<int>[] _Before; ulong[][] _BeforeM; List<int> LastFit;
+		public bool FirstOdd( List<int[]> P, int[] anWant, List<int> Good, List<int> Starts, List<int> Found, out bool[] abTaken, bool bGood = true ) {
+			OddAt = -1; SeenRiv.Clear(); DeadOut = 0; OddSum = 0f; OddRounds = 0; OddDone = 0; OddGain = 0f; OddSay = "";
+			Good.Clear(); Starts.Clear(); Found.Clear(); abTaken = null; int N = P.Count, nAt = 0;
+			if( !Do( P, false ) ) return false;
+			int[] anPos = new int[N]; for( int i = 0; i < N; i++ ) anPos[_Id[i]] = i;
+			_bWhole = false; if( !Sim.Init( _Was, N, _nMaxV, _Id ) ) return false;
+			// (RemoveSmallStrips takes the face of the most hits, of equals the one committed first: each face of the list was committed before every one after it that was as good then)
+			var No = new int[N]; for( int i = 0; i < N; i++ ) No[i] = -1; for( int i = 0; i < anWant.Length; i++ ) No[anWant[i]] = i;
+			if( _Before == null || _Before.Length != anWant.Length ) {
+				int n = anWant.Length; _Before = new List<int>[n]; for( int i = 0; i < n; i++ ) _Before[i] = new List<int>(); var Ca = new Queue<int>(); var In = new HashSet<int>();
+				for( int a = 0; a < n; a++ ) {
+					Func<int, int> H = b => { int h = 0; for( int k = 0; k < 3; k++ ) if( In.Contains( P[anWant[b]][k] ) ) h++; return h; }; int ha = H( a );
+					for( int b = a + 1; b < n; b++ ) if( H( b ) == ha ) _Before[b].Add( a );
+					for( int k = 0; k < 3; k++ ) { int v = P[anWant[a]][k]; if( In.Contains( v ) ) continue; if( Ca.Count == StripSim.CacheSize ) In.Remove( Ca.Dequeue() ); Ca.Enqueue( v ); In.Add( v ); }
+				}
+			}
+			// (faces on the same corners, a doubled object's: the first committed is the first in the list)
+			var Same = new Dictionary<ulong, List<int>>(); for( int i = 0; i < anWant.Length; i++ ) { ulong u = _Key( P[anWant[i]] ); List<int> h; if( !Same.TryGetValue( u, out h ) ) Same[u] = h = new List<int>(); h.Add( i ); }
+			if( _BeforeM == null || _BeforeM.Length != anWant.Length ) { _BeforeM = new ulong[anWant.Length][]; for( int i = 0; i < anWant.Length; i++ ) { _BeforeM[i] = new ulong[(anWant.Length >> 6) + 1]; foreach( int b in _Before[i] ) _BeforeM[i][b >> 6] |= 1UL << (b & 63); } }
+			var HaveM = new ulong[(anWant.Length >> 6) + 1]; var HaveS = new bool[_T == null ? 0 : _T.Count]; List<int> LastS = new List<int>(); var Have = new bool[anWant.Length]; int nDone = 0;
+			Func<SExp, int> Fits = x => {
+				var Now = new List<int>(); bool bOK = true; var NowS = new List<int>();
+				foreach( SPiece q in Sim.Pieces( x ) ) {
+					if( q.Count >= StripSim.MinStrip ) { if( ExactStrips ) { int nX; if( !_ExactNo.TryGetValue( q, out nX ) ) { if( _ExactBy == null ) { _ExactBy = new Dictionary<string, int>(); for( int i = 0; i < _T.Count; i++ ) _ExactBy[string.Join( ",", _T[i] )] = i; } bool bSe; IntBuf Bq = Sim.Faces( q ); int[] Iq = new int[(Bq.Count >> 2) * 2 + 8]; int nIq = StripSim.IndicesTo( Bq, Iq, out bSe ); if( !_ExactBy.TryGetValue( string.Join( ",", Iq.Take( nIq ) ), out nX ) ) nX = -1; if( _ExactNo.Count > 200000 ) _ExactNo.Clear(); _ExactNo[q] = nX; } if( nX < 0 ) { bOK = false; if( Why != null ) Why.Append( " strip of " + q.Count + " not retail's as written" ); break; } }
+					else if( !_InStrips( q ) ) { bOK = false; if( Why != null ) Why.Append( " strip of " + q.Count + " not retail's" ); break; } if( StripFirst != null ) { int nS; if( !_StripNo.TryGetValue( q, out nS ) ) { var Vq = new List<int>(); for( int g = 0; g < q.G.Length; g++ ) { if( q.G[g] < 0 ) { g += 2; continue; } Vq.AddRange( P[anPos[q.G[g]]] ); } if( !_StripBy.TryGetValue( _VertsOf( Vq ), out nS ) ) nS = -1; _StripNo[q] = nS; } if( nS >= 0 ) { if( StripFirst[nS].Any( z => !HaveS[z] ) ) { bOK = false; if( Why != null ) Why.Append( " strip " + nS + " after " + string.Join( "/", StripFirst[nS].Where( z => !HaveS[z] ) ) ); break; } if( !HaveS[nS] ) { HaveS[nS] = true; NowS.Add( nS ); } } } continue; }
+					for( int g = 0; g < q.G.Length && bOK; g++ ) { if( q.G[g] < 0 ) { g += 2; continue; } List<int> h9; int w9 = -1; if( Same.TryGetValue( _Key( P[anPos[q.G[g]]] ), out h9 ) ) foreach( int z9 in h9 ) if( !Have[z9] ) { w9 = z9; break; } if( w9 < 0 ) { bOK = false; if( Why != null ) Why.Append( " face " + anPos[q.G[g]] + " not in the list" ); break; } if( Why == null ) { ulong[] bm = _BeforeM[w9]; for( int z = 0; z < bm.Length; z++ ) if( (bm[z] & ~HaveM[z]) != 0 ) { bOK = false; break; } } else foreach( int b in _Before[w9] ) if( !Have[b] ) { bOK = false; Why.Append( " L" + w9 + " needs L" + b + "(" + anWant[b] + ")" ); } if( bOK ) { Have[w9] = true; HaveM[w9 >> 6] |= 1UL << (w9 & 63); Now.Add( w9 ); } }
+					if( !bOK ) break;
+				}
+				foreach( int b in Now ) { Have[b] = false; HaveM[b >> 6] &= ~(1UL << (b & 63)); } foreach( int b in NowS ) HaveS[b] = false; if( !bOK ) return -1; LastS = NowS; LastFit = Now; return nAt + 1;
+			};
+			// (walkjoin -paths <n>: can this order be made whole at all, the ten places left out: at each step any face whose best experiment is right, picked at random; the path that leaves the fewest kept in PathLeft / PathSay)
+			if( Paths > 0 ) {
+				PathLeft = int.MaxValue; PathWhole = 0; var Rp = new Random( 1 ); var Stops = new Dictionary<string, int>();
+				for( int t9 = 0; t9 < Paths; t9++ ) {
+					_bWhole = false; if( !Sim.Init( _Was, N, _nMaxV, _Id ) ) break; Array.Clear( Have, 0, Have.Length ); Array.Clear( HaveS, 0, HaveS.Length ); Array.Clear( HaveM, 0, HaveM.Length ); var Said = new List<string>(); int nIn = 0;
+					for( ;; ) {
+						var Can = new List<int>(); var Xs = new List<SExp>(); var SeenX = new HashSet<SExp>(); int i0 = Rp.Next( N ); for( int i1 = 0; i1 < N && Can.Count == 0; i1++ ) { int i = (i0 + i1 * 97) % N; if( N % 97 == 0 ) i = (i0 + i1) % N; if( Sim.StripId[i] < 0 ) { int j; SExp x = Sim.BestExperiment( i, out j ); if( x == null || !SeenX.Add( x ) || Fits( x ) < 0 ) continue; Can.Add( i ); Xs.Add( x ); } }
+						if( Can.Count == 0 ) break; int c = Rp.Next( Can.Count ); Fits( Xs[c] ); foreach( int b in LastS ) HaveS[b] = true; foreach( int b in LastFit ) { Have[b] = true; HaveM[b >> 6] |= 1UL << (b & 63); } foreach( ushort u in Xs[c].F ) if( u != 0xffff ) nIn++; Said.Add( Can[c] + ":" + Xs[c].F.Count( u => u != 0xffff ) ); Sim.CommitAt( Can[c], Xs[c] );
+					}
+					int nOut = N - nIn; if( nOut == 0 ) PathWhole++; int nNx = 0; while( nNx < Have.Length && Have[nNx] ) nNx++; string sS = nOut + " left, next L" + nNx; int q; Stops.TryGetValue( sS, out q ); Stops[sS] = q + 1; if( nOut < PathLeft ) { PathLeft = nOut; PathSay = string.Join( " ", Said ); }
+				}
+				PathStops = string.Join( "; ", Stops.OrderByDescending( z => z.Value ).Take( 6 ).Select( z => z.Value + "x " + z.Key ) ); Sim.Hold = false; return false;
+			}
+			Sim.Hold = true; bool bOdd = false;
+			for( ;; ) {
+				bool bMore = Sim.Round(); SExp w = Sim.RoundWon; if( w == null ) break;
+				int nTo = Fits( w );
+				if( nTo < 0 && SumUp ) {
+					// (what is wrong with this round counted, the group retail's list has next put in, and on: every round's places tell at once)
+					float fDo = -1f; int k9 = 0, nRiv = 0; foreach( int f in Sim.RoundFaces ) { if( f < 0 ) continue; SExp x = Sim.RoundOf[k9++]; if( Fits( x ) >= 0 ) fDo = Math.Max( fDo, x.Val ); }
+					int nBest = -1, nLow = int.MaxValue; SExp xBest = null; var LowAt = new List<int>(); var FitOf = new Dictionary<SExp, int>();
+					for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) {
+						int j; SExp x = Sim.BestExperiment( i, out j ); if( x == null ) continue; int lo; if( !FitOf.TryGetValue( x, out lo ) ) FitOf[x] = lo = Fits( x ) < 0 ? int.MaxValue : LastFit.Count > 0 ? LastFit.Min() : int.MaxValue - 1; if( lo == int.MaxValue ) continue;
+						if( lo < nLow ) { nLow = lo; nBest = i; xBest = x; LowAt.Clear(); } if( lo == nLow ) LowAt.Add( i );
+					}
+					// (Sum2: a right one found by the round's own places is the one put in, the worthiest as the round would take it; and a rival is charged once, however many rounds it stands there)
+					if( Sum2 && fDo >= 0 ) { int k7 = 0; foreach( int f in Sim.RoundFaces ) { if( f < 0 ) continue; SExp x = Sim.RoundOf[k7++]; if( x.Val == fDo && Fits( x ) >= 0 ) { nBest = f; xBest = x; break; } } }
+					else if( Sum2 && nBest >= 0 ) { float fV = -1f; int nDi = 0; for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) { int j; SExp x = Sim.BestExperiment( i, out j ); int lo; if( x == null || !FitOf.TryGetValue( x, out lo ) || lo == int.MaxValue ) continue; int nD = int.MaxValue; for( int c = 0; c < Sim.RoundStartCount; c++ ) nD = Math.Min( nD, Math.Abs( i - Sim.RoundStarts[c] ) ); if( x.Val > fV || x.Val == fV && nD < nDi ) { fV = x.Val; nDi = nD; nBest = i; xBest = x; } } LowAt.Clear(); LowAt.Add( nBest ); }
+					OddRounds++; if( nBest < 0 ) { int nOut = 0; for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) nOut++; OddSum += 6f + nOut; bOdd = true; DeadOut = nOut;
+						if( SayDead ) { int nNx = 0; while( nNx < Have.Length && Have[nNx] ) nNx++; Dead.Add( "next L" + nNx + (nNx < Have.Length ? "(" + anWant[nNx] + ")" : "") + ", list faces left " + Have.Count( h => !h ) ); if( nNx < Have.Length ) for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) { int j; SExp x = Sim.BestExperiment( i, out j ); if( x == null || !Sim.Pieces( x ).Any( q => { for( int g = 0; g < q.G.Length; g++ ) { if( q.G[g] < 0 ) { g += 2; continue; } if( _Key( P[anPos[q.G[g]]] ) == _Key( P[anWant[nNx]] ) ) return true; } return false; } ) ) continue; Why = new System.Text.StringBuilder(); Fits( x ); string sW = Why.ToString(); Why = null; Dead.Add( " @" + i + " v" + x.Val + " {" + string.Join( " / ", Sim.Pieces( x ).Select( q => { var B = new List<string>(); for( int g = 0; g < q.G.Length; g++ ) { if( q.G[g] < 0 ) { B.Add( "-" ); g += 2; continue; } List<int> h9; B.Add( Same.TryGetValue( _Key( P[anPos[q.G[g]]] ), out h9 ) ? "L" + string.Join( "=", h9 ) + (h9.All( z => Have[z] ) ? "!" : "") : "s" + anPos[q.G[g]] + "(" + string.Join( ",", P[anPos[q.G[g]]] ) + ")" ); } return (q.Count >= StripSim.MinStrip ? (_InStrips( q ) ? "STRIP ok " : "STRIP bad ") : "") + string.Join( " ", B ); } ) ) + "}" + (sW.Length > 60 ? sW.Substring( 0, 60 ) : sW) ); }
+						var SeenW = new HashSet<string>(); for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) { int j; SExp x = Sim.BestExperiment( i, out j ); if( x == null ) continue; Why = new System.Text.StringBuilder(); Fits( x ); string sW = Why.ToString(); Why = null; if( sW.Length > 90 ) sW = sW.Substring( 0, 90 ); if( SeenW.Add( sW ) && SeenW.Count < 9 ) Dead.Add( "  " + i + " worth " + x.Val + ":" + sW ); } }
+						break; }
+					float fNeed = fDo >= 0 ? fDo : xBest.Val; k9 = 0; foreach( int f in Sim.RoundFaces ) { if( f < 0 ) continue; SExp x = Sim.RoundOf[k9++]; if( Fits( x ) < 0 && x.Val >= fNeed && (!Sum2 || SeenRiv.Add( _Id[f] )) ) nRiv++; }
+					// (none of the right ones found: how far the nearest place is before one of them)
+					float fFar = 0f; if( fDo < 0 ) { int nD = 999; foreach( int i in LowAt ) for( int c = 0; c < Sim.RoundStartCount; c++ ) nD = Math.Min( nD, Math.Abs( i - Sim.RoundStarts[c] ) ); fFar = 1f + Math.Min( 3f, nD / 4f ); }
+					if( SayDead ) { var Rv = new List<string>(); int k8 = 0, c8 = 0; foreach( int f in Sim.RoundFaces ) { int nPl = Sim.RoundStarts[c8++]; if( f < 0 ) continue; SExp x = Sim.RoundOf[k8++]; bool bF = Fits( x ) >= 0; Rv.Add( nPl + ">" + f + (bF ? "ok" : "") + ":" + x.Val ); } var Gd = new List<string>(); for( int i = 0; i < N; i++ ) if( Sim.StripId[i] < 0 ) { int j; SExp x = Sim.BestExperiment( i, out j ); if( x != null && Fits( x ) >= 0 ) Gd.Add( i + ":" + x.Val ); } Dead.Add( "odd after " + nDone + ": needs worth " + fNeed + "; finds " + string.Join( " ", Rv ) + "; would do " + string.Join( " ", Gd.Take( 14 ) ) + "\n" ); }
+					OddSum += Sum2 ? 0.25f + 2f * nRiv + (fDo < 0 ? 1f + fFar : 0f) : 1f + Math.Min( 3, nRiv ) + fFar; bOdd = true; Fits( xBest ); foreach( int b in LastS ) HaveS[b] = true; foreach( int b in LastFit ) { Have[b] = true; HaveM[b >> 6] |= 1UL << (b & 63); } nAt++; Sim.CommitAt( nBest, xBest ); if( !bMore ) break; continue;
+				}
+				if( nTo < 0 ) {
+					// (the faces found that are worth more than the best that would do: each has to go from where the round looks)
+					{ float fDo = -1f; int k9 = 0; var Fv = new List<KeyValuePair<int, float>>(); foreach( int f in Sim.RoundFaces ) { if( f < 0 ) continue; SExp x = Sim.RoundOf[k9++]; if( Fits( x ) >= 0 ) fDo = Math.Max( fDo, x.Val ); else Fv.Add( new KeyValuePair<int, float>( f, x.Val ) ); } OddDo = fDo; Rivals.Clear(); foreach( var kv in Fv ) if( fDo < 0 || kv.Value >= fDo ) Rivals.Add( kv.Key ); }
+					bOdd = true; OddAt = nAt; { var S9 = new List<string>(); int n0 = 0; foreach( int e9 in w.End ) { var F9 = new List<string>(); for( int k = n0; k < e9; k++ ) F9.Add( w.F[k] == 0xffff ? "-" : anPos[w.F[k]] + (Array.IndexOf( anWant, anPos[w.F[k]] ) >= 0 ? "L" + Array.IndexOf( anWant, anPos[w.F[k]] ) : "") ); S9.Add( string.Join( " ", F9 ) ); n0 = e9; } OddSay = string.Join( " | ", S9 ) + " ; want " + string.Join( " ", anWant.Skip( nAt ).Take( 8 ) ); } abTaken = new bool[N]; for( int i = 0; i < N; i++ ) abTaken[i] = Sim.StripId[i] >= 0;
+					for( int i = 0; i < Sim.RoundStartCount; i++ ) Starts.Add( Sim.RoundStarts[i] ); Found.AddRange( Sim.RoundFaces.Where( f => f >= 0 ) );
+					if( bGood ) Worth = new float[N]; if( bGood ) for( int i = 0; i < N; i++ ) if( !abTaken[i] ) { int j; SExp x = Sim.BestExperiment( i, out j ); if( x != null ) Worth[i] = x.Val; if( x != null && SayWhy > 0f && x.Val >= SayWhy ) { Why = new System.Text.StringBuilder(); Fits( x ); WhySay.Add( i + " worth " + x.Val + ":" + Why ); Why = null; } if( x != null && Fits( x ) > nAt ) Good.Add( i ); }
+					break;
+				}
+				nTo = Fits( w ); foreach( int b in LastS ) HaveS[b] = true; foreach( int b in LastFit ) { Have[b] = true; HaveM[b >> 6] |= 1UL << (b & 63); } foreach( ushort u in w.F ) if( u != 0xffff ) { nDone++; OddGain += 1f + w.Val / 4f; } OddDone = nDone; nAt = nTo; Sim.CommitAt( Sim.RoundWonAt, w ); if( !bMore ) break;
+			}
+			Sim.Hold = false; return bOdd;
+		}
+#endif
+
 		// P run; false where it is not this list's faces, or one of them has a corner twice (NvStrip then).  bCut: left (Cut) at a round
 		// that commits a list face in a strip of 12 and more or a strip face in a small one...
 		public bool Do( List<int[]> P, bool bCut ) {

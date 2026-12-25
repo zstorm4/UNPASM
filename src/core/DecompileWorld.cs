@@ -163,7 +163,7 @@ namespace Unpasm {
 			Decompile.KeepLightMaps = true;
 			Action Back = _DataFileRules();
 			Decompile.WorldLightMapped = w.Meshes.Any( m => m.Materials.Any( x => x.LightMaps.Count > 0 ) );
-			Decompile.VrFloor = Decompile.VrTests ? Decompile.WorldVrFloor( w ) : null;
+			Decompile.VrFloor = Decompile.VrTests || Decompile.VrRule ? Decompile.WorldVrFloor( w ) : null;
 			try {
 				for( int m = 0; m < w.Meshes.Count; m++ ) {
 					int nVolume = w.Volumes.FindIndex( v => v.WorldGeo == m );

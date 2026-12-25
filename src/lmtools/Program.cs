@@ -140,12 +140,32 @@ namespace Unpasm {
 					if( asArgs.Length > 2 ) OutLayout.MergeAids( asArgs[2] );
 					return n;
 				}
+				case "standin":		return _StandIn( asArgs );
 				case "meshorders":	return MeshOrders.Run( asArgs );
 				case "worldinfo":	return _WorldInfo( asArgs );
 				case "wldkinds":	return WorldKinds.Run( asArgs );
+				case "packseq":	return PackSeq.Run( asArgs );
+				case "walkjoin":	return WalkJoin.Run( asArgs );
+				case "onelayer":	return OneLayer.Run( asArgs );
+				case "vertdiff":	return VertDiff.Run( asArgs );
+				case "matdump":	return MatDump.Run( asArgs );
+				case "walkfix":	return WalkLists.Fix( asArgs );
+				case "walklists":	return WalkLists.Run( asArgs );
+				case "listtris":	return ListTris.Run( asArgs );
+				case "wldkeys":	return WorldKeys.Run( asArgs );
+				case "parents":	return ParentFinder.Run( asArgs );
 				case "vertkinds":	return VertKinds.Run( asArgs );
 				case "volkeys":	return VolKeys.Run( asArgs );
 				case "volfile":	return VolKeys.VolFile( asArgs );
+				case "clipcheck":	return ClipCheck.Run( asArgs );
+				case "lmjoint":	return JointOrder.Run( asArgs );
+				case "clipat":	return ClipAt.Run( asArgs );
+				case "clipcoll":	return ClipColl.Run( asArgs );
+				case "basissim":	return BasisSim.Run( asArgs );
+				case "walkorder":	return WalkOrder.Run( asArgs );
+				case "clipattr":	return ClipAttr.Run( asArgs );
+				case "clipalpha":	return ClipAlpha.Run( asArgs );
+				case "clipweld":	return ClipWeld.Run( asArgs );
 				case "lmsettings":	return _LMSettings( asArgs );
 				case "lmbudget":	return _LMBudget( asArgs );
 				case "worlds":		return _Worlds( asArgs );
@@ -3711,7 +3731,7 @@ namespace Unpasm {
 				}
 				}
 			} catch( Exception e ) {
-				Console.Error.WriteLine( "unpasm: " + e.Message );
+				Console.Error.WriteLine( "unpasm: " + (Environment.GetEnvironmentVariable( "UNPASM_TRACE" ) != null ? e.ToString() : e.Message) );
 				return 2;
 			}
 			_Usage();
@@ -4729,10 +4749,15 @@ namespace Unpasm {
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
 			bool bRefit = Wanted.Remove( "--refit" );
+			// (--makewalk <folder>: "#! walk" lines from the designers' source there, and the world made with them: WalkMaker.cs)
+			int nMakeWalk = Array.IndexOf( asArgs, "--makewalk" );
+			string sMakeWalk = nMakeWalk > 0 ? asArgs[nMakeWalk + 1] : null;
+			if( sMakeWalk != null ) { Wanted.Remove( "--makewalk" ); Wanted.Remove( sMakeWalk ); WalkMaker.s_bSay = Wanted.Remove( "-v" ); }
 			if( Wanted.Remove( "--nostepkey" ) ) ApeTris.StepKey = false;				// (a triangle "#! apetris -step" moved keyed for "#! order" by its corners as moved, as before 12/23)
 			// (--kinds, --kindsdirect: every world as its data file's "#! kinds" / "#! kinds direct" would have it)
 			bool bKinds = Wanted.Remove( "--kinds" ), bKindsDirect = Wanted.Remove( "--kindsdirect" );
 			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
+			if( Wanted.Remove( "--novrrule" ) ) Decompile.VrRule = false;				// (vertex radiosity or painted by the count of colours, as before 12/24)
 			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
 			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
 			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
@@ -4781,10 +4806,46 @@ namespace Unpasm {
 									Colors.ByOther.Count > 0 ? " (+ " + string.Join( ", ", Colors.ByOther.OrderByDescending( p => p.Value ).Select( p => p.Key + " " + p.Value ) ) + ")" : "",
 									Colors.FromMax, Colors.FromOther, Colors.FromNeighbor, Colors.FromMaterial, Colors.Unknown, Colors.Vertices, Colors.FlipV ? " (V flipped)" : "", Colors.Ambiguous > 0 ? string.Format( "; {0} not placed have a UV the scene colors two ways", Colors.Ambiguous ) : "", Colors.FromTriangle, Colors.Brighter, Colors.Checked, Colors.FromFit, Colors.ScenesRejected ) );
 						}
+						if( Colors.Primary == null ) Decompile.SetVrCorners( false );		// (Decompile.VrRule: vertex radiosity corners black)
 						if( bStoredColors ) r.Warnings.Insert( 0, string.Format( "{0} vertex radiosity vertices' art colors from the stored answer", LmData.ApplyColors( r.Ape, Rec.ColorLines ) ) );
+						Decompile.SetVrCorners( true );			// (Decompile.VrRule: painted corners as retail has them)
 						// (a stored answer made by lmdata: flags of lights the compiled world keeps, then its triangle edits, each through
 						// apetris as it was made by hand; its .aid lines over the measured ones)
 						if( Rec != null ) LmData.ApplyLightFixes( r.Ape, Rec.LightFixes );
+						if( sMakeWalk != null && Rec != null ) {
+							string sDes = Path.Combine( sMakeWalk, sWorld + ".wld" );
+							if( !File.Exists( sDes ) ) throw new Exception( "no source of the designers' to make the walk from: " + sDes );
+							var Say = new System.Text.StringBuilder();
+							int nOwn; ApeFile fDes = ApeFile.Read( File.ReadAllBytes( sDes ) );
+							Rec.Walk = WalkMaker.Make( r.Ape, fDes, Say, false, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
+							Func<List<string>, int> KeysOf = z => { ApeFile c = ApeFile.Read( r.Ape.Write() ); LmWalk.Apply( c, z.Select( x => x.Substring( 8 ) ).ToList() ); return WorldKeys.Right( c, w, Master.Read( Entry ) ); };
+							if( nOwn > 0 ) {
+								var Say2 = new System.Text.StringBuilder(); var Front = WalkMaker.Make( r.Ape, fDes, Say2, true, out nOwn, new PasmClip( Master.Read( Entry ) ), w );
+								int nEnd = KeysOf( Rec.Walk ), nFront = KeysOf( Front );
+								Say.AppendFormat( " (at their kinds' end {0} volume keys right, at the start {1})", nEnd, nFront );
+								if( nFront > nEnd || (nFront == nEnd && Environment.GetEnvironmentVariable( "WALKFRONT" ) != null) ) Rec.Walk = Front;
+							}
+							// (a kind of nothing but undrawn triangles with no collision has only the designers' word: left out where retail's volume keys
+							// agree better without it, Journey 2's "startstop")
+							for( int nK = Rec.Walk.Count - 2; nK >= 0; nK-- ) {
+								if( !Rec.Walk[nK].StartsWith( "#! walk kind " ) || !Rec.Walk[nK + 1].StartsWith( "#! walk tris " ) ) continue;
+								if( !WalkMaker.BareKinds.Contains( Rec.Walk.Take( nK ).Count( x => x.StartsWith( "#! walk kind " ) ) ) ) continue;
+								var Less = Rec.Walk.Take( nK ).Concat( Rec.Walk.Skip( nK + 2 ) ).ToList();
+								if( KeysOf( Less ) > KeysOf( Rec.Walk ) ) { Rec.Walk = Less; Say.AppendFormat( "; a kind of {0} undrawn ones left out by the keys", "bare" ); }
+							}
+							Directory.CreateDirectory( Path.Combine( asArgs[2], "Walk" ) );
+							File.WriteAllLines( Path.Combine( asArgs[2], "Walk", sWorld + ".txt" ), Rec.Walk );
+							Rec.Walk = Rec.Walk.Select( x => x.Substring( 8 ) ).ToList(); Rec.OnlyWalk();
+							Console.WriteLine( "{0,-14} {1}", sWorld, Say );
+						}
+						double fMetricBefore = -1;
+						if( Rec != null && Rec.Walk.Count > 0 ) {
+							// (the budget stays the pieces' area metric, which is what pasm sums over its own cut triangles)
+							int nTrisWalk;
+							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisWalk );
+							VrSplits.Clear();
+							r.Warnings.Insert( 0, LmWalk.Apply( r.Ape, Rec.Walk ) );
+						}
 						// (where an edit cuts triangles, the triangles there were before the edits: ApplyOrder tells the pieces by them)
 						ApeTris.SteppedFrom.Clear();
 						HashSet<string> BeforeEdits = Rec != null && Rec.TriEdits.Any( x => x.StartsWith( "-nolmblockcut " ) ) ? LmData.TriKeys( r.Ape ) : null;
@@ -4834,7 +4895,6 @@ namespace Unpasm {
 						if( sTies != null ) r.Warnings.Insert( 0, sTies );
 						// (and, where the answer says so ("#! snapcells"), each vertex stepped back to its own side of the vis cell planes,
 						// last of all; the budget below is the unsnapped source's, as worker 2's candidate had it)
-						double fMetricBefore = -1;
 						if( Rec != null && Rec.SnapCells != null ) {
 							int nTrisBefore;
 							fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisBefore );
@@ -4862,9 +4922,9 @@ namespace Unpasm {
 						r.Ape.DropFlatMaterials();
 						// (and, only where the data file says so ("#! kinds" [direct]), the materials as pasm's one kong segment had them,
 						// last of all: KindOrder.cs.  The budget stays the one of the source before it: the same triangles in another order)...
-						if( bKinds || bKindsDirect || (Rec != null && Rec.Kinds) ) {
+						if( bKinds || bKindsDirect || (Rec != null && (Rec.Kinds || Rec.ListCorners || Rec.ListOrder.Count > 0)) ) {
 							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
-							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKindsDirect || (Rec != null && Rec.KindsDirect) ) ) r.Warnings.Insert( 0, sKinds );
+							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKinds || bKindsDirect || (Rec != null && Rec.Kinds), bKindsDirect || (Rec != null && Rec.KindsDirect), Rec != null && Rec.ListCorners, Rec != null ? Rec.ListOrder : null ) ) r.Warnings.Insert( 0, sKinds );
 						}
 						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
@@ -5262,6 +5322,40 @@ namespace Unpasm {
 			return "\"" + t + new string( '\\', nBs ) + "\"";
 		}
 
+		// standin <mst> <out folder> <mesh>... [-from <folder of .ape>]: the meshes of standins.csv written by themselves, those too
+		// that the master holds (gormpmain1: Reactor 1 was baked with an older one; its stand-in is for that bake only, the mesh the
+		// master gets is `meshes`').  -from: the meshes they are built from read there, not decompiled again...
+		static int _StandIn( string[] asArgs ) {
+			int nFrom = Array.IndexOf( asArgs, "-from" );
+			string sFrom = nFrom > 0 ? asArgs[nFrom + 1] : null;
+			Dictionary<string, StandInRecipe> All = DataFiles.StandIns();
+			Directory.CreateDirectory( asArgs[2] );
+			int nFailed = 0;
+			using( Mst Master = new Mst( asArgs[1] ) ) {
+				List<XbWorld> Worlds = null;
+				foreach( string sMesh in asArgs.Skip( 3 ).Take( (nFrom > 0 ? nFrom : asArgs.Length) - 3 ) ) {
+					StandInRecipe r;
+					if( !All.TryGetValue( sMesh, out r ) ) {
+						Console.WriteLine( "unpasm: {0}: no row in standins.csv", sMesh );
+						nFailed++;
+						continue;
+					}
+					Func<string, ApeFile> Decompiled = sName => {
+						if( sFrom != null ) {
+							return ApeFile.Read( File.ReadAllBytes( Directory.GetFiles( sFrom, sName + ".ape", SearchOption.AllDirectories ).First() ) );
+						}
+						string sNoAid;
+						return Decompile.Mesh( XbMesh.Read( Master, Master.Find( sName + ".ape" ) ), out sNoAid );
+					};
+					ApeFile Ape = StandIn.Build( r, Decompiled, () => (Worlds = Worlds ?? Master.Entries.Where( e => e.Ext == "wld" ).Select( e => XbWorld.Read( Master, e ) ).ToList())
+						.Where( w => w.Shapes.Any( s => sMesh.Equals( s.MeshName, StringComparison.OrdinalIgnoreCase ) ) ), sName => XbMesh.Read( Master, Master.Find( sName + ".ape" ) ) );
+					File.WriteAllBytes( Path.Combine( asArgs[2], sMesh.ToLowerInvariant() + ".ape" ), Ape.Write() );
+					Console.WriteLine( "unpasm: {0} = {1}", sMesh, r );
+				}
+			}
+			return nFailed;
+		}
+
 		// meshes --jobs: n processes of this exe (meshes ... --child <folder> <k>) share out the jobs; their reports printed in
 		// turn and their counts added to this process's; returns how many failed (a mesh no process finished counts)...
 		static int _MeshChildren( string[] asArgs, List<KeyValuePair<string, MstEntry>> Jobs, int n, ref int nWritten, ref int nAids, ref int nStandIns, ref int nInWorld, ref int nShared ) {
@@ -5395,8 +5489,10 @@ namespace Unpasm {
 				if( asArgs[i] == "--noboxsnap" ) { Decompile.BoxSnap = false; continue; }		// (model-space positions not put on the mesh's box)
 				if( asArgs[i] == "--nofoldrepeats" ) { Decompile.FoldRepeats = false; continue; }
 				if( asArgs[i] == "--x87" && i + 1 < asArgs.Length ) { NvStrip.X87 = int.Parse( asArgs[++i] ); continue; }		// (the stripper's ties and reset point: 0 as before, 7 pasm's)
+				if( asArgs[i] == "--noonelayerworlds" ) { Decompile.OneLayerWorlds = false; continue; }
 				if( asArgs[i] == "--noonelayerlerp" ) { Decompile.OneLayerLerp = false; continue; }		// (a lerp shader on one layer written as two layers, as before)
 				if( asArgs[i] == "--noenvslotunused" ) { Decompile.EnvSlotUnused = false; continue; }	// (no environment slot for a shader that draws none)
+				if( asArgs[i] == "--noworldloose" ) { Decompile.LooseInWorlds = false; continue; }
 				if( asArgs[i] == "--nodupown" ) { StripOrder.DupOwn = false; continue; }
 				if( asArgs[i] == "--nosumnudge" ) { Decompile.SumNudge = false; continue; }
 				if( asArgs[i] == "--nospherefit" ) { SphereFit.On = false; continue; }
@@ -5583,7 +5679,7 @@ namespace Unpasm {
 						Recipe = new StandInRecipe { Placed = sPlaced, Base = sDrawn };
 					}
 					// (only where the master shows the bake had the mesh: a placeholder pasm skipped stays skipped)
-					if( !BakedInRetail.Contains( sPlaced ) ) {
+					if( !BakedInRetail.Contains( sPlaced ) && !Recipe.Cast ) {
 						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the master, drawn as {1}) has no baked lighting in any placement: no stand-in", sPlaced, Recipe );
 						continue;
 					}
@@ -5593,7 +5689,7 @@ namespace Unpasm {
 						continue;
 					}
 					Copies.Add( new KeyValuePair<string, MstEntry>( sPlaced, Master.Find( Recipe.Base + ".ape" ) ) );
-					if( Recipe.Attach.Count > 0 || Recipe.NoLights || Recipe.Cut ) {
+					if( !Recipe.Plain ) {
 						Recipes.Add( Recipe );
 					}
 				}
@@ -5630,7 +5726,7 @@ namespace Unpasm {
 						ApeFile Ape = Decompile.Mesh( Compiled, out sAid );
 						StandInRecipe Recipe = bStandIn ? Recipes.FirstOrDefault( r => r.Placed.Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) : null;
 						if( Recipe != null ) {
-							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ) );
+							Ape = StandIn.Build( Recipe, Decompiled, () => PlacedBy[Recipe.Placed].Select( sW => XbWorld.Read( Master, Master.Find( sW + ".wld" ) ) ), sName => XbMesh.Read( Master, Master.Find( sName + ".ape" ) ) );
 						}
 						// (lmpass.csv: this mesh's mask texture as its own copy, which pasm's lightmapper doesn't find)...
 						foreach( string[] p in LmPass.Where( p => p[0].Equals( Job.Key, StringComparison.OrdinalIgnoreCase ) ) ) {

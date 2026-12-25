@@ -168,10 +168,17 @@ namespace Unpasm {
 		// ("#! kinds" / "#! kinds direct": the materials merged world-wide in the one order the compiled volumes agree on, and with
 		// direct the lists pasm does not strip put in their compiled order: KindOrder.Step; opt-in, the last edit made)...
 		public bool Kinds, KindsDirect;
+		public bool ListCorners;				// ("#! listcorners": KindOrder.Corners)
+		public List<string> ListOrder;			// ("#! listorder": the source orders of single compiled lists: KindOrder.PutLists)
 		// ("#! backs <segment> <material> <t>[.<r>],...": a two-sided material's backs written out as one-sided triangles of its own, after
 		// its fronts, in the order given, each front t's (v1, v0, v2) turned r corners on; LmData.WriteBacks; opt-in, worker 4 12/08)...
 		public List<string> Backs = new List<string>();
 		// ("#! uncut" [oneseg]: the cut pieces put back together, LmUncut; opt-in, worker 1 prototype 12/08)...
+		// ("#! walk": the source's triangles whole and in pasm's own first order, core\Walk.cs; in place of every line that edits or orders pieces)...
+		public List<string> Walk = new List<string>();
+		public void OnlyWalk() {
+			TriEdits.Clear(); Order.Clear(); MtlOrder.Clear(); Backs.Clear(); SnapCells = null; ListOrder.Clear(); U1Tag = Kinds = KindsDirect = ListCorners = Uncut = false;
+		}
 		public bool Uncut, UncutOneSeg, UncutTopo, UncutV2, UncutV3, UncutSameVol;
 		public List<string> UncutVeto = new List<string>();
 		public List<string> UncutSet = new List<string>();
@@ -250,7 +257,9 @@ namespace Unpasm {
 				if( nVol < w.Meshes.Count && nMtl < w.Meshes[nVol].Materials.Count ) R.MtlLight[w.Meshes[nVol].Materials[nMtl]] = a.Skip( a.Length - 4 ).Select( x => float.Parse( x, IC ) ).ToArray();
 				R.Report.Add( "area light: " + s.Substring( 8 ) );
 			}
-			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) ).Select( x => x.Substring( 7 ).Trim() ).ToList();
+			// ("#! walkaid": an .aid line that goes with "#! walk" lines (the designers' light budget, summed over whole triangles); of its own name, so that
+			// an unpasm from before them, which leaves the walk lines out, leaves it out too...)
+			R.AidLines = asLines.Where( x => x.StartsWith( "#! aid " ) || x.StartsWith( "#! walkaid " ) ).Select( x => x.Substring( x.IndexOf( ' ', 3 ) + 1 ).Trim() ).ToList();
 			R.TriEdits = asLines.Where( x => x.StartsWith( "#! apetris " ) ).Select( x => x.Substring( 11 ).Trim() ).ToList();
 			R.LightFixes = asLines.Where( x => x.StartsWith( "#! light " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Order = asLines.Where( x => x.StartsWith( "#! order " ) ).SelectMany( x => x.Substring( 9 ).Split( new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries ) ).ToList();
@@ -294,6 +303,12 @@ namespace Unpasm {
 			R.U1Tag = asLines.Any( x => x.Trim() == "#! u1tag" );
 			R.KindsDirect = asLines.Any( x => x.Trim() == "#! kinds direct" );
 			R.Kinds = R.KindsDirect || asLines.Any( x => x.Trim() == "#! kinds" );
+			R.ListCorners = asLines.Any( x => x.Trim() == "#! listcorners" );
+			R.ListOrder = asLines.Where( x => x.StartsWith( "#! listorder " ) ).Select( x => x.Substring( 13 ).Trim() ).ToList();
+			// ("#! listmix <volume>.<compiled material> <list>x<count> ...": how a material's compiled lists lay among each other in the source)
+			R.ListOrder.AddRange( asLines.Where( x => x.StartsWith( "#! listmix " ) ).Select( x => "mix " + x.Substring( 11 ).Trim() ) );
+			// ("#! listflip <volume>.<compiled material>": a two-sided material whose fronts are the faces the source has as its backs)
+			R.ListOrder.AddRange( asLines.Where( x => x.StartsWith( "#! listflip " ) ).Select( x => "flip " + x.Substring( 12 ).Trim() ) );
 			R.Backs = asLines.Where( x => x.StartsWith( "#! backs " ) ).Select( x => x.Substring( 9 ).Trim() ).ToList();
 			R.Uncut = asLines.Any( x => x.Trim() == "#! uncut" || x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
 			R.UncutTopo = asLines.Any( x => x.Trim() == "#! uncut topo" );
@@ -313,6 +328,10 @@ namespace Unpasm {
 				L.AddRange( a[1].Split( ',' ).Where( t => t.Length > 0 ).Select( int.Parse ) );
 			}
 			R.UncutOneSeg = asLines.Any( x => x.Trim() == "#! uncut oneseg" || x.Trim() == "#! uncut topo" );
+			R.Walk = asLines.Where( x => x.StartsWith( "#! walk " ) ).Select( x => x.Substring( 8 ).Trim() ).ToList();
+			// ("#! listbase noorder": the list lines were made over the world without its "#! order" lines, which stay in the file for an unpasm that does not know the list lines)
+			if( asLines.Any( x => x.Trim() == "#! listbase noorder" ) ) { R.Order.Clear(); R.MtlOrder.Clear(); }
+			if( R.Walk.Count > 0 ) R.OnlyWalk();
 			string sNote = asLines.Where( x => x.StartsWith( "#! from " ) ).Select( x => x.Substring( 8 ) ).FirstOrDefault() ?? "";
 			R.Report.Insert( 0, string.Format( IC, "stored answer ({0}): {1} lightmap-only lights ({2} suns, {3} spots), floor {4}/{5}/{6}, sky {7}; {8} world materials *nolmblock, {9} objects *nolmuse",
 				sNote, R.Lights.Count( l => l.Type != 3 ), R.Lights.Count( l => l.Type == 2 ), R.Lights.Count( l => l.Type == 0 ), R.Floor[0], R.Floor[1], R.Floor[2], SkyH != null ? "yes" : "none", R.MtlFlags.Count, R.NoLMUse.Count ) );
@@ -332,6 +351,7 @@ namespace Unpasm {
 				Decompile.VrTests = Rec != null && Rec.VrTests;
 #endif
 				Decompile.VrSplits.Clear();
+				Decompile.VrCorners.Clear();
 #if LMTOOLS
 				Decompile.TurnFold = (Rec != null && Rec.TurnFold) || Environment.GetEnvironmentVariable( "UNPASM_TURNFOLD" ) == "1";
 #else

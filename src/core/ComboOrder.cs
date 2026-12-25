@@ -91,17 +91,34 @@ namespace Unpasm {
 			afS[0] = x; afS[1] = y; afS[2] = z;
 		}
 		// (the running sum past the list in the coded order)
-		static void _AddOrder( float[] afS, float[] p, int[] an ) {
+		static void _AddOrder( float[] afS, float[] p, int[] an ) { _AddRun( afS, p, an, 0, an.Length, null ); }
+		// (places nFrom to nTo - 1; afPre: the sum before each place, and at nTo, put there)
+		static unsafe void _AddRun( float[] afS, float[] p, int[] an, int nFrom, int nTo, float[] afPre ) {
 			float x = afS[0], y = afS[1], z = afS[2];
-			for( int t = 0; t < an.Length; t++ ) {
-				int f = an[t] / 3, r = an[t] % 3;
-				for( int k = 0; k < 3; k++ ) {
-					int j = r + k; if( j >= 3 ) j -= 3;
-					int i = f * 9 + j * 3;
-					x = (float)(x + p[i]); y = (float)(y + p[i + 1]); z = (float)(z + p[i + 2]);
-				}
+			fixed( float* pP = p ) for( int t = nFrom; t < nTo; t++ ) {
+				if( afPre != null ) { afPre[t * 3] = x; afPre[t * 3 + 1] = y; afPre[t * 3 + 2] = z; }
+				int c = an[t], f = c / 3, r = c - f * 3;
+				float* a = pP + f * 9, b, d;
+				if( r == 0 ) { b = a + 3; d = a + 6; } else if( r == 1 ) { d = a; b = a + 6; a += 3; } else { b = a; d = a + 3; a += 6; }
+				x = (float)(x + a[0]); y = (float)(y + a[1]); z = (float)(z + a[2]);
+				x = (float)(x + b[0]); y = (float)(y + b[1]); z = (float)(z + b[2]);
+				x = (float)(x + d[0]); y = (float)(y + d[1]); z = (float)(z + d[2]);
 			}
+			if( afPre != null ) { afPre[nTo * 3] = x; afPre[nTo * 3 + 1] = y; afPre[nTo * 3 + 2] = z; }
 			afS[0] = x; afS[1] = y; afS[2] = z;
+		}
+		// (_SumIs for an order that is another's but for places nLo to nHi: afPre, that one's sums before each place.  Where the sum past them is that one's
+		// again, so is the rest)
+		static bool _SumIsFrom( _CList L, int w, int[] an, float[] afT, float[] afPre, int nLo, int nHi ) {
+			int N = an.Length;
+			afT[0] = afPre[nLo * 3]; afT[1] = afPre[nLo * 3 + 1]; afT[2] = afPre[nLo * 3 + 2];
+			_AddRun( afT, L.Pos[w], an, nLo, nHi + 1, null );
+			int n = (nHi + 1) * 3;
+			if( FBits.Of( afT[0] ) == FBits.Of( afPre[n] ) && FBits.Of( afT[1] ) == FBits.Of( afPre[n + 1] ) && FBits.Of( afT[2] ) == FBits.Of( afPre[n + 2] ) ) { afT[0] = afPre[N * 3]; afT[1] = afPre[N * 3 + 1]; afT[2] = afPre[N * 3 + 2]; }
+			else _AddRun( afT, L.Pos[w], an, nHi + 1, N, null );
+			_Add( afT, L.After[w] );
+			float m = L.Mul[w];
+			return (float)(afT[0] * m) == L.Want[w][0] && (float)(afT[1] * m) == L.Want[w][1] && (float)(afT[2] * m) == L.Want[w][2];
 		}
 		static bool _SumIs( _CList L, int w, int[] an, float[] afT ) {
 			afT[0] = L.Start[w][0]; afT[1] = L.Start[w][1]; afT[2] = L.Start[w][2];
@@ -438,18 +455,22 @@ namespace Unpasm {
 					for( int j = 0; j < 3; j++ ) f += FixedMath.Log2( 1 + Math.Abs( (double)_FStepsL( (float)(s[j] * L.Mul[w]), L.Want[w][j] ) ) );
 					return f;
 				};
-				Func<int[], double> Dist = o => {
+				// (the sums before each place of the order gone on from; a change is added from its first place on)
+				float[][] aPre = { new float[(L.N + 1) * 3], new float[(L.N + 1) * 3] };
+				Action PutPre = () => { for( int w = 0; w < 2; w++ ) if( abHold[w] ) { float[] af0 = { L.Start[w][0], L.Start[w][1], L.Start[w][2] }; _AddRun( af0, L.Pos[w], an, 0, L.N, aPre[w] ); } };
+				Func<int[], int, int, double> Dist = ( o, nLo, nHi ) => {
 					double f = 0;
-					if( abHold[0] ) { _SumIs( L, 0, o, afT ); f += Off( 0, afT ); }
-					if( abHold[1] ) { bool b = _SumIs( L, 1, o, afM ); if( bMtlNow && !b ) return 1e9; f += b ? 0 : Off( 1, afM ); }
+					if( abHold[0] ) { _SumIsFrom( L, 0, o, afT, aPre[0], nLo, nHi ); f += Off( 0, afT ); }
+					if( abHold[1] ) { bool b = _SumIsFrom( L, 1, o, afM, aPre[1], nLo, nHi ); if( bMtlNow && !b ) return 1e9; f += b ? 0 : Off( 1, afM ); }
 					return f;
 				};
-				double fCur = Dist( an ), fStart = fCur, fBest = fCur;
+				PutPre();
+				double fCur = Dist( an, 0, L.N - 1 ), fStart = fCur, fBest = fCur;
 				int nTaken = 0, nAsked = 0;
 				HashSet<ulong> Keys = new HashSet<ulong>();
 				for( int nTry = 0; nTry < ComboClimb && L.N > 1 && nAsked < ComboClimb / 20; nTry++ ) {
 					// (every other run starts from the nearest order met, the others go on from where the last one ended)
-					if( nTry % 200000 == 100000 ) { Array.Copy( anBest, an, L.N ); fCur = fBest; }
+					if( nTry % 200000 == 100000 ) { Array.Copy( anBest, an, L.N ); fCur = fBest; PutPre(); }
 					int nKind = Rng.Next( 5 ), a = Rng.Next( L.N ), b;
 					_Chg g;
 					if( nKind == 0 ) { b = 1 + Rng.Next( 2 ); g = new _Chg { Kind = 2, A = a, B = b, Lo = a, Hi = a }; }
@@ -461,7 +482,7 @@ namespace Unpasm {
 					Array.Copy( an, a2, L.N );
 					_Apply( a2, g );
 					if( !L.Twice && !_CodedCollOk( L, a2, g.Lo, g.Hi ) ) continue;
-					double f = Dist( a2 );
+					double f = Dist( a2, g.Lo, g.Hi );
 					// (sums first: a change that takes it further is asked of the stripper by how much further, ever more seldom through
 					// each hundred thousand tries)
 					if( f > fCur && (f > 1e8 || Rng.NextDouble() >= FixedMath.Exp( (fCur - f) / (1.2 - nTry % 100000 / 100000.0) )) ) continue;
@@ -469,6 +490,7 @@ namespace Unpasm {
 					if( L.Twice ? !_ComboLegal( Mesh, L, a2 ) : !_QuickLegal( L, a2 ) ) continue;
 					nTaken++;
 					int[] t2 = an; an = a2; a2 = t2;
+					PutPre();
 					fCur = f;
 					if( f >= fBest && f > 0 ) continue;
 					fBest = f;

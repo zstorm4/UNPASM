@@ -614,17 +614,19 @@ namespace Unpasm {
 		List<int[]>[] m_aHid;
 		int m_nLearned, m_nFullTries;
 		HashSet<long> m_LearnTried = new HashSet<long>();
+		int[] _KeepAdd = new int[256];
 		bool _PieceKeeps( IntBuf p, int[] Ord, bool[] InTemp ) {
-			List<int> Added = new List<int>();
+			int[] Added = _KeepAdd.Length >= p.Count ? _KeepAdd : (_KeepAdd = new int[p.Count * 2]);
+			int nAdded = 0;
 			bool bOK = true;
 			for( int i = 0; i < p.Count && bOK; i += 4 ) {
 				if( p[i] < 0 ) continue;
 				int id = Ord[p[i]];
 				if( id >= NList ) { bOK = false; break; }
 				foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
-				if( bOK && !InTemp[id] ) { InTemp[id] = true; Added.Add( id ); }
+				if( bOK && !InTemp[id] ) { InTemp[id] = true; Added[nAdded++] = id; }
 			}
-			foreach( int id in Added ) InTemp[id] = false;
+			for( int i = 0; i < nAdded; i++ ) InTemp[Added[i]] = false;
 			return bOK;
 		}
 		bool _LearnHidden( IntBuf p, int[] Ord, bool[] InTemp ) {

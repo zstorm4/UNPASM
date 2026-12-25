@@ -8,6 +8,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/23/26 Claude      Created.
+// 12/25/26 Claude      PacketsOf: a face standing in a packet twice (a doubled object's) takes its collision triangles in their order.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -894,10 +895,13 @@ namespace Unpasm {
 		public static int LoOf( ListIn L ) { return _LoOf( L ); }
 		// The faces of P by their collision packets, each packet's in its order...
 		public static List<List<int>> PacketsOf( ListIn L, List<int[]> P ) {
-			Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( L.Mesh, L.C.VB ); var Out = new Dictionary<long, List<int[]>>();
+			Dictionary<string, List<XbCollTri>> ByFace = Decompile._CollByFace( L.Mesh, L.C.VB ); var Out = new Dictionary<long, List<int[]>>(); var Used = new Dictionary<string, int>();
 			for( int i = 0; i < P.Count; i++ ) {
-				List<XbCollTri> h; if( !ByFace.TryGetValue( Decompile._RotKey( P[i][0], P[i][1], P[i][2] ), out h ) || h.Count != 1 ) continue;
-				long k = ((long)h[0].Tree << 40) | ((long)h[0].Node << 16) | (uint)h[0].Packet; List<int[]> q; if( !Out.TryGetValue( k, out q ) ) Out[k] = q = new List<int[]>(); q.Add( new[] { h[0].Order, i } );
+				List<XbCollTri> h; string sFace = Decompile._RotKey( P[i][0], P[i][1], P[i][2] ); if( !ByFace.TryGetValue( sFace, out h ) ) continue;
+				// (a face that stands there twice, a doubled object's: its triangles take the collision ones in their order)
+				if( h.Count > 1 && h.Any( z => z.Tree != h[0].Tree || z.Node != h[0].Node || z.Packet != h[0].Packet ) ) continue;		// (in two packets: which of ours is in which is not told)
+				int nAt; Used.TryGetValue( sFace, out nAt ); Used[sFace] = nAt + 1; if( nAt >= h.Count ) continue; if( h.Count > 1 ) h = h.OrderBy( z => z.Order ).ToList();
+				long k = ((long)h[nAt].Tree << 40) | ((long)h[nAt].Node << 16) | (uint)h[nAt].Packet; List<int[]> q; if( !Out.TryGetValue( k, out q ) ) Out[k] = q = new List<int[]>(); q.Add( new[] { h[nAt].Order, i } );
 			}
 			return Out.Values.Select( q => q.OrderBy( x => x[0] ).Select( x => x[1] ).ToList() ).ToList();
 		}

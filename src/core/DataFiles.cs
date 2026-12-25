@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // DataFiles.cs - where the recovered data is, and its small tables.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // unpasm: the folder "Recovered Data" beside unpasm.exe (or --data <folder>): Worlds\<world>.txt, Tables\*.csv,
 // Animations\*.txt, Script Includes\*.inc.  lmtools (LMTOOLS): as the development tool has them, beside lmtools.exe: Recovered\<world>.txt
@@ -16,7 +16,7 @@
 // 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (_LmPass, _LmTexel, _StandIns).
 // 12/11/26 unpasm      One copy for unpasm and lmtools: lmtools' paths (LMTOOLS) as the development tool's; Blender's layout.
 // 12/17/26 unpasm      Animations: the folder of the animations' saved search results.
-// 12/22/26 3DS port    Meshes: the folder of the object meshes' solved orders (lmtools: meshes --orders <folder>).
+// 12/22/26 Claude      Meshes: the folder of the object meshes' solved orders (lmtools: meshes --orders <folder>).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

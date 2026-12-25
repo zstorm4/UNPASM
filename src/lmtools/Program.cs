@@ -2,7 +2,7 @@
 // Program.cs - lmtools: the development unpasm's command switch (every command it has: the extraction steps, the
 //   lightmap simulator and fitter, and the checks and comparisons).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm (App/pasm2) compiles the art department's files (Max exports as .ape/.wld, TGAs,
 // CSVs, ...) into a master file.  unpasm goes the other way, from mettlearms_xb.mst, so
@@ -57,10 +57,10 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
-// 12/10/26 3DS port    worlds --recover: the data file's "#! apetris" edits made on one world in memory (ApeTris), not each through temp files.
-// 12/10/26 3DS port    meshes --jobs <n>: the meshes shared out among n processes (default one a core), the same files.
-// 12/11/26 3DS port    textures: bump maps' heights fitted through a model of pasm's compile (BumpHeight.FromMaster); a
+// 11/04/26 Claude      Created.
+// 12/10/26 Claude      worlds --recover: the data file's "#! apetris" edits made on one world in memory (ApeTris), not each through temp files.
+// 12/10/26 Claude      meshes --jobs <n>: the meshes shared out among n processes (default one a core), the same files.
+// 12/11/26 Claude      textures: bump maps' heights fitted through a model of pasm's compile (BumpHeight.FromMaster); a
 //                      texture in a bump slot that is no normal map (four DXT3 colour textures) written as a texture.
 // 12/11/26 lmtools     The development unpasm as lmtools (lmtools.exe), built with the shipping unpasm from one tree:
 //                      apetris' edit is ApeTris.Apply, the tables are read by DataFiles, the lights files by LightsFile

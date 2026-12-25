@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // SmallDecompile.cs - a compiled Small script (AMX) back to .sma source pasm compiles.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // A port of the Metal Arms Script Editor's decompile.js (the editor's
 // src/decompile.js, 10/20/26), kept as close to it as C# allows so the two can be
@@ -19,8 +19,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/06/26 3DS port    Created.
-// 11/06/26 3DS port    Statements on their original lines; do-nothing statements kept.
+// 11/06/26 Claude      Created.
+// 11/06/26 Claude      Statements on their original lines; do-nothing statements kept.
 // 12/11/26 unpasm      One source for unpasm and lmtools: _IsNum( SNode ) and SStmt.HasInit behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 

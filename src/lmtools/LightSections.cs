@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // LightSections.cs - where a rebuilt world's lightmaps miss retail's, section by section.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The world's lightmapped texels (LmScene's samples, retail's values) are put in cubes of
 // -cell units (default 32) and the rebuild read at each (as lmcompare / lmrefine do). Per
@@ -18,7 +18,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/14/26 3DS port    Created.
+// 11/14/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

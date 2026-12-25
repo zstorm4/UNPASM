@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // TexSheet.cs - our textures beside the art's own, as thumbnail sheets for a page.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // unpasm texsheet <local TGA tree> <art TGA tree> <out folder> [-tile n] [-rows n]
 //
@@ -18,7 +18,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/18/26 3DS port    Created.
+// 11/18/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

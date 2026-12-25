@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // BumpHeight.cs - a bump map's height map worked back out of its compiled normal map.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm compiles a texture_usage=bump TGA by reading its alpha as a height map and turning
 // it into a normal map (Lib\nv_norm_lib NormalMapGen.cpp ConvertAlphaToNormalMap_3x3, called
@@ -40,8 +40,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/18/26 3DS port    Created.
-// 12/11/26 3DS port    FromMaster: the first fit corrected by feedback through a model of pasm's pipeline (8-bit
+// 11/18/26 Claude      Created.
+// 12/11/26 Claude      FromMaster: the first fit corrected by feedback through a model of pasm's pipeline (8-bit
 //                      heights, its normals, its box-filtered mips, DXT1 with NVIDIA's luminance weights) until that
 //                      gives the master's texels; IsNormalMap, for colour textures in a bump slot.
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_BUMPSMOOTH / BUMPROUNDS / BUMPFEEDBACK read by lmtools only

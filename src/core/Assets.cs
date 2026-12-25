@@ -37,7 +37,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      mtx: the biggest animations first, one at a time to each core (no long one left to run
 //                      alone at the end); UNPASM_MTXTIMES=<file>: each one's build time.
 // 12/17/26 unpasm      cam: each camera rebuilt as true rotations first (CamRev.cs), kept when the port compiles it back to the

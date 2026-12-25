@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // GcMaster.cs - a GameCube master's files in the Xbox's layout.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm wrote the GameCube master from the same sources as the Xbox one, big-endian.  Mst.Read()
 // hands every file of a GameCube master through here, and what comes out is what the rest of

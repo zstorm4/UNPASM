@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Sisters.cs - a list's order asked of the meshes made from the same model.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // gowr_rock a, b, c and d are one rock of 86 faces pushed about four ways: other places, other
 // texture seams, but the faces one to one by their neighbours, and in the order the model had
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

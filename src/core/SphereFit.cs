@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // SphereFit.cs - rigid segments' model-space positions that give pasm's spheres.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // A rigid segment's compiled vertices are in its bone's space; its sphere (and its
 // bone's, and the mesh header's) were made from the art's model-space positions, of
@@ -18,7 +18,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/19/26 3DS port    Created.
+// 12/19/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

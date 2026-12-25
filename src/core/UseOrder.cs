@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // UseOrder.cs - a display list's source order read off its vertices' numbers.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm numbers a vertex buffer's vertices as the source's triangles use them for the first
 // time (the hash of MLHash.h), list after list.  So a list's vertices in the order of their
@@ -19,7 +19,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

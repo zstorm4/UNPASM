@@ -2,7 +2,7 @@
 // PasmAnim.cs - pasm's .mtx compiler (ConvertMtxFiles.cpp CompressAnimationData()) run
 // in unpasm, and the .mtx sources built so that it gives back the retail animation.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Compile() follows the writing loop of CompressAnimationData() line for line, on
 // PasmMath's Fang math (the same rsqrtss/rcpss pasm runs).  Build() makes a source for a
@@ -26,7 +26,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      _OrientBranch's search worked in place (no matrix rebuilt at each of its up to 60,000
 //                      tries): the same matrices, the animations step about 4x faster.
 // 12/11/26 unpasm      One source for unpasm and lmtools: OrientMatrix and the diagnostic prints (UNPASM_SIGDIAG,

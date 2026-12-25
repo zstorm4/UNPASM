@@ -3,7 +3,7 @@
 //   shadow with (*nolmblock, *nolmuse) and placed objects left out of the bake (*nolmuse),
 //   read back from the shipped lightmaps.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // For every texel and light (and each of the sky's directions), the ray is traced; when one
 // occluder alone blocks it (blocked, and clear with that occluder taken out), the light it
@@ -20,8 +20,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
-// 12/03/26 3DS port    NoBlockFlags (*nolmuse blocks on vertex radiosity); the 0.01 start; duplicates dropped.
+// 11/13/26 Claude      Created.
+// 12/03/26 Claude      NoBlockFlags (*nolmuse blocks on vertex radiosity); the 0.01 start; duplicates dropped.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

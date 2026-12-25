@@ -2,7 +2,7 @@
 // LightBake.cs - pasm's lightmap bake inside unpasm, at the texels LmScene samples: the
 //   direct light (LmScene.Direct, Sky), then pasm's indirect light, then the texel.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm's indirect light (pasm2\LightMapping\Radiosity.cpp, DispenseLight / EmitHighestEnergy)
 // at internal quality q = light_map_detail - 1 (retail's and our .aids' 3: q = 2):
@@ -46,8 +46,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
-// 12/03/26 3DS port    Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
+// 11/13/26 Claude      Created.
+// 12/03/26 Claude      Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
 // 12/11/26 lmtools     Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
 // 12/20/26 lmtools     -dump: the sample's index (k), to join a dump with -ldump rows.
 //////////////////////////////////////////////////////////////////////////////////////

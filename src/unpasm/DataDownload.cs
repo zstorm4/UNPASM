@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // DataDownload.cs - the recovered lightmap data (Worlds\, Tables\) fetched from its GitHub repository at runtime.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The world data files and the small tables are kept in one public repository, shared by several projects:
 //   https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files   (Worlds\<world>.txt, Tables\*.csv)
@@ -17,7 +17,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/11/26 unpasm      Created: the recovered data moved to its own repository.
 // 12/17/26 unpasm      The Animations folder (the animations' saved search results) taken when the repository has one.
-// 12/22/26 3DS port    The Meshes folder (the meshes' solved orders) the same.
+// 12/22/26 Claude      The Meshes folder (the meshes' solved orders) the same.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

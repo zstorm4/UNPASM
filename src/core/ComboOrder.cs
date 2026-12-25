@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // ComboOrder.cs - lists' orders from many legal changes taken together, sums first.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What is left once every pass has run: a segment whose sphere's centre, or a
 // material whose average position, the orders found do not give.  Such an average is
@@ -21,7 +21,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/22/26 3DS port    Created.
+// 12/22/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

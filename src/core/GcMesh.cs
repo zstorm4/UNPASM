@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // GcMesh.cs - a GameCube master's mesh (.ape) and world (.wld) in the Xbox's layout.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // An FMesh_t is the same on both but for its byte order, its bones (312 bytes a bone, the
 // Xbox's 320: no padding at the end) and its collision normals (16-bit, 1/16384; floats on the

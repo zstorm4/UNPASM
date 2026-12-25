@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Mst.cs - reads a Fang master file (.mst), as fdata.h lays it out.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // FDataPrjFile_Header_t (0x6C bytes), then nNumEntries + nNumFreeEntries entries of
 // FDataPrjFile_Entry_t (36 bytes: a 16-byte name, then the flags, data offset, bytes,
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/17/26 unpasm      GameCube masters.
 //////////////////////////////////////////////////////////////////////////////////////
 

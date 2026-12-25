@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // MeshOrders.cs - the object meshes' solved orders and positions, saved and put back without a search.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The searches for the art's order and floats (StripOrder, StripInvert, _SegmentSum, the material passes, SphereFit,
 // PasmLmUV, PasmNormal, ComboOrder) take hours over all the meshes and always end the same.  What they found is saved as
@@ -28,7 +28,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/22/26 3DS port    Created.
+// 12/22/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

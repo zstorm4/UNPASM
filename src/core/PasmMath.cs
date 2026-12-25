@@ -2,7 +2,7 @@
 // PasmMath.cs - the Fang math pasm.exe runs (Lib/Fang2 built for Windows: dx/fdx8math*),
 // so unpasm can work out what pasm will make of a source file.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm's Release build links fang2win_r.lib: FANG_PLATFORM_DX, whose fmath_InvSqrt is
 // rsqrtss, fmath_Inv rcpss, fmath_Div rcpss * n and fmath_Sqrt rcpss( rsqrtss ) (all
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      rsqrtss / rcpss called without the security stack walk and their results kept by input
 //                      (_Native); BuildQuatA into a quaternion of the caller's.  The same results, faster.
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_AMD, NativeRsqrt and NativeRcp behind LMTOOLS.

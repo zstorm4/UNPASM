@@ -2,7 +2,7 @@
 // LightRefine.cs - fitted lights refined against pasm's own bake of them: bake, compare,
 //   correct, bake again.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // LightModel's bake leaves out what pasm adds (indirect light, masks, edge blending), so
 // lights fitted through it alone land off when pasm bakes them (round 19: Hold RMS 5.3,
@@ -24,7 +24,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
+// 11/13/26 Claude      Created.
 // 12/11/26 lmtools     The lights-file writer (Line, Write) moved to core\Recovery.cs (LightsFile), shared with unpasm.
 //////////////////////////////////////////////////////////////////////////////////////
 

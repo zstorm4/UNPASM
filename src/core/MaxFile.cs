@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // MaxFile.cs - 3ds Max scene files (.max) read far enough to find meshes.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // A .max is an OLE compound file (Microsoft's Compound File Binary format: a 512-byte
 // header, a FAT of sector chains, a directory of 128-byte entries, small streams in a
@@ -13,7 +13,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: MaxChunks.Dump behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 

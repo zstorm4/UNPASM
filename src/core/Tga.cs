@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Tga.cs - Targa files as pasm reads them (App/pasm2/TGAFileLoader.cpp).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Written as the art department's are: uncompressed true color (type 2), 32 bits with 8
 // alpha bits when any texel isn't opaque, otherwise 24 bits; rows bottom-up; the TGA 2.0
@@ -11,7 +11,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

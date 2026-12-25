@@ -14,7 +14,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/08/26 3DS port    Created (worker 1 prototype).
+// 12/08/26 Claude      Created (worker 1 prototype).
 // 12/10/26 unpasm      The shipping build: the development tool's experiment switches (UNCUT_VALID3, UNCUT_CONSEC) left out,
 //                      as unset; ApplyFrom takes the data file's lines (the development tool's worlds --recover set them inline).
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNCUT_VALID3 / UNCUT_CONSEC read by lmtools only (LMTOOLS);

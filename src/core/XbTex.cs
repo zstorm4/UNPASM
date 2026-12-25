@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // XbTex.cs - a compiled Xbox texture (.tga in the master file) decoded to ARGB.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The file is an FTexInfo_t (ftex.h) padded to 128 bytes, then the texels of every LOD
 // (largest first).  DXT formats are 4x4 blocks in rows; the others are swizzled, x and y
@@ -12,7 +12,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: FormatName behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 

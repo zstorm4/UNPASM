@@ -2,7 +2,7 @@
 // LightModel.cs - pasm's lightmap bake, direct light only, as a forward model: what a
 //   set of lights, sky and ambient give each lightmap texel of a compiled world.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // From App/pasm2/LightMapping (Radiosity.cpp, LightingSolution.cpp, LightMapGen.cpp):
 //   - a source light becomes colour x intensity, attenuation intensity 2.85 (m_fPointLightMult)
@@ -24,8 +24,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
-// 12/03/26 3DS port    The 2003 pasm's rules (worker 1's simulator, 12/02): masks pass (1 - alpha) grey; placed
+// 11/13/26 Claude      Created.
+// 12/03/26 Claude      The 2003 pasm's rules (worker 1's simulator, 12/02): masks pass (1 - alpha) grey; placed
 //                      objects cast with their .ape's NO_DRAW materials; duplicate lights dropped (FindLight);
 //                      the 0.01 start (BaseTexel); the ambient minimum from lightmap lights only (AmbientFloor).
 // 12/20/26 lmtools     PASMRASTER=1: samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it).

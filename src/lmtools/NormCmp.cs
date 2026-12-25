@@ -2,13 +2,13 @@
 // NormCmp.cs - normcmp: a world's vertex normals near a point in two masters (retail's
 //   compile against pasm's compile of our source), to find faces lit from the wrong side.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/22/26 3DS port    Created (we10's core wall: retail's vertex normal +z, its winding -z).
+// 11/22/26 Claude      Created (we10's core wall: retail's vertex normal +z, its winding -z).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

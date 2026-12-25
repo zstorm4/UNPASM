@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // GeoMatch.cs - world geometry one world shares with others, and whether their lightmaps agree there.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Some campaign levels share geometry with the multiplayer worlds (a room or a whole area copied in
 // Max, moved and perhaps turned). Where retail lit both copies the same way, the campaign level's
@@ -30,7 +30,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/15/26 3DS port    Created.
+// 11/15/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

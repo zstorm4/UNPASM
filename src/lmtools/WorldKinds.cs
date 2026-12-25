@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // WorldKinds.cs - wldkinds: a world's materials as pasm's one kong segment had them.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm makes a world one kong segment, one material for each kind (KongMatProperties_t::Equals) in the order its
 // walk over the source meets them; each volume clones that list and drops the kinds it has no triangles of.  So the
@@ -13,7 +13,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // ListCache.cs - what the search of a display list's order found, kept: the same search is not made twice.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // StripOrder.Solve gives the same order from the same list, collision triangles, wanted sums, seed and settings.  The
 // passes over a mesh ask it again and again (a segment's lists, a material's), and a full run asks what the run before
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/22/26 3DS port    Created.
+// 12/22/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -2,7 +2,7 @@
 // WalkJoin.cs - lmtools walkjoin: where in a kind the triangles stand that retail has and the designers' file has not (Comm 3's terrain).  Such a triangle, cut
 //   at the cells, stands in the lists of several volumes, and each list tells of its place; the lists are asked all together.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // walkjoin <mst> <folder of walk .wld> <folder of data files> <out folder> <world> <kind number> -fixed <folder of a .wld with the designers' triangles> [-all]
 //   [-runs n] [-seed n]: the kind's items that are no triangle of the designers' are moved about (annealed) until every list the kind has pieces in
@@ -12,7 +12,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/24/26 3DS port    Created.
+// 12/24/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

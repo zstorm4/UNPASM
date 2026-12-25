@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // VertKinds.cs - vertkinds: who made each vertex colour of a compiled world, the artist or pasm's bake.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm overwrites a world vertex's colour only where its material is statically lit and has APE_MAT_FLAGS_VERT_RADIOSITY
 // (ApeToWorldFile.cpp 1291); every other world vertex compiles to the source's own colour.  The compiled material does not
@@ -12,7 +12,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/24/26 3DS port    Created.
+// 12/24/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PasmSphere.cs - pasm's segment and bone bounding spheres, bit for bit.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // ApeToKongFormat.cpp ComputeSegBoundingSphereFromKongTris: the smaller of the box's
 // sphere (utils_GetBoundingSphereFromMinMax) and the sphere round the corners' average
@@ -16,7 +16,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/19/26 3DS port    Created.
+// 12/19/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

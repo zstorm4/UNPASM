@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // LightMapSettings.cs - a compiled world's lightmapper settings (.aid), worked back out.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm's lightmapper (App/pasm2/LightMapping) reads a world's .aid:
 //   light_map_mbs       The lightmap memory budget, MB.  CLightingSolution::CalcSampleSize():
@@ -22,7 +22,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

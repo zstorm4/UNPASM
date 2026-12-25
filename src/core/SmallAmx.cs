@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // SmallAmx.cs - compiled Small scripts (the .sma entries of a master file).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm compiles a .sma with the Small 1.8 compiler linked into it (ConvertSmaFiles.cpp:
 // sc_compile( "<file>", "-S72" ) run in the script's own folder) and stores the .amx it
@@ -14,7 +14,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/06/26 3DS port    Created.
+// 11/06/26 Claude      Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: IsAmx and DisassemblyText behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 

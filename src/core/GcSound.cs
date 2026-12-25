@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // GcSound.cs - a GameCube master's sound banks (.rdg) as the .wav files they were made of.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The GameCube's game plays its effects through MusyX, so pasm's .wvb banks are three kinds of
 // .rdg file there (Lib/Fang2/fdata.h's note on .wvb files; Lib/Fang2/gc/fgcaudio.cpp):

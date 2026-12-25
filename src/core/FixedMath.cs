@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // FixedMath.cs - exp, log and powers by additions and multiplications alone.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Math.Exp, Math.Log and Math.Pow are the C library's: the last bit may be another on another processor or Windows, and in
 // a search drawn at random one bit takes every step after it another way.  Here they are made of doubles' + - * / only,
@@ -12,7 +12,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/24/26 3DS port    Created.
+// 12/24/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

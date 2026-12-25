@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // TextureAid.cs - a compiled texture's compile settings (.aid), worked back out.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What pasm reads from a texture's .aid (App/pasm2/CompileDlg.cpp, GenMipMaps.cpp,
 // CreateXBoxTgaFile.cpp) and what it left in the compiled texture:
@@ -30,7 +30,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

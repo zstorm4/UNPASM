@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Dxt1Enc.cs - a DXT1 compressor, as a model of the one pasm compiled bump maps with.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm compresses each level of a bump map's normal map with NVIDIA's library
 // (CreateXBoxTgaFile.cpp, no dithering on the Xbox).  Its exact search is not in our source,
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/11/26 3DS port    Created.
+// 12/11/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

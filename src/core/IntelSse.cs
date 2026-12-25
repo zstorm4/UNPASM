@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // IntelSse.cs - Intel's rcpss / rsqrtss, bit for bit, for PasmMath's Intel mode.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The two instructions' results depend on the CPU maker: AMD's tables differ from
 // Intel's, and the retail master file was built where Intel's were used (on an AMD PC
@@ -16,7 +16,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

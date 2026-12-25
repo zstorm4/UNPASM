@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // VolKeys.cs - volkeys: the volume keys pasm gives a world's source, against the compiled world's.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm's clipper sends each source triangle's bounding sphere through the cell tree (KongTriClipper.cpp ClipTri 722,
 // fworld_GetVolumesIntersectingSphere without portals), all of them, kind after kind, a two-sided kind's backs after its
@@ -16,7 +16,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/24/26 3DS port    Created.
+// 12/24/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

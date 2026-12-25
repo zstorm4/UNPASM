@@ -2,7 +2,7 @@
 // Recovery.cs - a world's recovery data file (unpasm: Recovered Data\Worlds\<world>.txt; lmtools: Recovered\<world>.txt)
 // read and put back.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What a compiled world keeps of its bake: the lightmaps, the engine lights that were also
 // bake lights, the static placements. What it loses: every *onlylm light, the ambient light,

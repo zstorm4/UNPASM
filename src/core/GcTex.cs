@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // GcTex.cs - a GameCube master's texture in the Xbox's layout, and its height maps.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The GameCube's FTexInfo_t is 32 bytes (the Xbox's 128) with its fields at the same places, and
 // its formats are its own.  Texels lie in 32-byte tiles, big-endian (App/pasm2/CreateGCTgaFile.cpp,

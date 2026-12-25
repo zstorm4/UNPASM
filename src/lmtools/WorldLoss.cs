@@ -2,7 +2,7 @@
 // WorldLoss.cs - what pasm leaves out of a compiled world: a Max-exported .wld against
 //   the same world in a master file.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // wldloss <mst> <report> <wld folder> [<older wld folder> ...]
 //   For each .wld in the first folder (each name taken from the last folder that has it,
@@ -18,7 +18,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
+// 11/13/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

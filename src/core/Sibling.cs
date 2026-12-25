@@ -2,7 +2,7 @@
 // Sibling.cs - a material left off by its average, put in the order its double in another
 // mesh came out right with.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The studio built robots from one another: grdccolos01's material 3 is grdccolos00's
 // material 4, every list, every corner's place and the average the same.  The search starts
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // FirstUseClimb.cs - an unsolved display list's order climbed from its first uses.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm numbers a list's vertices as the faces bring them in, so the faces that bring one
 // in stand in index order; the collision packets keep the art's order too, and the list
@@ -16,7 +16,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

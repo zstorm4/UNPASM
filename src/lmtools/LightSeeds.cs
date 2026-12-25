@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // LightSeeds.cs - where retail's lamps were, read off its lightmaps: lmseeds.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // A lamp a designer put a few units from a ceiling, a wall or a floor burns the lightmap
 // white there. Those spots survive in the shipped lightmaps, so they give the lamps'
@@ -35,8 +35,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/15/26 3DS port    Created.
-// 11/15/26 3DS port    Spots per surface, the distance from the falloff around the spot, lamps merged.
+// 11/15/26 Claude      Created.
+// 11/15/26 Claude      Spots per surface, the distance from the falloff around the spot, lamps merged.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

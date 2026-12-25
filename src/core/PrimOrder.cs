@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PrimOrder.cs - lists that are 3ds Max sphere primitives, in the order Max makes their faces.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // gf_shield02's four materials are Max spheres of 24 segments, gomp12_sky's clouds domes of
 // 16.  Max makes a sphere's faces in one fixed order: the cap round the first pole, the rings
@@ -17,7 +17,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

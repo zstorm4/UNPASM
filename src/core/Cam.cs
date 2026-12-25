@@ -2,7 +2,7 @@
 // Cam.cs - camera paths: pasm's camera compiler ported, the game's playback, and
 // camplay (how differently two builds' cameras play).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Source (.cam, the Max exporter, App/pasm2/cam_file_def.h): CamInfo_t (104 bytes) then
 // CamFrame_t[] (fSecsFromStart, fFOV, CFMtx43 = right, up, front, pos), one per Max
@@ -38,7 +38,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/06/26 3DS port    Created.
+// 11/06/26 Claude      Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: CamCommands, PasmCam.Compile and the trace / steer logs behind LMTOOLS.
 // 12/17/26 unpasm      PasmCam.Compile in both programs: a rebuilt source (CamRev.cs) is kept when it compiles back.
 //////////////////////////////////////////////////////////////////////////////////////

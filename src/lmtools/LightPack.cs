@@ -2,7 +2,7 @@
 // LightPack.cs - where pasm will put each triangle of a world in its lightmaps, worked out
 //   from the built .wld before baking: lmpack.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm lightmaps a world one vis volume at a time. Its steps, as the bakes show them:
 //
@@ -53,9 +53,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/16/26 3DS port    Created, from the cloud light fitter's packing simulator.
-// 12/16/26 3DS port    The lumel as pasm has it in floats (0.1f times the whole number): we07's 0.9 is 0.90000004.
-// 12/20/26 3DS port    Neighbours: EdgeMatch's bounding-sphere test, with pasm's approximate fmath_Sqrt (we06 vol 1).
+// 12/16/26 Claude      Created, from the cloud light fitter's packing simulator.
+// 12/16/26 Claude      The lumel as pasm has it in floats (0.1f times the whole number): we07's 0.9 is 0.90000004.
+// 12/20/26 Claude      Neighbours: EdgeMatch's bounding-sphere test, with pasm's approximate fmath_Sqrt (we06 vol 1).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

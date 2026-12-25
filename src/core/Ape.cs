@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Ape.cs - the .ape / .wld source format (App/pasm2/ape_file_def.h), read and written.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What the Max exporter writes and pasm reads: ApeMesh_t, then the bones, lights,
 // objects (each followed by its user data), fogs, shapes (each followed by its user
@@ -18,7 +18,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Decompile.cs - a compiled Xbox mesh back to the APE (and .aid) pasm compiled it from.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What pasm did, undone (App/pasm2: KongDef.cpp SetShaderTypes, KongToMLMesh.cpp,
 // KongToVisFile.cpp's lights, MLMaterial.cpp's registers):
@@ -27,7 +27,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      An object mesh's lights take pasm's object rule (LIGHT_ATTACHED, not the world's NOLIGHT_TERRAIN).
 // 12/11/26 unpasm      A texture flip rate of N frames writes 60 / (N + 0.01) fps: 60 / N came back as N - 1.
 // 12/11/26 unpasm      One source for unpasm and lmtools: the experiment switches and diagnostics (UNPASM_ENVLEGACY, NOFOLD,
@@ -37,7 +37,7 @@
 // 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
 //                      and for one that gives the material's average position (its Sum) and the segment's sphere centre (_SegmentSum).
 // 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
-// 12/22/26 3DS port    A mesh from its saved order (MeshOrders.cs), with nothing searched (_bPlain, PlainMesh, PlainRight).
+// 12/22/26 Claude      A mesh from its saved order (MeshOrders.cs), with nothing searched (_bPlain, PlainMesh, PlainRight).
 // 12/21/26 unpasm      Segment 0's model-space positions chosen to give the lightmap UVs pasm makes from them (PasmLmUV.cs, --nolmuvfit).
 //////////////////////////////////////////////////////////////////////////////////////
 

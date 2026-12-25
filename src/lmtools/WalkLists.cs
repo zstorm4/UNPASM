@@ -2,7 +2,7 @@
 // WalkLists.cs - lmtools walklists: what a source of whole triangles ("#! walk") will give every compiled list, before pasm: its triangles cut
 //   by the clipper's port (core\PasmClip.cs) and filed by volume, then each list checked as KindOrder.Right does a source of pieces.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // walklists <mst> <folder of .wld> <out folder> [<world>...] [-v] [-solve] [-wld]: <out>\<world>.tsv as "wldkinds -strips", a line a world printed; -solve: each list drawn
 //   otherwise with all its triangles there searched (KindOrder.Search), its order now and the one found into <out>\<world>.lines;
@@ -12,7 +12,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/24/26 3DS port    Created.
+// 12/24/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

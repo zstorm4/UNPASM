@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PasmLmUV.cs - the lightmap UVs pasm makes for an object mesh, bit for bit.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm never reads an object's lightmap UVs from its .ape: CompileDlg.cpp (an entry with
 // APE_ENTRY_FLAGS_LIGHTMAPUV) calls KongToMLMesh.cpp GenerateLMSTs on the kong mesh, before
@@ -25,7 +25,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/21/26 3DS port    Created.
+// 12/21/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

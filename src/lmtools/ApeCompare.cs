@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // ApeCompare.cs - two APE files compared the way pasm sees them.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Not byte for byte (vertex order, segment and material grouping differ legitimately):
 // triangles are matched in model space by their corners (positions to 1 mm, winding
@@ -13,7 +13,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

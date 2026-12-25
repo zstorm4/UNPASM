@@ -2,7 +2,7 @@
 // LightData.cs - a world's lightmap data that the master file doesn't hold, taken from
 //   a source .wld, as the stored answer worlds --recover reads (Recovered\<world>.txt).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // lmdata <retail mst> <world> <source .wld> <out .txt> [-note <text>] [-tris "<apetris arguments>"]...
 //        [-samples n] [-artblack [-artfrom <another source .wld>]...] [-turns]
@@ -40,11 +40,11 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/18/26 3DS port    Created.
-// 11/28/26 3DS port    "#! mtlorder": materials of a volume in their kinds' order (ApplyOrder).
-// 11/28/26 3DS port    -turns, turnlines: two-sided faces kept by their fronts (fix4, worker 4).
-// 11/29/26 3DS port    "#! order": faces and backs matched by winding, cut pieces by the facing source triangle (worker 1).
-// 11/29/26 3DS port    "#! order": a piece's parent holds all its corners; a parent's pieces in pasm's fan order (fix7, worker 1).
+// 11/18/26 Claude      Created.
+// 11/28/26 Claude      "#! mtlorder": materials of a volume in their kinds' order (ApplyOrder).
+// 11/28/26 Claude      -turns, turnlines: two-sided faces kept by their fronts (fix4, worker 4).
+// 11/29/26 Claude      "#! order": faces and backs matched by winding, cut pieces by the facing source triangle (worker 1).
+// 11/29/26 Claude      "#! order": a piece's parent holds all its corners; a parent's pieces in pasm's fan order (fix7, worker 1).
 // 12/01/26 unpasm      The shipping build: only what applies a data file is kept.
 // 12/10/26 unpasm      From the development unpasm (12/09): "#! u1tag" (TagUnlitSlot), "#! backs" (WriteBacks), "#! orderwind".
 // 12/11/26 unpasm      One source for unpasm and lmtools: lmdata and the commands beside it behind LMTOOLS; unpasm keeps what

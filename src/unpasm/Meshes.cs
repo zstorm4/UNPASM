@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Meshes.cs - step 2: every object mesh of the master as an .ape (and its .aid).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
@@ -10,7 +10,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (meshes).
 // 12/10/26 unpasm      The meshes shared out among processes of this exe, one a core (Child, _RunChildren): the same files.
-// 12/22/26 3DS port    Each mesh from its saved order in the recovered data's Meshes folder, when it has one (MeshOrders.cs).
+// 12/22/26 Claude      Each mesh from its saved order in the recovered data's Meshes folder, when it has one (MeshOrders.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

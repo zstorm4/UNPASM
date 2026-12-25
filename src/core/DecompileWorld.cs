@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // DecompileWorld.cs - a compiled Xbox world back to the .wld (APE) pasm compiled it from.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What pasm did (App/pasm2: ApeToWorldFile.cpp, KongToVisFile.cpp, PortalData.cpp,
 // KongToWorldInitFile.cpp, utils.cpp), undone:
@@ -28,7 +28,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      Sphere / cylinder / box sizes are divided by their matrix rows' lengths: pasm scaled them twice.
 // 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_COLORDIAG, UNPASM_CELLDIAG and _IsAutoPortalByPlace behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////

@@ -2,7 +2,7 @@
 // Shaders.cs - Fang's shader register tables (Lib/Fang2/fshaders.h, fshaders.cpp), as the
 // Xbox build has them (FSH_DYNAMIC_SREFLECT on).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The surface table was taken from fshaders.cpp's FShaders_aShaderRegs[] by script; its
 // order is the FShaders_Types_e numbering the compiled materials use.  Every light shader
@@ -14,7 +14,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 namespace Unpasm {

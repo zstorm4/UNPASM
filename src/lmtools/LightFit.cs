@@ -2,7 +2,7 @@
 // LightFit.cs - the lightmap-only lights pasm strips (*onlylm), fitted back from a
 //   compiled world's lightmaps through LightModel's bake.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What a compiled world keeps of its bake: the lightmaps, the engine lights that were also
 // bake lights (FLight flag 0x200 = APE LIGHTMAP_LIGHT), the static placements. What it
@@ -28,9 +28,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
-// 11/13/26 3DS port    Saturated and floor texels kept as bounds (Mode).
-// 12/03/26 3DS port    _Score: the 0.01 start, duplicate lights dropped; the source's ambient as pasm's.
+// 11/13/26 Claude      Created.
+// 11/13/26 Claude      Saturated and floor texels kept as bounds (Mode).
+// 12/03/26 Claude      _Score: the 0.01 start, duplicate lights dropped; the source's ambient as pasm's.
 // 12/11/26 lmtools     The data-file reader (LmRecovery's fields, FromStore, FromFile, DecompileWith, SkyAid, SkySplit) and the
 //                      lights-file parser (LmApply.ParseLights, Orient, _New) moved to core\Recovery.cs, shared with unpasm.
 //////////////////////////////////////////////////////////////////////////////////////

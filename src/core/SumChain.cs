@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // SumChain.cs - a sum put right by every combination of its lists' local changes.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What ComboOrder leaves: a segment's centre or a material's average a step or two off,
 // with thousands of legal orders met and none that has the sum.  Its random combinations
@@ -19,7 +19,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 3DS port    Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

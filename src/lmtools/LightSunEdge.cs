@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // LightSunEdge.cs - a sun's direction from its shadow edges in the retail lightmaps.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The model's own sun fit (LightFitter.FindSun) rests on smooth shading, which the light
 // it leaves out (pasm's indirect light, lamps not yet fitted, the sky) biases: Corrosion's
@@ -34,7 +34,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
+// 11/13/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

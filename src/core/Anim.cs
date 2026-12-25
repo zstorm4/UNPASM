@@ -2,7 +2,7 @@
 // Anim.cs - bone animations: the Max exporter's .mtx, pasm's compiled FAnim_t, and the
 // way from one to the other and back.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Source (.mtx, Plug/max/ape_export SceneExport.cpp, fdata.h): FData_MtxFileHeader_t
 // (nNumBones, nDataType 0), nNumBones FData_MtxFileBone_t (32-char name, nNumFrames,
@@ -31,7 +31,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/11/26 unpasm      One source for unpasm and lmtools: AnimDecompile.Decompile and MtxFile.Read (lmtools' commands) behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 

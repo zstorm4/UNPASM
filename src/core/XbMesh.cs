@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // XbMesh.cs - a compiled Xbox mesh (.ape in the master file), read whole.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The file is an FMesh_t (fmesh.h) with every pointer stored as an offset from the start
 // of the file (0 = none), as Lib/Fang2/dx/fdx8load.cpp fixes them up: segments, bones,
@@ -21,7 +21,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/17/26 unpasm      A collision triangle's leaf, packet and place (the order of the art's triangles: StripOrder.Refine).
 //////////////////////////////////////////////////////////////////////////////////////
 

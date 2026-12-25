@@ -2,7 +2,7 @@
 // LightMapView.cs - a world's lightmapping seen from above, retail's beside a rebuild's:
 //   lmmap.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The two master files pack their lightmaps differently (pasm's layout and lumel size
 // change with the lights), so their pages can't be laid side by side. Instead every
@@ -27,7 +27,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/13/26 3DS port    Created.
+// 11/13/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

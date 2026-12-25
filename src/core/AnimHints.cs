@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // AnimHints.cs - the animations' saved search results (Recovered Data\Animations\*.txt).
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Rev30 rebuilds an animation as a 30 fps source by searching for the frames the exporter left out.  For most
 // animations that takes a second or two; for some it takes minutes, and for some it finds nothing.  A line here

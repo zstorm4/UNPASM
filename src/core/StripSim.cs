@@ -5,7 +5,7 @@
 //
 // Modification History:
 // 12/18/26 unpasm      Created.
-// 12/22/26 3DS port    Experiments kept (Memo): the searches run the same faces in orders a move apart.  What a face's experiments
+// 12/22/26 Claude      Experiments kept (Memo): the searches run the same faces in orders a move apart.  What a face's experiments
 //                      give depends on the faces not yet in strips that hang together with it (over a shared vertex), and on
 //                      the order only through the edges' order around the vertices FindTraversal looks at (and which two
 //                      faces an edge of three has).  So they are kept by that set of faces, with those vertices' edge orders, and

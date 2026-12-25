@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // XbWorld.cs - a compiled Xbox world (.wld in the master file), read whole.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // Lib/Fang2/fdata.h's portal-system layout, as fresload.cpp loads it:
 //   FData_WorldFileHeader_t (44 bytes), the meshes' file offsets and sizes, the meshes (one
@@ -19,7 +19,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

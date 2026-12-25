@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // Program.cs - unpasm: Metal Arms' Xbox master file (.mst) back into pasm's local folder.
 //
-// Author: 3DS port
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // One job: drag a master file onto unpasm.exe (or start it and type the path), say where
 // the output goes, and it writes the source files pasm compiles that master from, laid
@@ -26,7 +26,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/04/26 3DS port    Created.
+// 11/04/26 Claude      Created.
 // 12/01/26 unpasm      The shipping build: one job, the five steps of fresh_unpasm.sh;
 //                      the test commands and the lightmap simulator left out (CUTS.md).
 // 12/10/26 unpasm      --meshes-child: the meshes step's own processes (Meshes.cs).

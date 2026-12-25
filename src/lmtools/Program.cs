@@ -3899,10 +3899,12 @@ namespace Unpasm {
 						Tex.ARGB[0] = nA << 24;
 						nMaskCleared++;
 					}
-					// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour; the alpha is kept)...
-					uint nTexel0;
-					if( !bBump && !Master.IsGameCube && Tex.HasAlpha && Tex.ARGB.Length > 0 && DataFiles.LmTexel().TryGetValue( Entry.Base, out nTexel0 ) ) {
-						uint nNew = (Tex.ARGB[0] & 0xff000000) | nTexel0;
+					// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour, the alpha kept, or in another alpha,
+					// which MaskTexel.cs checks)...
+					MaskTexelRow Row;
+					int nSetAlpha = MaskTexel.Alpha( Entry.Base, aData, Tex, bBump, Master.IsGameCube );
+					if( !bBump && !Master.IsGameCube && Tex.HasAlpha && Tex.ARGB.Length > 0 && DataFiles.LmTexel().TryGetValue( Entry.Base, out Row ) && (Row.HasColor || nSetAlpha >= 0) ) {
+						uint nNew = (nSetAlpha >= 0 ? (uint)nSetAlpha << 24 : Tex.ARGB[0] & 0xff000000) | (Row.HasColor ? Row.Color : Tex.ARGB[0] & 0xffffff);
 						TexelLines.Add( string.Format( "set       {0,-16} A R G B {1} -> {2}: lmtexel.csv", Entry.Base, _Argb( Tex.ARGB[0] ), _Argb( nNew ) ) );
 						Tex.ARGB[0] = nNew;
 					}

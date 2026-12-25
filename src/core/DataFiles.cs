@@ -17,6 +17,7 @@
 // 12/11/26 Claude      One copy for unpasm and lmtools: lmtools' paths (LMTOOLS) as the development tool's; Blender's layout.
 // 12/17/26 Claude      Animations: the folder of the animations' saved search results.
 // 12/22/26 Claude      Meshes: the folder of the object meshes' solved orders (lmtools: meshes --orders <folder>).
+// 12/25/26 Claude      lmtexel.csv: an optional alpha column (MaskTexelRow, MaskTexel.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -25,6 +26,8 @@ using System.IO;
 using System.Linq;
 
 namespace Unpasm {
+	// One texture of lmtexel.csv: the colour and the alpha its top-left texel goes out with, each where given...
+	class MaskTexelRow { public bool HasColor; public uint Color; public int Alpha = -1; }
 
 	static class DataFiles {
 		public const string FOLDER = "Recovered Data";
@@ -103,26 +106,52 @@ namespace Unpasm {
 			return L;
 		}
 
-		// Tables\lmtexel.csv: "<texture>,<r>,<g>,<b>" rows, 0-255. The textures step writes that
-		// colour into the mask's top-left texel, its alpha kept: the one texel pasm's lightmapper reads, whose colour a ray
-		// through the mask is multiplied by (with 1 - alpha and the material's tint). For masks where retail's lightmaps show
-		// another colour than the master's texel gives (11/20: Station 1's pit glass tess_glas03, 128/128/128 at alpha 236
-		// lets 3.7% through, retail's pools under it fit 7.5%, white)...
-		public static Dictionary<string, uint> LmTexel() {
-			Dictionary<string, uint> D = new Dictionary<string, uint>( StringComparer.OrdinalIgnoreCase );
+		// Tables\lmtexel.csv: "<texture>,<r>,<g>,<b>" or "<texture>,<r>,<g>,<b>,<alpha>" rows, 0-255; "<texture>,,,,<alpha>" for
+		// the alpha alone. The textures step writes them into the mask's top-left texel: the one texel pasm's lightmapper reads,
+		// whose colour a ray through the mask is multiplied by (with 1 - alpha and the material's tint). For masks where retail's
+		// lightmaps show another colour than the master's texel gives (11/20: Station 1's pit glass tess_glas03, 128/128/128 at
+		// alpha 236 lets 3.7% through, retail's pools under it fit 7.5%, white), or another alpha within the master's DXT3 step
+		// (12/25: Hangar's tesh_wind02; MaskTexel.cs checks it).
+		// (an unpasm before 12/25 takes rows of four columns only and passes over the others: a texture with both should have two
+		// rows, its colour's and its alpha's, so that the older one still gets the colour)...
+		public static Dictionary<string, MaskTexelRow> LmTexel() {
+			Dictionary<string, MaskTexelRow> D = new Dictionary<string, MaskTexelRow>( StringComparer.OrdinalIgnoreCase );
 			string sFile = _Table( "lmtexel.csv", "UNPASM_LMTEXEL" );
 			if( !File.Exists( sFile ) ) {
 				return D;
 			}
 			foreach( string sLine in File.ReadAllLines( sFile ) ) {
 				string[] a = sLine.Split( ',' ).Select( s => s.Trim() ).ToArray();
-				uint r, g, b;
-				if( a.Length == 4 && !a[0].StartsWith( "#" ) && uint.TryParse( a[1], out r ) && uint.TryParse( a[2], out g ) && uint.TryParse( a[3], out b ) && r < 256 && g < 256 && b < 256 ) {
-					D[a[0]] = (r << 16) | (g << 8) | b;
+				if( (a.Length != 4 && a.Length != 5) || a[0].StartsWith( "#" ) ) {
+					continue;
+				}
+				uint r = 0, g = 0, b = 0, nAlpha = 0;
+				bool bColor = uint.TryParse( a[1], out r ) && uint.TryParse( a[2], out g ) && uint.TryParse( a[3], out b ) && r < 256 && g < 256 && b < 256;
+				bool bAlpha = a.Length == 5 && uint.TryParse( a[4], out nAlpha ) && nAlpha < 256;
+				if( a.Length == 5 && ((!bAlpha && a[4] != "") || (!bColor && (a[1] != "" || a[2] != "" || a[3] != ""))) ) {
+					if( s_BadRows.Add( sLine ) ) {
+						Console.Error.WriteLine( "unpasm: lmtexel.csv: row not read: {0}", sLine );
+					}
+					continue;
+				}
+				if( !bColor && !bAlpha ) {
+					continue;
+				}
+				MaskTexelRow Row;
+				if( !D.TryGetValue( a[0], out Row ) ) {
+					D[a[0]] = Row = new MaskTexelRow();
+				}
+				if( bColor ) {
+					Row.HasColor = true;
+					Row.Color = (r << 16) | (g << 8) | b;
+				}
+				if( bAlpha ) {
+					Row.Alpha = (int)nAlpha;
 				}
 			}
 			return D;
 		}
+		static readonly HashSet<string> s_BadRows = new HashSet<string>();		// (said once each)
 
 		// Tables\standins.csv: "<placed mesh>,<mesh the game draws>" lines for placed meshes the master lacks and whose swap
 		// is in the game's code, not their game data (vehiclerat.cpp draws every RAT outside the Rat Race and Wasteland Chase

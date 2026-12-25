@@ -9,6 +9,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (textures).
+// 12/25/26 Claude      lmtexel.csv's alpha for a mask's top-left texel (MaskTexel.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -135,19 +136,20 @@ namespace Unpasm {
 						nFailed++;
 						continue;
 					}
-					// (the mask rules, _MaskRules: a clear corner written with no colour, lmtexel.csv's colours)
+					// (the mask rules, _MaskRules: a clear corner written with no colour, lmtexel.csv's colours and alphas)
 					bool bMask = !bBump && MaskTex.Contains( Entry.Base );
 					if( Tex.ARGB.Length > 0 ) {
 						if( sArtRoot == null ) {
 							nMasterTexel = Tex.ARGB[0];
 						}
 						uint nArtTexel = Tex.ARGB[0];
-						Tex.ARGB[0] = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, Tex.ARGB[0], TexelLines, Master.IsGameCube, ref nMaskCleared );
+						int nSetAlpha = MaskTexel.Alpha( Entry.Base, aData, Tex, bBump, Master.IsGameCube );
+						Tex.ARGB[0] = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, Tex.ARGB[0], nSetAlpha, TexelLines, Master.IsGameCube, ref nMaskCleared );
 						// What the art changed for pasm's lightmapper: the texel this run writes against the one the master alone
 						// gives, by how much light each lets through a mask (_TexelPass)...
 						if( sArtRoot != null && !Master.IsLightMap( Entry.Base ) ) {
 							int nNone = 0;
-							uint nMasterOnly = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, nMasterTexel, null, Master.IsGameCube, ref nNone );
+							uint nMasterOnly = _MaskRules( Entry.Base, bBump, bMask, Tex.HasAlpha, nMasterTexel, nSetAlpha, null, Master.IsGameCube, ref nNone );
 							if( Tex.HasAlpha && nMasterOnly != Tex.ARGB[0] && Enumerable.Range( 0, 3 ).Any( c => Math.Abs( _TexelPass( nMasterOnly, c * 8 ) - _TexelPass( Tex.ARGB[0], c * 8 ) ) > 0.002 ) ) {
 								// (a mask of a compiled material: a warning; any other texture with alpha: a note, in the file only)
 								double fChange = Enumerable.Range( 0, 3 ).Max( c => Math.Abs( _TexelPass( nMasterOnly, c * 8 ) - _TexelPass( Tex.ARGB[0], c * 8 ) ) );
@@ -301,7 +303,7 @@ namespace Unpasm {
 
 		// The top-left texel a texture goes out with, by the two rules for what pasm's lightmapper reads there (Lines: the
 		// _texel0.txt lines, or null to only work the texel out)...
-		static uint _MaskRules( string sName, bool bBump, bool bMask, bool bHasAlpha, uint nTexel, List<string> Lines, bool bGameCube, ref int nCleared ) {
+		static uint _MaskRules( string sName, bool bBump, bool bMask, bool bHasAlpha, uint nTexel, int nSetAlpha, List<string> Lines, bool bGameCube, ref int nCleared ) {
 			// A mask's fully clear top-left texel goes out with no colour.  pasm's ray keeps 1 - alpha and then multiplies
 			// by the texel's colour whenever it has any (Radiosity.cpp ~3288), so a clear but coloured corner darkens the
 			// light: City 1 and 2's smoke (1/0/1) went black, Station 2's rail glow cards (165/162/165) cast shadows,
@@ -316,11 +318,12 @@ namespace Unpasm {
 				nTexel = nA << 24;
 				nCleared++;
 			}
-			// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour; the alpha is kept.  Read off the Xbox's lightmaps:
-			// not for a GameCube master, which has no recovery data)...
-			uint nTexel0;
-			if( !bBump && bHasAlpha && !bGameCube && DataFiles.LmTexel().TryGetValue( sName, out nTexel0 ) ) {
-				uint nNew = (nTexel & 0xff000000) | nTexel0;
+			// (lmtexel.csv: a mask whose top-left texel retail's bake read in another colour, the alpha kept, or in another alpha
+			// (nSetAlpha, checked by MaskTexel.cs; -1: none).  Read off the Xbox's lightmaps: not for a GameCube master, which has no
+			// recovery data)...
+			MaskTexelRow Row;
+			if( !bBump && bHasAlpha && !bGameCube && DataFiles.LmTexel().TryGetValue( sName, out Row ) && (Row.HasColor || nSetAlpha >= 0) ) {
+				uint nNew = (nSetAlpha >= 0 ? (uint)nSetAlpha << 24 : nTexel & 0xff000000) | (Row.HasColor ? Row.Color : nTexel & 0xffffff);
 				if( Lines != null ) Lines.Add( string.Format( "set       {0,-16} A R G B {1} -> {2}: lmtexel.csv", sName, _Argb( nTexel ), _Argb( nNew ) ) );
 				nTexel = nNew;
 			}

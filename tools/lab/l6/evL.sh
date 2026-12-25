@@ -1,0 +1,1 @@
+cd /d/unpasm-source/Output/meshwork/L6; export KEPT=sky/dyn.txt L6CULL=0.002 UMASK=w/mask.txt; for v in "$@"; do UQ=0.01 UV=4 L6GN='^mw1:x' UMIN=0.00001 L6OUT=w/zz.txt L6RES=w/x_$v.csv bash l6utL.sh ux w/$v.txt w/ev_$v.log; echo "$v $(grep 'ux start' w/ev_$v.log)"; done

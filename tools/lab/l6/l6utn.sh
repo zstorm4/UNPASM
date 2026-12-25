@@ -1,0 +1,2 @@
+# l6.sh <mode> <lamp data file> <log> : sim6 (env L6*); the kept baked lamps (dynLamp02) are in the data file when wanted
+cd /d/unpasm-source/Output/meshwork/L6; JOBJ=sim2/ov.csv L6MODE=$1 cs/sim6u.exe sim2/walk.csv sim2/w.lmv ${KEPT:-none.txt} ${AID:-src_sky.aid} sim2/Hemisphere.h zz -1e5 -1e5 -1e5 1e5 1e5 1e5 -lights $2 -amb 20,20,20 -free none -iters 0 -objtris sim2/objx_nosigns.csv -masks sim2/mg.csv -ovtx sim2/vdx.csv > $3 2>&1

@@ -1,0 +1,3 @@
+// vcmp <scene> <lights> <aid> <ret> <csv of that list's real bake>: the model's colours beside the ones pasm wrote, where they differ
+#include "vert.h"
+int main( int a, char **v ) { Model M; M.Load( v[1], v[2], v[3], v[4] ); Verts Q; Q.Load( M, v[5] ); int n = 0; for( size_t i = 0; i < Q.V.size(); i++ ) { auto &q = Q.V[i]; Rgb c = Verts::At( M, M.L, q.x ); int z[3]; Verts::Out( M, c, z ); if( !memcmp( z, q.ret, 12 ) ) continue; n++; printf( "%zu at %.3f %.3f %.3f n %.4f %.4f %.4f model %.3f %.3f %.3f pasm %d %d %d, %zu corners\n", i, q.x.pos.x, q.x.pos.y, q.x.pos.z, -q.x.nrm.x, -q.x.nrm.y, -q.x.nrm.z, c.r * 255, c.g * 255, c.b * 255, q.ret[0], q.ret[1], q.ret[2], q.alt.size() ); } printf( "%zu, %d differ\n", Q.V.size(), n ); }

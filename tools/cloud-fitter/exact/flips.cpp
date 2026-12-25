@@ -1,0 +1,5 @@
+// flips <scene> <lights A> <aid> <ret> <lights B>: lamp and vertex pairs whose shadow differs between the two lists
+#include "vert.h"
+int main( int a, char **v ) { Model M; M.Load( v[1], v[2], v[3], v[4] ); Scene &S = M.S; Verts VV; VV.Load( M, "vr.csv" ); { Verts Q; Q.Load( M, "or.csv" ); VV.V.insert( VV.V.end(), Q.V.begin(), Q.V.end() ); } auto &V = VV.V; vector<Light> B = ReadLights( v[5] );
+	vector<vector<int>> F( V.size() ); ParFor( V.size(), 16, [&]( int i ) { for( size_t l = 0; l < B.size(); l++ ) { if( B[l].type != 1 || !memcmp( &B[l].pos, &M.L[l].pos, 12 ) ) continue; f32 p = Direct( S, M.L[l], V[i].x ), q = Direct( S, B[l], V[i].x ); if( (p > 0) != (q > 0) && std::max( p * M.L[l].vcol[0], q * B[l].vcol[0] ) * 242 > .05 ) F[i].push_back( p > 0 ? (int)l + 1 : -(int)l - 1 ); } } );
+	for( size_t i = 0; i < V.size(); i++ ) for( int l : F[i] ) printf( "%s %zu %c %.2f %.2f %.2f ret %d %d %d\n", B[abs( l ) - 1].name.c_str(), i, l > 0 ? '-' : '+', V[i].x.pos.x, V[i].x.pos.y, V[i].x.pos.z, V[i].ret[0], V[i].ret[1], V[i].ret[2] ); }

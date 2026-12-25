@@ -14,6 +14,20 @@ Tools (`../scene.bin <lights> ../base/<world>.aid ../ret` first, `cnt` has its o
 - `sens` and `anneal`'s `PULL` - for a texel that sits on a rounding edge.
 - `join.py`, `brk.py`, `dtx`, `vres` - merge lists, see what a move breaks, compare two lists, vertex colours.
 
-What made the model exact: the ray distance worked out in double, pasm's own box tree (some rays slip along edges), the raster's edge position kept in double (found by the first cloud fitter on we05).
+## The baked colours (vertex-lit faces and placed objects)
+
+Pages can be byte-equal while these are still a step off, because the page compression hides small light errors. Finish a world on both. They are also the better measure: they aren't compressed, so each one pins the lamps to a few thousandths.
+
+`vr.csv` (vertex-lit) and `or.csv` (placed objects) in the solver's folder hold a line a vertex: texture (objects: `mesh#number`), place, normal, retail's bytes, one of our own bakes' bytes. They come from `lmtools lmverts` and `lmobj` on both masters. `BAKED=<lights of that bake>` lets the tools leave out vertices the model can't reproduce, `ALLV=1` keeps the lamp fixtures. `cmpc.py` counts a real bake against retail, `vcmp` the model against a real bake.
+
+1. Lamps first: right kind (campaign radius, colour, strength), right set. `vgn` solves places, strengths or colours by least squares, `vgs` moves rigid sets.
+2. Then `lpp.sh`. It writes every colour as a range (retail's byte), finds the smallest set of lamp moves that meets them all by linear programming, checks the pages, adds what broke as limits (a texel that must not move past a value, a shadow edge a lamp must not cross) and solves again. It usually settles in 3 to 6 rounds. Example: `ALLV=1 BAKED=../h57.lights PW=2 VW=1 TAG=a ./lpp.sh in.lights out.lights .1 .002 9 in.lights lr dtqrw`. It needs numpy and scipy.
+   - Start from a list whose page blocks are all right. Run one group of lamps at a time, then again from its own result (moves over about .1 aren't quite linear).
+   - `alts.py` and `greedy.py` show which shadow edges cost the most when it stalls.
+3. `vlist` lists the colours still wrong, `vwho` and `twho` the lamps at a vertex or texel and how small a move flips them.
+
+If the last few colours clash however the lamps move, distrust the model first: on we08 the clash came from the vertices' own bounce (below).
+
+What made the model exact: the ray distance worked out in double, pasm's own box tree (some rays slip along edges), the raster's edge position kept in double (found by the first cloud fitter on we05). For colours: the vertices have a bounce of their own. The brightest vertex-lit corner (often a lamp's own cover plate) shines once on the corners that see it from behind.
 
 What made we08 exact: the campaign level's own lamps with every number copied (radius 39.9999924 isn't 40), then hand-placed lamps solved from shadow edges.

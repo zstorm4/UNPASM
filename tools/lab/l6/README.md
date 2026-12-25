@@ -10,4 +10,6 @@ Prepare the inputs with `prep.sh` and `pc.py`, build with `cs/mk.sh`, then run `
   grow, blur, floor and the modes; `gn.inc` the joint least squares; `ux.inc` the search through the encoder; `twr.cs` an object's lightmap corners.
 - `mk.sh` joins them into one file and builds two programs: x64, and x86 for the encoder. It also needs `dxt.cs` (`..\l1\cs\dxt.cs`), `IntelSse.cs`
   (`src\core`), `nvDXTlib.lib` and `Hemisphere.h` (pasm's, not here).
-- L6 was still changing `ux.inc` and `l6.inc` when this copy was taken (12/25). Paths are we06's.
+- `ux.inc` and `l6.inc` are the versions of we06's hand-in 3 (12/25); L6's work on we06 went on after it. Paths are we06's.
+- `*tn.sh`: the same runs with the signs left out of the bake; `*tL.sh`, `evL.sh`: with the corrected triangle order. `own.py`: texels whose owner changes with
+  the triangle order; `skyray.py`: what blocks each sky direction (reads `Hemisphere.h`).

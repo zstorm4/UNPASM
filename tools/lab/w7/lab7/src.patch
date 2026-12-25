@@ -1,0 +1,95 @@
+Additions to lmtools' source that the fitter in lab7 needs (Author: Claude, agent W7). lab7/b.sh puts them on a copy of src; src itself stays as it is.
+StripSim: three fields and a reader. JointOrder: a volume's charts written out (W7_DUMP). WalkJoinD: -show with doubled triangles, the averages (W7_SUMS), told links (EXTRA).
+
+diff -ru a/src/core/StripSim.cs b/src/core/StripSim.cs
+--- a/src/core/StripSim.cs
++++ b/src/core/StripSim.cs
+@@ -49,6 +49,7 @@
+ 
+ 	// One experiment, by the faces' ids (whatever order they are in)...
+ 	class SExp {
++		public int Shape; public int[] Seq, Need;
+ 		public float Val;				// (faces a strip)
+ 		public ushort[] F;				// (its strips' faces in turn; 0xffff: a degenerate, its corners in Deg)
+ 		public int[] Deg, End;			// (End: each strip's end in F)
+@@ -560,6 +561,7 @@
+ 		int _nLastStart;
+ 		int m_nWonFace;
+ 		public int RoundWonAt { get { return m_nWonFace; } }
++		public object CompOf( int nFace ) { return _Comp[_Id[nFace]]; }
+ 		public void CommitAt( int nFace, SExp x ) { _Commit( x, _Comp[_Id[nFace]] ); }
+ 
+ 		// (a round in two halves, for StripInvert's _Anneal: the reset faces, then the face whose best experiment is committed, whatever
+diff -ru a/src/lmtools/JointOrder.cs b/src/lmtools/JointOrder.cs
+--- a/src/lmtools/JointOrder.cs
++++ b/src/lmtools/JointOrder.cs
+@@ -98,6 +98,18 @@
+ 			Page m_Now; bool[] m_Seen; public void Start() { m_Now = Begin.Copy(); m_Seen = new bool[C.Count]; }
+ 			public bool May( int nItem ) { List<int> L; if( !Of.TryGetValue( nItem, out L ) ) return true; HashSet<int> rq; foreach( int t in L ) if( At[t][1] == 0 && !m_Seen[ChartOf[t]] && (Bad.Contains( t ) || (Req.TryGetValue( t, out rq ) && rq.Any( z => !m_Seen[z] )) || !_Low( m_Now, C[ChartOf[t]] ) || !m_Now.Fits( C[ChartOf[t]] )) ) return false; return true; }
+ 			public void Do( int nItem ) { List<int> L; if( Of.TryGetValue( nItem, out L ) ) foreach( int t in L ) if( At[t][1] == 0 && !m_Seen[ChartOf[t]] ) { m_Seen[ChartOf[t]] = true; m_Now.Lay( C[ChartOf[t]] ); } }
++			// (W7: the volume whole, for the lab: pages, retail's charts, every triangle about it with item, side, normal, corners, and the pairs that share an edge)
++			internal Dictionary<int, int[]> ItemAll = new Dictionary<int, int[]>(); internal Dictionary<int, int> KindAll = new Dictionary<int, int>();
++			public void DumpFull( string sFile ) {
++				if( m_Pairs == null ) _Pair(); var Cs = OfAll.Values.Distinct().ToList(); var Ci = Cs.Select( ( c, k ) => new { c, k } ).ToDictionary( q => q.c, q => q.k ); var Rk = No.Select( ( i, k ) => new { i, k } ).ToDictionary( q => q.i, q => q.k );
++				using( var T = new StreamWriter( sFile, true ) ) { T.WriteLine( "vol\t" + Vol + "\t" + PgW + "\t" + PgH + "\t" + ((float)Lumel).ToString( "R" ) + "\t" + No.Count + "\t" + Cs.Count ); foreach( RChart c in Cs ) T.WriteLine( "c\t" + c.U + "\t" + c.V + "\t" + c.W + "\t" + c.H + "\t" + c.Tris.Count );
++					foreach( int i in No ) { int[] q; if( !ItemAll.TryGetValue( i, out q ) ) q = new[] { -1, 0 }; RChart r; int nC = OfAll.TryGetValue( i, out r ) ? Ci[r] : -1; LightPack.Tri t = All[i]; T.WriteLine( "t\t" + t.Vol + "\t" + (t.Unlit ? 1 : 0) + "\t" + q[0] + "\t" + q[1] + "\t" + nC + "\t" + string.Join( " ", t.N.Select( z => z.ToString( "R" ) ) ) + "\t" + string.Join( " ", t.P.Select( z => z.ToString( "R" ) ) ) + "\t" + string.Join( " ", m_Pairs[i].Select( z => Rk[z[0]] + "," + z[1] + "," + z[2] ) ) + "\t" + (KindAll.ContainsKey( i ) ? KindAll[i] : -1) ); } }
++			}
++			// (W7: for the lab's own search)
++			public IEnumerable<string> Dump() {
++				yield return "cv\t" + Vol + "\t" + Begin.W + "\t" + Begin.H + "\t" + string.Join( " ", Begin.Top ); yield return "cc\t" + string.Join( " ", C.Select( c => c.U + "," + c.V + "," + c.W + "," + c.H ) );
++				yield return "ct\t" + string.Join( " ", Of.SelectMany( q => q.Value.Select( t => q.Key + ":" + ChartOf[t] + ":" + At[t][1] + ":" + (Bad.Contains( t ) ? 1 : 0) ) ) ); yield return "cl\t" + string.Join( " ", Links.Select( z => z[0] + "-" + z[1] ) );
++			}
+ 			// (the charts begun in this order of the items: how many do not fit where retail has them, or begin with a triangle that cannot)
+ 			public int Cost( List<int> O, List<int> OffAt = null ) {
+ 				Page g = Begin.Copy(); int n = 0; var Seen = new bool[C.Count];
+@@ -179,6 +191,7 @@
+ 				}
+ 				// (all of them laid once: none may be left)
+ 				{ Page g = Pg.Copy(); var Left = Ours.ToList(); for( bool bAny = true; bAny; ) { bAny = false; for( int k = 0; k < Left.Count; k++ ) if( _Low( g, Left[k] ) && g.Fits( Left[k] ) ) { g.Lay( Left[k] ); Left.RemoveAt( k-- ); bAny = true; } } V.Stuck += Left.Count; if( Left.Count > 0 ) V.Links.Clear(); }
++				if( Environment.GetEnvironmentVariable( "W7_DUMP" ) != null ) { foreach( int i in V.No ) { int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; if( q[0] == nKind ) V.ItemAll[i] = new[] { q[1], x.T[i].Back || q[2] == 1 ? 1 : 0 }; V.KindAll[i] = q[0]; } V.DumpFull( Environment.GetEnvironmentVariable( "W7_DUMP" ) ); }
+ 				Out.Add( V );
+ 			}
+ 			return Out;
+diff -ru a/src/lmtools/WalkJoinD.cs b/src/lmtools/WalkJoinD.cs
+--- a/src/lmtools/WalkJoinD.cs
++++ b/src/lmtools/WalkJoinD.cs
+@@ -194,16 +194,23 @@
+ 				if( Opt( "-show" ) != null ) using( var T = new StreamWriter( Opt( "-show" ) ) ) foreach( One o in Real ) {
+ 					// (each list: its items in the order now, then the compiled strips and leftover list and those this order gives, by item)
+ 					var ItemOf = new Dictionary<ulong, int>(); foreach( var kv in o.Of ) foreach( int[] t in kv.Value ) ItemOf[_K( t )] = kv.Key;
+-					Func<int[], IEnumerable<int>> Strip = a => Enumerable.Range( 0, a.Length - 2 ).Select( k => k % 2 == 0 ? new[] { a[k], a[k + 1], a[k + 2] } : new[] { a[k + 1], a[k], a[k + 2] } ).Select( t => { int x; return ItemOf.TryGetValue( _K( t ), out x ) ? x : -1; } );
++					Func<int[], int> IoF = t9 => { int x9; return ItemOf.TryGetValue( _K( t9 ), out x9 ) ? x9 : -1; }; Func<int[], IEnumerable<int>> Strip = a => Enumerable.Range( 0, a.Length - 2 ).Select( k => k % 2 == 0 ? new[] { a[k], a[k + 1], a[k + 2] } : new[] { a[k + 1], a[k], a[k + 2] } ).Select( t => { int x; return ItemOf.TryGetValue( _K( t ), out x ) ? x : -1; } );
+ 					List<int[]> P = Cur.Where( o.Of.ContainsKey ).SelectMany( x => o.Of[x] ).ToList();
++					var ItP = Cur.Where( o.Of.ContainsKey ).SelectMany( x => o.Of[x].Select( t => x ) ).ToList();
+ 					T.WriteLine( "L\t{0}\t{1}\t{2}", KindOrder.KeyOf( o.L ), o.L.Want.Count, o.Cost ); 
+-					if( Environment.GetEnvironmentVariable( "W3_IDX" ) != null ) { T.WriteLine( "ix\tlo " + o.nLo + " vb " + o.L.C.VB + " tops " + string.Join( " ", o.L.Mesh.Materials.SelectMany( m => m.Clusters ).Where( c => c.VB == o.L.C.VB ).Select( c => o.L.Mesh.Triangles( c ).Min( t => t.Min() ) + "-" + o.L.Mesh.Triangles( c ).Max( t => t.Max() ) + (c == o.L.C ? "*" : "") ) ) ); T.WriteLine( "ix\t" + string.Join( " ", P.Select( t => ItemOf[_K( t )] + ":" + string.Join( ",", t ) ) ) );
+-						T.WriteLine( "wx\t" + string.Join( " ", o.L.Want.Select( t => ItemOf[_K( t )] + ":" + string.Join( ",", t ) ) ) );
+-						T.WriteLine( "pk\t" + string.Join( " | ", KindOrder.PacketsOf( o.L, P ).Select( q => string.Join( " ", q.Select( z => ItemOf[_K( P[z] )] ) ) ) ) ); }
+-					T.WriteLine( "in\t" + string.Join( " ", P.Select( t => ItemOf[_K( t )] ) ) );
+-					foreach( int[] a in o.T ) T.WriteLine( "rs\t" + string.Join( " ", Strip( a ) ) ); T.WriteLine( "rl\t" + string.Join( " ", o.L.Want.Take( o.nList ).Select( t => ItemOf[_K( t )] ) ) );
+-					if( P.Count >= 12 && o.Run.Do( P, false ) ) { foreach( int[] a in o.Run.Sim.OutStrips ) T.WriteLine( "os\t" + string.Join( " ", Strip( a ) ) ); T.WriteLine( "ol\t" + string.Join( " ", o.Run.Sim.OutList.Select( i => ItemOf[_K( P[i] )] ) ) ); }
++					if( Environment.GetEnvironmentVariable( "W3_IDX" ) != null ) { T.WriteLine( "ix\tlo " + o.nLo + " vb " + o.L.C.VB + " tops " + string.Join( " ", o.L.Mesh.Materials.SelectMany( m => m.Clusters ).Where( c => c.VB == o.L.C.VB ).Select( c => o.L.Mesh.Triangles( c ).Min( t => t.Min() ) + "-" + o.L.Mesh.Triangles( c ).Max( t => t.Max() ) + (c == o.L.C ? "*" : "") ) ) ); T.WriteLine( "ix\t" + string.Join( " ", P.Select( ( t, z9 ) => ItP[z9] + ":" + string.Join( ",", t ) ) ) );
++						T.WriteLine( "wx\t" + string.Join( " ", o.L.Want.Select( t => IoF( t ) + ":" + string.Join( ",", t ) ) ) );
++						T.WriteLine( "pk\t" + string.Join( " | ", KindOrder.PacketsOf( o.L, P ).Select( q => string.Join( " ", q.Select( z => ItP[z] ) ) ) ) ); }
++					foreach( int[] a9 in o.T ) T.WriteLine( "si\t" + string.Join( " ", a9 ) ); T.WriteLine( "in\t" + string.Join( " ", P.Select( t => IoF( t ) ) ) );
++					foreach( int[] a in o.T ) T.WriteLine( "rs\t" + string.Join( " ", Strip( a ) ) ); T.WriteLine( "rl\t" + string.Join( " ", o.L.Want.Take( o.nList ).Select( t => IoF( t ) ) ) );
++					if( P.Count >= 12 && o.Run.Do( P, false ) ) { foreach( int[] a in o.Run.Sim.OutStrips ) T.WriteLine( "os\t" + string.Join( " ", Strip( a ) ) ); T.WriteLine( "ol\t" + string.Join( " ", o.Run.Sim.OutList.Select( i => IoF( P[i] ) ) ) ); }
+ 				}
++				if( Environment.GetEnvironmentVariable( "W7_SUMS" ) != null ) using( var T = new StreamWriter( Environment.GetEnvironmentVariable( "W7_SUMS" ) ) ) foreach( var g in Real.GroupBy( o => o.L.M ).Where( g => g.First().L.Mesh.Materials[g.Key.Compiled].Clusters.Count == g.Count() ) ) {
++					// (W7: the materials' averages for the lab: the wanted one, then each list's triangles with their corners)
++					XbMaterial Xm = g.First().L.Mesh.Materials[g.Key.Compiled]; Vec3 vW = Xm.AveragePos; T.WriteLine( "goal\t" + g.Key.Vol + "." + g.Key.Compiled + "\t" + vW.X.ToString( "R" ) + "\t" + vW.Y.ToString( "R" ) + "\t" + vW.Z.ToString( "R" ) ); int nL = 0;
++					foreach( var o in g.OrderBy( o => Xm.Clusters.IndexOf( o.L.C ) ) ) { foreach( var kv in o.Of ) T.WriteLine( "f\t" + nL + "\t" + kv.Key + "\t" + string.Join( " ", kv.Value.SelectMany( t => t ).Select( z => o.L.Mesh.GetVertex( o.L.C.VB, z ).Pos ).Select( q => q.X.ToString( "R" ) + " " + q.Y.ToString( "R" ) + " " + q.Z.ToString( "R" ) ) ) ); nL++; }
++				}
++				if( Opt( "-show" ) != null ) File.AppendAllLines( Opt( "-show" ), Lists.Where( o => o.Ch != null ).SelectMany( o => o.Ch.Dump() ) );
+ 				int nWalk = int.Parse( Opt( "-sums" ) ?? "0" ); if( Free.Count == 0 || (nCur == 0 && nWalk == 0 && !Turn.Values.Any( r => r > 0 ) && !asArgs.Contains( "-diag" ) && Opt( "-mend" ) == null && Opt( "-closure" ) == null && TwoLinks.Count == 0 && Opt( "-exact" ) == null) ) return 0;
+ 				// (-put <file>: "#! listorder" lines, lists solved each alone, for those wrong here: their items take the places they have now in the line's order)
+ 				if( Opt( "-put" ) != null ) {
+@@ -225,7 +232,7 @@
+ 					var LinkWhy = new Dictionary<long, string>();
+ 					After = Slots.ToDictionary( x => x, x => new HashSet<int>() ); int nHard = 0; var Why = new Dictionary<Tuple<int, int>, string>(); Action<int, int, string> Link = ( a, b, sWhy ) => { LinkWhy[((long)a << 32) | (uint)b] = sWhy; if( a != b && After[a].Add( b ) ) { nHard++; Why[Tuple.Create( a, b )] = sWhy; } };
+ 					var AtCur = new Dictionary<int, int>(); for( int k = 0; k < Cur.Count; k++ ) AtCur[Cur[k]] = k;
+-					foreach( int[] z in TwoLinks ) Link( z[0], z[1], "two" );
++					foreach( int[] z in TwoLinks ) Link( z[0], z[1], "two" ); if( Environment.GetEnvironmentVariable( "EXTRA" ) != null ) foreach( string t in Environment.GetEnvironmentVariable( "EXTRA" ).Split( (char)44 ) ) Link( int.Parse( t.Split( (char)45 )[0] ), int.Parse( t.Split( (char)45 )[1] ), "told" );
+ 					if( !asArgs.Contains( "-exsum" ) ) foreach( One o in Lists.Where( z => z.Ch != null ) ) foreach( int[] z in o.Ch.Links ) Link( z[0], z[1], o.Name );
+ 					foreach( One o in Real ) {
+ 						var Faces = o.Of.SelectMany( x => x.Value.Select( t => new { Item = x.Key, T = t } ) ).ToList();

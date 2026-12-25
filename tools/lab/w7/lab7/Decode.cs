@@ -44,7 +44,7 @@ namespace Unpasm {
 	}
 	static partial class Lab {
 		static int Main( string[] a ) {
-			if( a[0] == "walkjoin" || a[0] == "wldkeys" || a[0] == "walklists" || a[0] == "clipattr" ) return Program.MainOld( a );
+			if( a[0] == "walkjoin" || a[0] == "walkjoind" || a[0] == "wldkeys" || a[0] == "walklists" || a[0] == "clipattr" ) return Program.MainOld( a );
 			if( a[0] == "nbfix" ) { XNb.Fix( a[1], a[2], a[3] ); return 0; }
 			if( a[0] == "nbchk" ) { XNb.Run( a[1], int.Parse( a[2] ), a[3] ); return 0; }
 			var Ls = Load( a[1] );

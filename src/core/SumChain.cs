@@ -333,7 +333,30 @@ namespace Unpasm {
 		// Every state of A gone on with by those triangles, into Q (bHold: the other sum too, else it is left at none)...
 		static unsafe void _GoOn( _Place A, _Place Q, float[] afC, bool bHold, int nVar, bool bStand ) {
 			int nC = afC.Length;
-			fixed( float* pC = afC ) for( int i = 0; i < A.Count; i++ ) {
+			fixed( float* pC = afC ) {
+			int nFour = 0;
+			// (four states side by side: each one's additions wait for one another, four ones' do not)
+			for( ; nFour + 4 <= A.Count; nFour += 4 ) {
+				_S6 s0 = A.S[nFour], s1 = A.S[nFour + 1], s2 = A.S[nFour + 2], s3 = A.S[nFour + 3];
+				float x0 = s0.X, y0 = s0.Y, z0 = s0.Z, x1 = s1.X, y1 = s1.Y, z1 = s1.Z, x2 = s2.X, y2 = s2.Y, z2 = s2.Z, x3 = s3.X, y3 = s3.Y, z3 = s3.Z;
+				for( float* p = pC, pE = pC + nC; p < pE; p += 6 ) {
+					float a = p[0], b = p[1], c = p[2];
+					x0 = (float)(x0 + a); y0 = (float)(y0 + b); z0 = (float)(z0 + c); x1 = (float)(x1 + a); y1 = (float)(y1 + b); z1 = (float)(z1 + c);
+					x2 = (float)(x2 + a); y2 = (float)(y2 + b); z2 = (float)(z2 + c); x3 = (float)(x3 + a); y3 = (float)(y3 + b); z3 = (float)(z3 + c);
+				}
+				s0.X = x0; s0.Y = y0; s0.Z = z0; s1.X = x1; s1.Y = y1; s1.Z = z1; s2.X = x2; s2.Y = y2; s2.Z = z2; s3.X = x3; s3.Y = y3; s3.Z = z3;
+				if( bHold ) {
+					x0 = s0.A; y0 = s0.B; z0 = s0.C; x1 = s1.A; y1 = s1.B; z1 = s1.C; x2 = s2.A; y2 = s2.B; z2 = s2.C; x3 = s3.A; y3 = s3.B; z3 = s3.C;
+					for( float* p = pC, pE = pC + nC; p < pE; p += 6 ) {
+						float a = p[3], b = p[4], c = p[5];
+						x0 = (float)(x0 + a); y0 = (float)(y0 + b); z0 = (float)(z0 + c); x1 = (float)(x1 + a); y1 = (float)(y1 + b); z1 = (float)(z1 + c);
+						x2 = (float)(x2 + a); y2 = (float)(y2 + b); z2 = (float)(z2 + c); x3 = (float)(x3 + a); y3 = (float)(y3 + b); z3 = (float)(z3 + c);
+					}
+					s0.A = x0; s0.B = y0; s0.C = z0; s1.A = x1; s1.B = y1; s1.C = z1; s2.A = x2; s2.B = y2; s2.C = z2; s3.A = x3; s3.B = y3; s3.C = z3;
+				} else { s0.A = s0.B = s0.C = 0; s1.A = s1.B = s1.C = 0; s2.A = s2.B = s2.C = 0; s3.A = s3.B = s3.C = 0; }
+				Q.Put( ref s0, nFour, nVar, bStand ); Q.Put( ref s1, nFour + 1, nVar, bStand ); Q.Put( ref s2, nFour + 2, nVar, bStand ); Q.Put( ref s3, nFour + 3, nVar, bStand );
+			}
+			for( int i = nFour; i < A.Count; i++ ) {
 				_S6 s = A.S[i];
 				float x = s.X, y = s.Y, z = s.Z;
 				for( float* p = pC, pE = pC + nC; p < pE; p += 6 ) { x = (float)(x + p[0]); y = (float)(y + p[1]); z = (float)(z + p[2]); }
@@ -345,6 +368,7 @@ namespace Unpasm {
 				} else s.A = s.B = s.C = 0;
 				Q.Put( ref s, i, nVar, bStand );
 			}
+			}
 		}
 		// (states at one place, distinct, in the order they were come to; the arrays are used again for other places: hundreds of places a list, each of up to
 		// ChainStates * 12 states)
@@ -352,24 +376,28 @@ namespace Unpasm {
 			public _S6[] S = new _S6[4096]; public int Count;
 			public int[] From = new int[4096 * _ChainPar], Var = new int[4096 * _ChainPar];
 			ulong[] _anKey = new ulong[4096];
-			int[] _anTab = new int[1 << 14];		// (a state's index + 1, by its key)
+			struct _Cell { public ulong K; public int I; public uint At; }		// (a state's key and index; whose use of the table it is of)
+			_Cell[] _aTab = new _Cell[1 << 14];
+			uint _nAt = 1;
 			int _nShift = 64 - 14;
 			static Stack<_Place> _Pool = new Stack<_Place>();
 			public static _Place New() { return _Pool.Count > 0 ? _Pool.Pop() : new _Place(); }
 			public static void Free( ref _Place P ) {
 				if( P == null ) return;
-				P.Count = 0; Array.Clear( P._anTab, 0, P._anTab.Length );
+				P.Count = 0;
+				if( ++P._nAt == 0 ) { Array.Clear( P._aTab, 0, P._aTab.Length ); P._nAt = 1; }
 				if( _Pool.Count < 64 ) _Pool.Push( P );
 				P = null;
 			}
 			int _Find( ulong k ) {
-				int n = (int)((k * 11400714819323198485UL) >> _nShift), nMask = _anTab.Length - 1;
-				while( _anTab[n] != 0 && _anKey[_anTab[n] - 1] != k ) n = (n + 1) & nMask;
+				_Cell[] T = _aTab;
+				int n = (int)((k * 11400714819323198485UL) >> _nShift), nMask = T.Length - 1;
+				while( T[n].At == _nAt && T[n].K != k ) n = (n + 1) & nMask;
 				return n;
 			}
 			public void Put( ref _S6 s, int nFrom, int nVar, bool bStand = false ) {
 				ulong k = _Key6( ref s );
-				int n = _Find( k ), i = _anTab[n] - 1;
+				int n = _Find( k ), i = _aTab[n].At == _nAt ? _aTab[n].I : -1;
 				if( i < 0 ) {
 					if( Count >= ChainStates * 12 && !bStand ) return;		// (bStand: the triangle as it stands, always let in)
 					if( Count == S.Length ) {
@@ -377,12 +405,12 @@ namespace Unpasm {
 						Array.Resize( ref S, nNew ); Array.Resize( ref _anKey, nNew ); Array.Resize( ref From, nNew * _ChainPar ); Array.Resize( ref Var, nNew * _ChainPar );
 					}
 					i = Count++;
-					S[i] = s; _anKey[i] = k; _anTab[n] = i + 1;
+					S[i] = s; _anKey[i] = k; _aTab[n].K = k; _aTab[n].I = i; _aTab[n].At = _nAt;
 					From[i * _ChainPar] = nFrom; Var[i * _ChainPar] = nVar;
 					for( int j = 1; j < _ChainPar; j++ ) { From[i * _ChainPar + j] = -1; Var[i * _ChainPar + j] = 0; }
-					if( Count * 2 > _anTab.Length ) {
-						_anTab = new int[_anTab.Length * 4]; _nShift -= 2;
-						for( int q = 0; q < Count; q++ ) _anTab[_Find( _anKey[q] )] = q + 1;
+					if( Count * 2 > _aTab.Length ) {
+						_aTab = new _Cell[_aTab.Length * 4]; _nShift -= 2;
+						for( int q = 0; q < Count; q++ ) { int m = _Find( _anKey[q] ); _aTab[m].K = _anKey[q]; _aTab[m].I = q; _aTab[m].At = _nAt; }
 					}
 					return;
 				}
@@ -429,7 +457,7 @@ namespace Unpasm {
 			public void Cut( Func<_S6, double> Off, ulong nOwn, Func<_S6, double> Other = null ) {
 				if( Count <= ChainStates ) return;
 				if( _k1.Length < Count ) { _k1 = new ulong[S.Length]; _k2 = new ulong[S.Length]; }
-				int nAtOwn = _anTab[_Find( nOwn )] - 1;
+				int nCellOwn = _Find( nOwn ), nAtOwn = _aTab[nCellOwn].At == _nAt ? _aTab[nCellOwn].I : -1;
 				int[] an = new int[Count], K = new int[ChainStates / 2 + ChainStates / 2];
 				ulong[] anOff = new ulong[Count];
 				for( int i = 0; i < Count; i++ ) { an[i] = i; _k1[i] = anOff[i] = _Sort( Off( S[i] ) ); _k2[i] = 0; }

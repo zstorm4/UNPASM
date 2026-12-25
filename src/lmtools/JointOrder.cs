@@ -9,6 +9,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 12/24/26 Claude      Created.
 // 12/25/26 Claude      The chart rules walkjoin asks (ChartVol: Rings, May, Cost), kindcharts; W4's last -sums work merged (96c7cc4).
+// 12/25/26 Claude      ChartsOf: five rings of triangles about a volume, not two.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -147,10 +148,10 @@ namespace Unpasm {
 				ChartVol V = new ChartVol { PgW = W, PgH = H, Vol = nVol, C = Ours, Begin = Pg, Charts = Ours.Count, Stuck = nStuck };
 				foreach( int i in Mine.Where( i => Of.ContainsKey( i ) && Ours.Contains( Of[i] ) ) ) { int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; List<int> L; if( !V.Of.TryGetValue( q[1], out L ) ) V.Of[q[1]] = L = new List<int>(); L.Add( i ); V.At[i] = new[] { q[1], x.T[i].Back || q[2] == 1 ? 1 : 0 }; V.ChartOf[i] = Ours.IndexOf( Of[i] ); }
 				foreach( RChart c in Ours ) foreach( int i in Lk.BadSeeds( c, nVol, Of, false ) ) V.Bad.Add( i );
-				// (for Exact: the volume's triangles and two rings about it, in pasm's order)
+				// (for Exact: the volume's triangles and five rings about it, in pasm's order: a triangle keeps three links at most, and those farther out use some up; with two rings 5 links of we02's volume 10 came out otherwise, with four none)
 				{
 					Func<int, int> Rank = i => { ApeMaterial q = x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]; return Seq.IndexOf( Src[Whence[q][x.T[i].Index][0]] ); }; Func<int, IEnumerable<Tuple<int, int, int>>> C3 = t => Enumerable.Range( 0, 3 ).Select( c => Tuple.Create( (int)Math.Round( x.T[t].P[3 * c] ), (int)Math.Round( x.T[t].P[3 * c + 1] ), (int)Math.Round( x.T[t].P[3 * c + 2] ) ) );
-					var In = new HashSet<int>( Enumerable.Range( 0, x.T.Count ).Where( i => x.T[i].Vol == nVol ) ); for( int nRing = 0; nRing < 2; nRing++ ) { var S = new HashSet<Tuple<int, int, int>>( In.SelectMany( C3 ) ); for( int i = 0; i < x.T.Count; i++ ) if( !In.Contains( i ) && C3( i ).Any( S.Contains ) ) In.Add( i ); }
+					var In = new HashSet<int>( Enumerable.Range( 0, x.T.Count ).Where( i => x.T[i].Vol == nVol ) ); for( int nRing = 0; nRing < 5; nRing++ ) { var S = new HashSet<Tuple<int, int, int>>( In.SelectMany( C3 ) ); for( int i = 0; i < x.T.Count; i++ ) if( !In.Contains( i ) && C3( i ).Any( S.Contains ) ) In.Add( i ); }
 					var Rk = In.ToDictionary( i => i, Rank ); V.No = In.OrderBy( i => x.T[i].Vol ).ThenBy( i => Rk[i] ).ThenBy( i => i ).ToList(); V.All = x.T; V.OfAll = Of; V.Lumel = Vo.Lumel;
 					for( int k = 0; k < V.No.Count; k++ ) { int i = V.No[k]; if( !Mine.Contains( i ) ) continue; int[] q = Whence[x.F.Segments[x.T[i].Seg].Materials[x.T[i].Mtl]][x.T[i].Index]; int nSd = x.T[i].Back || q[2] == 1 ? 1 : 0; V.Side[i] = nSd; V.ItemAt[i] = q[1]; List<int> L; if( !V.Mine.TryGetValue( q[1], out L ) ) V.Mine[q[1]] = L = new List<int>(); L.Add( i ); (nSd == 0 ? V.Slot0 : V.Slot1).Add( k ); }
 				}

@@ -22,6 +22,8 @@ lmtools) and compiles it with the files here into `lab.exe`; `src` stays as it i
 2. `lab.exe fitd s.txt <list> <order file, or - for the source's> <seed> <seconds> <heat> <out> [charts]` anneals from there; 0 is right, and the order goes to
    `<out>`. `W7_FULL` and `W7_SUM` name the two files of step 1 (`W7_SUMONLY=13.5,11.5`: only those averages), `TURN="<list>:2>1,..."` which strip comes
    before which (`strd` finds them: ask some hundred decodings, a rule from few of them was false), `EXTRA=a-b,...` triangles that must stay in order.
+   A volume's own average: `py\volgoal.py <dump> <laid-out .wld> <vol> <retail volume .ape> <steps>` prints it as one more goal to put behind the averages
+   file, `W7_SUMONLY` then names the volume too (`9`). The steps are how far pasm's reciprocal of the corner count lies from 1/n; a bake tells them.
 3. `py\putord.py` writes the order into a .wld; then `lmpack -check` and walkjoind's own check decide, not the fitter.
 
 Two of retail's charts may be one that undrawn triangles connect (`py\joinch.py` on the dump). Most paths in `py\` and `work\` are still one PC's.

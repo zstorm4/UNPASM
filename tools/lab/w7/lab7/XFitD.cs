@@ -134,7 +134,8 @@ namespace Unpasm {
 					}
 				}
 				tries++; double lim = cur - T * Math.Log( 1 - R.NextDouble() ); int lo = 0; while( lo < n && O[lo] == N2[lo] ) lo++; if( lo == n ) continue; int hi = n - 1; while( O[hi] == N2[hi] ) hi--;
-				var Keep = new List<Li>(); double h9 = _Charts( N2, false ), c = h9; foreach( Li z in A ) { int m = 0; for( int i = lo; i <= hi && m < 2; i++ ) if( z.Of[N2[i]] != null ) m++; if( m >= 2 ) Keep.Add( z ); else c += z.Cost; } if( c > lim ) continue;
+				double fSm = _Sums( N2, false ); if( fSm > lim ) continue; if( Sums != null && Wr.Count == 0 && fSm > 0 && fSm >= cur && R.Next( 40 ) != 0 ) continue;		// (the sums first, they cost next to nothing; one that does not better them is worth the charts and lists only now and then)
+				var Keep = new List<Li>(); double h9 = fSm + _Charts2( N2, false ), c = h9; foreach( Li z in A ) { int m = 0; for( int i = lo; i <= hi && m < 2; i++ ) if( z.Of[N2[i]] != null ) m++; if( m >= 2 ) Keep.Add( z ); else c += z.Cost; } if( c > lim ) continue;
 				var Bk = new List<Tuple<Li,double,int[],int[],int[],int[],int>>(); bool ok = true;
 				foreach( Li z in Keep.OrderBy( z => z.Cost > 0 ? 0 : z.N ) ) { Bk.Add( Tuple.Create( z, z.Cost, z.HF.ToArray(), z.HT.ToArray(), z.HA.ToArray(), (int[])z.It.Clone(), z.Odd * 1000 + z.FU ) ); Lim = lim - c; z.Cost = _Cost( z, N2, false ); Lim = 1e9; c += z.Cost; if( c > lim ) { ok = false; break; } }
 				if( ok ) { cCh = h9; O = N2; cur = c; took++; if( Sums != null ) { var S7 = O.Select( z => K.Items[z] ).ToList(); foreach( XSum g in Sums ) g.Off9 = g.Cost( S7 ); } if( Full != null && bChart && took % 8 == 0 ) { var S8 = O.Select( z => K.Items[z] ).ToList(); foreach( XChart x in Full ) { x.Say = new List<string>(); x.Cost( S8, true ); x.HotKept = x.Hot.ToList(); } } if( cur < best ) { best = cur; Best = O; Save(); } }

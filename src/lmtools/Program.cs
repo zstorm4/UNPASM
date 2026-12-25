@@ -5374,7 +5374,7 @@ namespace Unpasm {
 			}
 			string sExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
 			// (on Linux the assembly is a .dll, which cannot be started: start the app host beside it, or the process that runs it; Windows unchanged)
-			if( Path.DirectorySeparatorChar == '/' && sExe.EndsWith( ".dll", StringComparison.OrdinalIgnoreCase ) ) { string sHost = sExe.Substring( 0, sExe.Length - 4 ); sExe = File.Exists( sHost ) ? sHost : Environment.ProcessPath; }
+			if( Path.DirectorySeparatorChar == '/' && sExe.EndsWith( ".dll", StringComparison.OrdinalIgnoreCase ) ) { string sHost = sExe.Substring( 0, sExe.Length - 4 ); sExe = File.Exists( sHost ) ? sHost : System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName; }
 			List<System.Diagnostics.Process> Kids = new List<System.Diagnostics.Process>();
 			for( int k = 0; k < n; k++ ) {
 				System.Diagnostics.ProcessStartInfo Psi = new System.Diagnostics.ProcessStartInfo( sExe, string.Join( " ", Args.Concat( new[] { "--child", sClaim, k.ToString() } ).Select( _QuoteArg ) ) );

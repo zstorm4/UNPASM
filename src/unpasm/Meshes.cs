@@ -8,8 +8,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (meshes).
-// 12/10/26 unpasm      The meshes shared out among processes of this exe, one a core (Child, _RunChildren): the same files.
+// 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (meshes).
+// 12/10/26 Claude      The meshes shared out among processes of this exe, one a core (Child, _RunChildren): the same files.
 // 12/22/26 Claude      Each mesh from its saved order in the recovered data's Meshes folder, when it has one (MeshOrders.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 

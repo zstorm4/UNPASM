@@ -8,7 +8,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (textures).
+// 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (textures).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

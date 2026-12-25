@@ -39,8 +39,8 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/06/26 Claude      Created.
-// 12/11/26 unpasm      One source for unpasm and lmtools: CamCommands, PasmCam.Compile and the trace / steer logs behind LMTOOLS.
-// 12/17/26 unpasm      PasmCam.Compile in both programs: a rebuilt source (CamRev.cs) is kept when it compiles back.
+// 12/11/26 Claude      One source for unpasm and lmtools: CamCommands, PasmCam.Compile and the trace / steer logs behind LMTOOLS.
+// 12/17/26 Claude      PasmCam.Compile in both programs: a rebuilt source (CamRev.cs) is kept when it compiles back.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

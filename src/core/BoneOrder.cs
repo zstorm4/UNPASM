@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // BoneOrder.cs - the order the exporter wrote a mesh's bones in, worked back from the compiled mesh.
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // pasm (KongToMLMesh.cpp, the bone array) gives each bone its place in the skeleton index array in the .ape's bone
 // order (a running sum of the child counts), and only then moves the bones no segment uses ("void" bones) to the end
@@ -20,7 +20,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/17/26 unpasm      Created.
+// 12/17/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

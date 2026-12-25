@@ -13,7 +13,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      One source for unpasm and lmtools: FormatName behind LMTOOLS.
+// 12/11/26 Claude      One source for unpasm and lmtools: FormatName behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

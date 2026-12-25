@@ -28,7 +28,7 @@
 // 12/03/26 Claude      The 2003 pasm's rules (worker 1's simulator, 12/02): masks pass (1 - alpha) grey; placed
 //                      objects cast with their .ape's NO_DRAW materials; duplicate lights dropped (FindLight);
 //                      the 0.01 start (BaseTexel); the ambient minimum from lightmap lights only (AmbientFloor).
-// 12/20/26 lmtools     PASMRASTER=1: samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it).
+// 12/20/26 Claude      PASMRASTER=1: samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

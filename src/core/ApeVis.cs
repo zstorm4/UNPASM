@@ -5,7 +5,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/11/26 unpasm      One source for unpasm and lmtools: unpasm keeps the volume / cell reader (Volumes, for
+// 12/11/26 Claude      One source for unpasm and lmtools: unpasm keeps the volume / cell reader (Volumes, for
 //                      LmData.SnapCells); the commands (apevis, visportals, maskuse, posters) behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 using System;

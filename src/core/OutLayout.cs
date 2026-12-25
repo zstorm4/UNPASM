@@ -19,11 +19,11 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/19/26 unpasm      Created.
-// 12/01/26 unpasm      The shipping build: one layout, no --layoutcsv / --nolayout.
-// 12/11/26 unpasm      One source for unpasm and lmtools: Init (--layoutcsv, --nolayout), Places and FoldersFor for lmtools
+// 11/19/26 Claude      Created.
+// 12/01/26 Claude      The shipping build: one layout, no --layoutcsv / --nolayout.
+// 12/11/26 Claude      One source for unpasm and lmtools: Init (--layoutcsv, --nolayout), Places and FoldersFor for lmtools
 //                      (LMTOOLS); unpasm's Load takes Tables\pasmlayout.csv, or Tables\blenderlayout.csv with --layout blender.
-// 12/17/26 unpasm      MergeAids: one .aid for every asset of one name.
+// 12/17/26 Claude      MergeAids: one .aid for every asset of one name.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

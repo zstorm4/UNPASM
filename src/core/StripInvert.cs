@@ -10,7 +10,7 @@
 // before it, and the best is checked by a real run...
 //
 // Modification History:
-// 12/18/26 unpasm      Created.
+// 12/18/26 Claude      Created.
 
 using System;
 using System.Collections.Generic;

@@ -2,7 +2,7 @@
 // CamRev.cs - a camera path rebuilt as a source of true rotations that pasm compiles
 // back to the master's own bytes.
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // The Max exporter wrote a camera's matrix at every frame (30 a second); pasm's camera
 // compiler (Cam.cs, PasmCam.Compile) turned each into a quaternion and kept, as
@@ -33,7 +33,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/17/26 unpasm      Created.
+// 12/17/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

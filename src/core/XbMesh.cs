@@ -22,7 +22,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/17/26 unpasm      A collision triangle's leaf, packet and place (the order of the art's triangles: StripOrder.Refine).
+// 12/17/26 Claude      A collision triangle's leaf, packet and place (the order of the art's triangles: StripOrder.Refine).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -2,7 +2,7 @@
 // PasmVis.cs - pasm's vis cell arithmetic, bit for bit, and the cell corners that give
 // the compiled spheres and cell tree boxes back.
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What pasm makes of a cell's corner points (App/pasm2 PortalData.cpp, KongToVisFile.cpp;
 // pasm.exe by address):
@@ -32,7 +32,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 unpasm      Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

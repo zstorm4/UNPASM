@@ -21,7 +21,7 @@
 // -------- ----------  --------------------------------------------------------------
 // 11/06/26 Claude      Created.
 // 11/06/26 Claude      Statements on their original lines; do-nothing statements kept.
-// 12/11/26 unpasm      One source for unpasm and lmtools: _IsNum( SNode ) and SStmt.HasInit behind LMTOOLS.
+// 12/11/26 Claude      One source for unpasm and lmtools: _IsNum( SNode ) and SStmt.HasInit behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

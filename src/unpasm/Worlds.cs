@@ -8,9 +8,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (worlds --recover).
-// 12/10/26 unpasm      From the development unpasm (12/09): "#! orderwind", "#! u1tag", "#! backs", "#! uncut".
-// 12/10/26 unpasm      The data file's triangle edits made on one world in memory (ApeTris.Apply), not each through temp files.
+// 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (worlds --recover).
+// 12/10/26 Claude      From the development unpasm (12/09): "#! orderwind", "#! u1tag", "#! backs", "#! uncut".
+// 12/10/26 Claude      The data file's triangle edits made on one world in memory (ApeTris.Apply), not each through temp files.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

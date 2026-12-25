@@ -27,11 +27,11 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      _OrientBranch's search worked in place (no matrix rebuilt at each of its up to 60,000
+// 12/11/26 Claude      _OrientBranch's search worked in place (no matrix rebuilt at each of its up to 60,000
 //                      tries): the same matrices, the animations step about 4x faster.
-// 12/11/26 unpasm      One source for unpasm and lmtools: OrientMatrix and the diagnostic prints (UNPASM_SIGDIAG,
+// 12/11/26 Claude      One source for unpasm and lmtools: OrientMatrix and the diagnostic prints (UNPASM_SIGDIAG,
 //                      UNPASM_FIXDIAG, ...) behind LMTOOLS.
-// 12/17/26 unpasm      OrientMatrix for unpasm too (Rev30.cs); the functional build leaves the Intel tables on where this CPU gives the same.
+// 12/17/26 Claude      OrientMatrix for unpasm too (Rev30.cs); the functional build leaves the Intel tables on where this CPU gives the same.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

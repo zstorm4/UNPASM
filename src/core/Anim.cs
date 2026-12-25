@@ -32,7 +32,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      One source for unpasm and lmtools: AnimDecompile.Decompile and MtxFile.Read (lmtools' commands) behind LMTOOLS.
+// 12/11/26 Claude      One source for unpasm and lmtools: AnimDecompile.Decompile and MtxFile.Read (lmtools' commands) behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -62,10 +62,10 @@
 // 12/10/26 Claude      meshes --jobs <n>: the meshes shared out among n processes (default one a core), the same files.
 // 12/11/26 Claude      textures: bump maps' heights fitted through a model of pasm's compile (BumpHeight.FromMaster); a
 //                      texture in a bump slot that is no normal map (four DXT3 colour textures) written as a texture.
-// 12/11/26 lmtools     The development unpasm as lmtools (lmtools.exe), built with the shipping unpasm from one tree:
+// 12/11/26 Claude      The development unpasm as lmtools (lmtools.exe), built with the shipping unpasm from one tree:
 //                      apetris' edit is ApeTris.Apply, the tables are read by DataFiles, the lights files by LightsFile
 //                      (core\, shared with unpasm); the usage says lmtools.
-// 12/16/26 lmtools     mtx30: retail animations back to 30 fps sources of proper rotations that pasm compiles to the same bytes
+// 12/16/26 Claude      mtx30: retail animations back to 30 fps sources of proper rotations that pasm compiles to the same bytes
 //                      (Rev30*.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 

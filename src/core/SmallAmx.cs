@@ -15,7 +15,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/06/26 Claude      Created.
-// 12/11/26 unpasm      One source for unpasm and lmtools: IsAmx and DisassemblyText behind LMTOOLS.
+// 12/11/26 Claude      One source for unpasm and lmtools: IsAmx and DisassemblyText behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

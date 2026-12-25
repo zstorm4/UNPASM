@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PasmNormal.cs - what pasm makes of a rigid segment's vertex normal, and the model-space normal it makes a given one from.
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // MLSegment.cpp (the segment's vertices into bone space) and MLSegment.h TransformVerts():
 //   the bone's AtRestBoneToModelMtx with its three rows unitized (Right: CFVec3::Unitize, the sum of squares on the x87
@@ -20,7 +20,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/18/26 unpasm      Created.
+// 12/18/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

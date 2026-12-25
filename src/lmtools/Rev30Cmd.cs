@@ -4,8 +4,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/17/26 lmtools     Split from Rev30.cs (now in core\, for unpasm's animation step); -jobs, -maxwork, -hints, -usehints.
-// 12/17/26 lmtools     -bonework (a step limit a bone), -thr (the thresholds tried), -bone (one bone, each start's result).
+// 12/17/26 Claude      Split from Rev30.cs (now in core\, for unpasm's animation step); -jobs, -maxwork, -hints, -usehints.
+// 12/17/26 Claude      -bonework (a step limit a bone), -thr (the thresholds tried), -bone (one bone, each start's result).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;

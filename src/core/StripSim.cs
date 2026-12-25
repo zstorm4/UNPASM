@@ -4,7 +4,7 @@
 // reset points fell on, what each experiment was worth, and what any other face would have given there...
 //
 // Modification History:
-// 12/18/26 unpasm      Created.
+// 12/18/26 Claude      Created.
 // 12/22/26 Claude      Experiments kept (Memo): the searches run the same faces in orders a move apart.  What a face's experiments
 //                      give depends on the faces not yet in strips that hang together with it (over a shared vertex), and on
 //                      the order only through the edges' order around the vertices FindTraversal looks at (and which two

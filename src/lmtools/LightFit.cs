@@ -31,7 +31,7 @@
 // 11/13/26 Claude      Created.
 // 11/13/26 Claude      Saturated and floor texels kept as bounds (Mode).
 // 12/03/26 Claude      _Score: the 0.01 start, duplicate lights dropped; the source's ambient as pasm's.
-// 12/11/26 lmtools     The data-file reader (LmRecovery's fields, FromStore, FromFile, DecompileWith, SkyAid, SkySplit) and the
+// 12/11/26 Claude      The data-file reader (LmRecovery's fields, FromStore, FromFile, DecompileWith, SkyAid, SkySplit) and the
 //                      lights-file parser (LmApply.ParseLights, Orient, _New) moved to core\Recovery.cs, shared with unpasm.
 //////////////////////////////////////////////////////////////////////////////////////
 

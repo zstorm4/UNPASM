@@ -5,10 +5,10 @@
 // strip order, degenerates left out) and the list as its faces...
 //
 // Modification History:
-// 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_NOFIRSTUSE, UNPASM_FUBUDGET, UNPASM_NOVBSEED, the
+// 12/11/26 Claude      One source for unpasm and lmtools: UNPASM_NOFIRSTUSE, UNPASM_FUBUDGET, UNPASM_NOVBSEED, the
 //                      diagnostic prints (UNPASM_WINDINGDIAG, UNPASM_FUDIAG) and Generate behind LMTOOLS.
-// 12/17/26 unpasm      StripOrder.Refine: a solved order's faces put in the collision data's order and first corners.
-// 12/18/26 unpasm      StripOrder.Solve: a search among the orders whose first uses are in the VB's index order (_VBSkeleton),
+// 12/17/26 Claude      StripOrder.Refine: a solved order's faces put in the collision data's order and first corners.
+// 12/18/26 Claude      StripOrder.Solve: a search among the orders whose first uses are in the VB's index order (_VBSkeleton),
 //                      in the collision data's order, and for one that gives the material's average position.
 
 using System;

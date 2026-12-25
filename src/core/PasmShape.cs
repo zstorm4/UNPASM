@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PasmShape.cs - a world shape's source matrix and sizes from its compiled ones.
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // What pasm did (App/pasm2/KongToWorldInitFile.cpp StoreNonMeshShapes, 600-790; pasm.exe
 // 0042B5F8.., CFVec3::Mag 00422DD0, CFMtx33::UnitizeWithUniformScale 00429B90):
@@ -21,7 +21,7 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/23/26 unpasm      Created.
+// 12/23/26 Claude      Created.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

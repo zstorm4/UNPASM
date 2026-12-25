@@ -8,15 +8,15 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/17/26 Duet        Created (lmtools mtx30).
-// 12/17/26 unpasm      Moved to core\ for unpasm's animation step.  The frame grid's step as the exporter's float (csc folded
+// 12/17/26 Claude      Moved to core\ for unpasm's animation step.  The frame grid's step as the exporter's float (csc folded
 //                      1.0f / 4800.0f in double).  The search's state each thread's own, Rebuild() an animation; candidate lists
 //                      made as they are read and kept an animation long; the key scans by halving; steps counted (Work) in
 //                      place of stopwatches, so a search ends the same on every PC; a found frame set as a line (Hint).
-// 12/17/26 unpasm      The search for the 42 left: threshold 0.7 tried; frames that pasm's own key test rules out left out first
+// 12/17/26 Claude      The search for the 42 left: threshold 0.7 tried; frames that pasm's own key test rules out left out first
 //                      (SureDrops); a key's candidates that no whole choice of keys can use found exactly (the tests form a tree)
 //                      and the key whose frames are wrong named at once; a step limit a bone (BoneWork); copies of the key before
 //                      in a run of frames (as the exporter writes them).
-// 12/17/26 unpasm      The scaled bones' one row length (_BuildLenAll): found from the keys when the search fails with the middle
+// 12/17/26 Claude      The scaled bones' one row length (_BuildLenAll): found from the keys when the search fails with the middle
 //                      of pasm's scale band, and saved in the line (len=).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;

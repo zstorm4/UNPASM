@@ -27,17 +27,17 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/01/26 unpasm      The shipping build: one job, the five steps of fresh_unpasm.sh;
+// 12/01/26 Claude      The shipping build: one job, the five steps of fresh_unpasm.sh;
 //                      the test commands and the lightmap simulator left out (CUTS.md).
-// 12/10/26 unpasm      --meshes-child: the meshes step's own processes (Meshes.cs).
-// 12/11/26 unpasm      textures: bump maps fitted through a model of pasm's compile (BumpHeight.FromMaster, Dxt1Enc.cs);
+// 12/10/26 Claude      --meshes-child: the meshes step's own processes (Meshes.cs).
+// 12/11/26 Claude      textures: bump maps fitted through a model of pasm's compile (BumpHeight.FromMaster, Dxt1Enc.cs);
 //                      four colour textures in bump slots written as textures (BumpHeight.IsNormalMap).
-// 12/11/26 unpasm      The world data files and tables are downloaded from their GitHub repository (DataDownload.cs);
+// 12/11/26 Claude      The world data files and tables are downloaded from their GitHub repository (DataDownload.cs);
 //                      --offline, --update-data.
-// 12/11/26 unpasm      One tree with lmtools (core\, unpasm\, lmtools\); --layout blender: Tables\blenderlayout.csv's
+// 12/11/26 Claude      One tree with lmtools (core\, unpasm\, lmtools\); --layout blender: Tables\blenderlayout.csv's
 //                      texture tree, with the development tool's --layoutcsv rules for files it does not name.
-// 12/17/26 unpasm      --anims search / keys: the 30 fps rebuild's full search, or none of it (Assets.cs, Rev30.cs).
-// 12/17/26 unpasm      A progress bar for each step and the whole run's share done, with the time left, in the window's title.
+// 12/17/26 Claude      --anims search / keys: the 30 fps rebuild's full search, or none of it (Assets.cs, Rev30.cs).
+// 12/17/26 Claude      A progress bar for each step and the whole run's share done, with the time left, in the window's title.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

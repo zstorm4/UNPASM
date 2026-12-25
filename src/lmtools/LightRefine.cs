@@ -25,7 +25,7 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/13/26 Claude      Created.
-// 12/11/26 lmtools     The lights-file writer (Line, Write) moved to core\Recovery.cs (LightsFile), shared with unpasm.
+// 12/11/26 Claude      The lights-file writer (Line, Write) moved to core\Recovery.cs (LightsFile), shared with unpasm.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

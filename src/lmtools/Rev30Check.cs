@@ -5,8 +5,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/17/26 lmtools     Created.
-// 12/17/26 lmtools     -auto (the entry's own flags, each threshold); -bones (each shared bone alone, and its matrices' form).
+// 12/17/26 Claude      Created.
+// 12/17/26 Claude      -auto (the entry's own flags, each threshold); -bones (each shared bone alone, and its matrices' form).
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;

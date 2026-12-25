@@ -8,9 +8,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/01/26 unpasm      Created for the shipping build from the development unpasm's Program.cs (apetris).
-// 12/10/26 unpasm      Apply: the edit on a world in memory (worlds --recover makes all a world's edits on one copy, not each through temp files).
-// 12/11/26 unpasm      One copy for unpasm and lmtools (lmtools' apetris command and worlds --recover call Apply too).
+// 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (apetris).
+// 12/10/26 Claude      Apply: the edit on a world in memory (worlds --recover makes all a world's edits on one copy, not each through temp files).
+// 12/11/26 Claude      One copy for unpasm and lmtools (lmtools' apetris command and worlds --recover call Apply too).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

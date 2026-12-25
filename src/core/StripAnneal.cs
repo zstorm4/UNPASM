@@ -8,7 +8,7 @@
 // at one of the wrong rounds.  Counts only, no clock, its own random draw from a fixed seed...
 //
 // Modification History:
-// 12/23/26 unpasm      Created.
+// 12/23/26 Claude      Created.
 
 using System;
 using System.Collections.Generic;

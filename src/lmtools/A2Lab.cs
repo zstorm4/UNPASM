@@ -1,7 +1,7 @@
 // A2Lab.cs - mesh agent 2's experiments on the triangle order NvTriStrip was given (lmtools a2 ...)...
 //
 // Modification History:
-// 12/19/26 unpasm      Created.
+// 12/19/26 Claude      Created.
 
 using System;
 using System.Collections.Generic;

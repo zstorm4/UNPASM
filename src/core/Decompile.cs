@@ -28,17 +28,17 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      An object mesh's lights take pasm's object rule (LIGHT_ATTACHED, not the world's NOLIGHT_TERRAIN).
-// 12/11/26 unpasm      A texture flip rate of N frames writes 60 / (N + 0.01) fps: 60 / N came back as N - 1.
-// 12/11/26 unpasm      One source for unpasm and lmtools: the experiment switches and diagnostics (UNPASM_ENVLEGACY, NOFOLD,
+// 12/11/26 Claude      An object mesh's lights take pasm's object rule (LIGHT_ATTACHED, not the world's NOLIGHT_TERRAIN).
+// 12/11/26 Claude      A texture flip rate of N frames writes 60 / (N + 0.01) fps: 60 / N came back as N - 1.
+// 12/11/26 Claude      One source for unpasm and lmtools: the experiment switches and diagnostics (UNPASM_ENVLEGACY, NOFOLD,
 //                      NOORDER, NOFLIP, TURNFOLD_OWN, the *DIAG prints), VrGuessOf, StepFloat and ExactModelPos behind LMTOOLS.
-// 12/17/26 unpasm      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
-// 12/17/26 unpasm      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
-// 12/18/26 unpasm      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
+// 12/17/26 Claude      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
+// 12/17/26 Claude      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
+// 12/18/26 Claude      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain),
 //                      and for one that gives the material's average position (its Sum) and the segment's sphere centre (_SegmentSum).
-// 12/18/26 unpasm      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
+// 12/18/26 Claude      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
 // 12/22/26 Claude      A mesh from its saved order (MeshOrders.cs), with nothing searched (_bPlain, PlainMesh, PlainRight).
-// 12/21/26 unpasm      Segment 0's model-space positions chosen to give the lightmap UVs pasm makes from them (PasmLmUV.cs, --nolmuvfit).
+// 12/21/26 Claude      Segment 0's model-space positions chosen to give the lightmap UVs pasm makes from them (PasmLmUV.cs, --nolmuvfit).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

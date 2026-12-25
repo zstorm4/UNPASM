@@ -48,8 +48,8 @@
 // -------- ----------  --------------------------------------------------------------
 // 11/13/26 Claude      Created.
 // 12/03/26 Claude      Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
-// 12/11/26 lmtools     Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
-// 12/20/26 lmtools     -dump: the sample's index (k), to join a dump with -ldump rows.
+// 12/11/26 Claude      Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
+// 12/20/26 Claude      -dump: the sample's index (k), to join a dump with -ldump rows.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

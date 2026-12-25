@@ -44,7 +44,7 @@
 // 12/11/26 Claude      FromMaster: the first fit corrected by feedback through a model of pasm's pipeline (8-bit
 //                      heights, its normals, its box-filtered mips, DXT1 with NVIDIA's luminance weights) until that
 //                      gives the master's texels; IsNormalMap, for colour textures in a bump slot.
-// 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_BUMPSMOOTH / BUMPROUNDS / BUMPFEEDBACK read by lmtools only
+// 12/11/26 Claude      One source for unpasm and lmtools: UNPASM_BUMPSMOOTH / BUMPROUNDS / BUMPFEEDBACK read by lmtools only
 //                      (LMTOOLS); unpasm's are constants.
 //////////////////////////////////////////////////////////////////////////////////////
 

@@ -38,13 +38,13 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      mtx: the biggest animations first, one at a time to each core (no long one left to run
+// 12/11/26 Claude      mtx: the biggest animations first, one at a time to each core (no long one left to run
 //                      alone at the end); UNPASM_MTXTIMES=<file>: each one's build time.
-// 12/17/26 unpasm      cam: each camera rebuilt as true rotations first (CamRev.cs), kept when the port compiles it back to the
+// 12/17/26 Claude      cam: each camera rebuilt as true rotations first (CamRev.cs), kept when the port compiles it back to the
 //                      master's bytes; the steered source otherwise; CAM\_cams.txt.
-// 12/17/26 unpasm      mtx: each animation rebuilt as a 30 fps source of true rotations first (Rev30.cs: a saved search result,
+// 12/17/26 Claude      mtx: each animation rebuilt as a 30 fps source of true rotations first (Rev30.cs: a saved search result,
 //                      else a search within a limit), kept when the port compiles it back to the master's bytes; --anims search / keys.
-// 12/11/26 unpasm      One source for unpasm and lmtools: the commands (animinfo ... smadiff), UNPASM_ONLY, UNPASM_MTX_EXACT /
+// 12/11/26 Claude      One source for unpasm and lmtools: the commands (animinfo ... smadiff), UNPASM_ONLY, UNPASM_MTX_EXACT /
 //                      UNPASM_MTX_FUNCTIONAL and UNPASM_MTXTIMES behind LMTOOLS; unpasm's step (--anims, progress) otherwise; the
 //                      include library from DataFiles.ScriptIncludes in both.
 //////////////////////////////////////////////////////////////////////////////////////

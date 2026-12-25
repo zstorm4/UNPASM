@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // LightLampScan.cs -
 //
-// Author: unpasm
+// Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
 // lmlampscan <retail mst> <rebuilt mst> <retail world> <rebuilt world> -box x0 y0 z0 x1 y1 z1 -grid x0 y0 z0 x1 y1 z1 <step>
 //            [-samples n] [-source <wld>] [-ny f] [-top n]
@@ -16,7 +16,7 @@
 //
 // Date     Who     Description
 // -------- ------- --------------------------------------------------------------------
-// 11/24/26 unpasm  Created.
+// 11/24/26 Claude  Created.
 //////////////////////////////////////////////////////////////////////////////////////
 using System;
 using System.Collections.Generic;

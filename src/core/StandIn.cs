@@ -53,9 +53,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 11/19/26 unpasm      Created.
-// 12/23/26 unpasm      -cut: a stand-in shaped by the world's cut at its placements (StandInCut).
-// 12/24/26 unpasm      -nohull, -colours, -box.
+// 11/19/26 Claude      Created.
+// 12/23/26 Claude      -cut: a stand-in shaped by the world's cut at its placements (StandInCut).
+// 12/24/26 Claude      -nohull, -colours, -box.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

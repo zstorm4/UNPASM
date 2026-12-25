@@ -29,8 +29,8 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      Sphere / cylinder / box sizes are divided by their matrix rows' lengths: pasm scaled them twice.
-// 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_COLORDIAG, UNPASM_CELLDIAG and _IsAutoPortalByPlace behind LMTOOLS.
+// 12/11/26 Claude      Sphere / cylinder / box sizes are divided by their matrix rows' lengths: pasm scaled them twice.
+// 12/11/26 Claude      One source for unpasm and lmtools: UNPASM_COLORDIAG, UNPASM_CELLDIAG and _IsAutoPortalByPlace behind LMTOOLS.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;

@@ -1,7 +1,7 @@
 // LmUvEmu.cs - lmtools lmuvemu: pasm's object lightmap UVs (PasmLmUV) from the source .ape against a compiled mesh...
 //
 // Modification History:
-// 12/21/26 unpasm      Created.
+// 12/21/26 Claude      Created.
 
 using System;
 using System.Collections.Generic;

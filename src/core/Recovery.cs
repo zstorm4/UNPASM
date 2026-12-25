@@ -14,9 +14,9 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/01/26 unpasm      Created for the shipping build from the development unpasm's LightFit.cs and LightRefine.cs.
-// 12/10/26 unpasm      From the development unpasm (12/09): "#! fold", "#! nofold", "#! orderwind", "#! u1tag", "#! backs", "#! uncut...".
-// 12/11/26 unpasm      One copy for unpasm and lmtools: lmtools' LmApply, LightRefine and LmRecovery (lmtools\LightFit.cs, the
+// 12/01/26 Claude      Created for the shipping build from the development unpasm's LightFit.cs and LightRefine.cs.
+// 12/10/26 Claude      From the development unpasm (12/09): "#! fold", "#! nofold", "#! orderwind", "#! u1tag", "#! backs", "#! uncut...".
+// 12/11/26 Claude      One copy for unpasm and lmtools: lmtools' LmApply, LightRefine and LmRecovery (lmtools\LightFit.cs, the
 //                      fitter's half) use these; UNPASM_VRTESTS / UNPASM_TURNFOLD and the sky detail switch in lmtools only.
 //////////////////////////////////////////////////////////////////////////////////////
 

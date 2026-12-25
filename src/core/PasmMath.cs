@@ -18,11 +18,11 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 11/04/26 Claude      Created.
-// 12/11/26 unpasm      rsqrtss / rcpss called without the security stack walk and their results kept by input
+// 12/11/26 Claude      rsqrtss / rcpss called without the security stack walk and their results kept by input
 //                      (_Native); BuildQuatA into a quaternion of the caller's.  The same results, faster.
-// 12/11/26 unpasm      One source for unpasm and lmtools: UNPASM_AMD, NativeRsqrt and NativeRcp behind LMTOOLS.
-// 12/17/26 unpasm      NativeIntel: the CPU check asked once.
-// 12/17/26 unpasm      SinD (the camera compiler's slerp): the table index from the scaled angle rounded to a float, as
+// 12/11/26 Claude      One source for unpasm and lmtools: UNPASM_AMD, NativeRsqrt and NativeRcp behind LMTOOLS.
+// 12/17/26 Claude      NativeIntel: the CPU check asked once.
+// 12/17/26 Claude      SinD (the camera compiler's slerp): the table index from the scaled angle rounded to a float, as
 //                      fmath_FloatToS32 loads it (cedm_free in real pasm; _SinXD already did).  The camera compiler's
 //                      BuildQuat() and slerp as real pasm runs them: which values it rounds to floats (see Slerp).
 //////////////////////////////////////////////////////////////////////////////////////

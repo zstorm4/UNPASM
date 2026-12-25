@@ -15,8 +15,8 @@
 //
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
-// 12/11/26 unpasm      Created: the recovered data moved to its own repository.
-// 12/17/26 unpasm      The Animations folder (the animations' saved search results) taken when the repository has one.
+// 12/11/26 Claude      Created: the recovered data moved to its own repository.
+// 12/17/26 Claude      The Animations folder (the animations' saved search results) taken when the repository has one.
 // 12/22/26 Claude      The Meshes folder (the meshes' solved orders) the same.
 //////////////////////////////////////////////////////////////////////////////////////
 

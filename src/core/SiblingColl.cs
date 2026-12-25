@@ -6,7 +6,7 @@
 // digits they end with.  From the master alone, whatever order the meshes are decompiled in...
 //
 // Modification History:
-// 12/23/26 unpasm      Created.
+// 12/23/26 Claude      Created.
 
 using System;
 using System.Collections.Generic;

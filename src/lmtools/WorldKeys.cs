@@ -1,7 +1,8 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // WorldKeys.cs - the volume keys of a compiled world (FVisVolume_t::Key) against a source's triangle order
 //////////////////////////////////////////////////////////////////////////////////////
-// lmtools wldkeys <mst> <folder of .wld> [<world>...] [-v]
+// lmtools wldkeys <mst> <folder of .wld> [<world>...] [-v] [-touch] [-base] [-dump]
+//   -base: each world's first count of the keys and its size; -dump: each source triangle with the volumes it touches
 //
 // pasm's clipper (KongTriClipper.cpp ClipTri) walks the cell tree once with each source triangle's bounding sphere, kind after kind, a two-sided
 // kind's backs after its fronts. Each walk takes the next number of one counter, and every volume it meets keeps that number. So a volume's
@@ -99,7 +100,7 @@ namespace Unpasm {
 
 		public static int Run( string[] asArgs ) {
 			bool bSay = asArgs.Contains( "-v" );
-			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x != "-v" ), StringComparer.OrdinalIgnoreCase );
+			var Want = new HashSet<string>( asArgs.Skip( 3 ).Where( x => x[0] != '-' ), StringComparer.OrdinalIgnoreCase );
 			int nW = 0, nWhole = 0, nVols = 0, nRight = 0, nPairs = 0, nSame = 0;
 			using( Mst M = new Mst( asArgs[1] ) ) {
 				foreach( MstEntry e in M.Entries.Where( x => x.Ext == "wld" && (Want.Count == 0 || Want.Contains( x.Base )) ) ) {
@@ -121,6 +122,8 @@ namespace Unpasm {
 					int nGood = V.Count( v => (long)v.Key - Last[v.ID] == nBase ), nP = 0, nS = 0;
 					for( int i = 1; i < V.Count; i++ ) { nP++; if( V[i].Key - (long)V[i - 1].Key == Last[V[i].ID] - (long)Last[V[i - 1].ID] ) nS++; }
 					Console.WriteLine( "{0,-12} {1} source triangles (backs counted); {2} of {3} volumes at one base; {4} of {5} neighbouring keys apart by the source's count", e.Base, L.Count, nGood, V.Count, nS, nP );
+					if( asArgs.Contains( "-base" ) ) Console.WriteLine( "  base {0}, least key {1}, largest {2}, triangles {3}, volumes {4}, cells {5}, portals {6}", nBase, V[0].Key, V[V.Count - 1].Key, L.Count, w.Volumes.Count, w.Cells.Count, w.Portals.Count );
+					if( asArgs.Contains( "-dump" ) ) for( int i = 0; i < L.Count; i++ ) { Hit.Clear(); _Walk( T, nRoot, w, L[i], Hit ); Console.WriteLine( "T\t{0}\t{1}\t{2}\t{3}\t{4}\t{5}", i, L[i].Kind, L[i].M.Layers[0].Texnames[0], L[i].InKind, L[i].Back ? 1 : 0, string.Join( " ", Hit.OrderBy( x => x ) ) ); }
 					nW++; nVols += V.Count; nRight += nGood; nPairs += nP; nSame += nS; if( nGood == V.Count ) nWhole++;
 					if( !bSay ) continue;
 					uint nLast = V[V.Count - 1].Key;

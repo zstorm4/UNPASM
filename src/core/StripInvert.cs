@@ -371,8 +371,23 @@ namespace Unpasm {
 			return j;
 		}
 		// (InTemp: the list faces committed so far; bApply: add this experiment's to them)
+		// (in a run faces are only committed: an experiment that would do does until the ties are read another way, and one that waits for a face does not
+		// while that face is not committed.  Where no hidden face can be read into its strips the answer is kept (--noconskeep); with AnnealAim's starts
+		// (_LearnLater) only while a second face is waited for too, or none is)
+		public static bool ConsKeep = true;
+		static int s_nConsRun;
+		int m_nConsDeep;
+		bool m_bConsLearnt;
 		bool _Cons( SExp x, int[] Ord, bool[] InTemp, bool bApply ) {
+			if( x.AskRun == s_nConsRun && x.AskPred == ListPred && m_nConsDeep == 0 ) {
+				if( x.Ask == 1 ) { if( !bApply ) return true; }
+				else if( x.Ask == 2 && (x.Q0 < 0 || !InTemp[x.Q0]) && (x.Q1 < 0 || (!InTemp[x.Q1] && !InTemp[x.Q2])) ) return false;
+			}
 			if( m_bHidOwn && !m_bInCons ) return _ConsOwn( x, Ord, InTemp, bApply );
+			if( m_nConsDeep == 0 ) m_bConsLearnt = false;
+			int[][] PredIn = ListPred;
+			int nQ0 = -1, nQ1 = -1, nQ2 = -1;
+			bool bKeep = ConsKeep && m_nConsDeep == 0;
 			_Added.Clear();
 			bool bOK = true;
 			foreach( SPiece p in Sim.Pieces( x ) ) {
@@ -383,11 +398,14 @@ namespace Unpasm {
 						if( id < 0 ) { i += 2; continue; }
 						if( id >= NList ) { bOK = false; break; }
 						// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
-						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
+						foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; nQ0 = q; break; }
+						if( !bOK && bKeep && m_bAim && AnnealOwed ) bKeep = _LaterWaits( p, InTemp, out nQ1, out nQ2 );
 						if( !bOK && HiddenLearn && (m_bHidOwn ? _LearnOwn( p, Ord, InTemp ) || _LearnOther( x, p, Ord, InTemp ) || _LearnLater( p, Ord, InTemp ) : _LearnHidden( Sim.Faces( p ), Ord, InTemp )) ) {
 							// (the ties read again with a hidden face: the experiment from the start)
 							foreach( int a in _Added ) InTemp[a] = false;
-							return _Cons( x, Ord, InTemp, bApply );
+							m_bConsLearnt = true;
+							m_nConsDeep++;
+							try { return _Cons( x, Ord, InTemp, bApply ); } finally { m_nConsDeep--; }
 						}
 						if( bOK ) { InTemp[id] = true; _Added.Add( id ); }
 					}
@@ -397,13 +415,17 @@ namespace Unpasm {
 					if( j < 0 ) bOK = false;
 					else if( StripPred != null ) {
 						// (the strips that must be committed before this one, for the strips to come out in their order)
-						foreach( int q in StripPred[j] ) if( !InTemp[N + q] ) { bOK = false; break; }
+						foreach( int q in StripPred[j] ) if( !InTemp[N + q] ) { bOK = false; nQ0 = N + q; break; }
 						if( bOK ) { InTemp[N + j] = true; _Added.Add( N + j ); }
 					}
 				}
 				if( !bOK ) break;
 			}
 			if( !bOK || !bApply ) foreach( int id in _Added ) InTemp[id] = false;
+			if( bKeep && !m_bConsLearnt && x.Fake != 2 ) {
+				if( x.Fake == 0 ) { x.Fake = 1; foreach( SPiece p in Sim.Pieces( x ) ) if( p.Count < StripSim.MinStrip ) foreach( int g in p.G ) if( g < 0 ) x.Fake = 2; }
+				if( x.Fake == 1 ) { x.AskRun = s_nConsRun; x.AskPred = PredIn; x.Ask = (sbyte)(bOK ? 1 : 2); x.Q0 = nQ0; x.Q1 = nQ1; x.Q2 = nQ2; }
+			}
 			return bOK;
 		}
 
@@ -685,6 +707,7 @@ namespace Unpasm {
 			Sim.Init( anFV, N, MaxVS, Ord );
 			if( bRecord ) R.StrRound = Enumerable.Repeat( int.MaxValue, N ).ToArray();
 			bool[] InTemp = new bool[N + TStrips.Count];
+			s_nConsRun++;
 			int nRound = 0;
 			while( true ) {
 				bool bMore = Sim.Round();
@@ -766,6 +789,7 @@ namespace Unpasm {
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
+			s_nConsRun++;
 			for( int nRound = 0; nRound <= nUpTo; nRound++ ) {
 				Tab t = new Tab { Starts = Sim.PeekStarts(), BestVal = new float[N], BestCons = new bool[N], BestExp = new int[N] };
 				for( int p = 0; p < N; p++ ) {
@@ -2531,6 +2555,7 @@ namespace Unpasm {
 			int[] anFV = _FV( Ord, Rot );
 			Sim.Init( anFV, N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
+			s_nConsRun++;
 			int nRound = 0;
 			Sim.Hold = true;
 			try {

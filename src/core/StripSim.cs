@@ -54,6 +54,11 @@ namespace Unpasm {
 		public int[] Deg, End;			// (End: each strip's end in F)
 		public SPiece[] P;
 		public SComp[] After;			// (what committing it leaves of the faces it was run among)
+		// (StripInvert._Cons's last answer: the run it was given in, the ties it went by; 1 it would do, 2 it would not while Q0 is not committed, nor Q1 and
+		// Q2 (-1: nothing to wait for).  Fake: has it a swap's hidden face: 1 no, 2 yes)
+		public int AskRun, Q0, Q1, Q2;
+		public int[][] AskPred;
+		public sbyte Ask, Fake;
 	}
 	// The six experiments of a face among the faces of its set...
 	class SFace {

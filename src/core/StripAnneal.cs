@@ -145,6 +145,22 @@ namespace Unpasm {
 			}
 			if( Left != null ) m_Owed = Left.Count > 0 ? Left.ToArray() : null;
 		}
+		// (what _LearnLater goes by first: the faces the strip waits for that are not its own.  Two, and it reads nothing while both are left (q1, q2); none, and
+		// never; one: false, it may)
+		bool _LaterWaits( SPiece p, bool[] InTemp, out int q1, out int q2 ) {
+			q1 = q2 = -1;
+			for( int i = 0; i < p.G.Length; i++ ) {
+				int id = p.G[i];
+				if( id < 0 ) { i += 2; continue; }
+				if( id >= NList ) { q1 = q2 = -1; return true; }
+				foreach( int q in ListPred[id] ) {
+					if( InTemp[q] || q == q1 || Array.IndexOf( p.G, q ) >= 0 ) continue;
+					if( q1 >= 0 ) { q2 = q; return true; }
+					q1 = q;
+				}
+			}
+			return q1 < 0;
+		}
 		bool _LearnLater( SPiece p, int[] Ord, bool[] InTemp ) {
 			if( !m_bAim || !AnnealOwed || m_nHidDeep >= HiddenLearnMax ) return false;
 			int nWait = -1, nWaits = 0;
@@ -429,6 +445,7 @@ namespace Unpasm {
 			_HidBase();
 			Sim.Init( _FV( Ord, Rot ), N, MaxVS, Ord );
 			bool[] InTemp = new bool[N + TStrips.Count];
+			s_nConsRun++;
 			int nLeft = N;
 			while( nLeft > 0 ) {
 				int[] Starts = bRecord ? Sim.PeekStarts() : null;

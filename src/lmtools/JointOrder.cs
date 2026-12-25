@@ -60,6 +60,8 @@ namespace Unpasm {
 					}
 				}
 			}
+			// (walkjoind: a chart of other triangles than retail's counts first; until those are gone the places after them say nothing)
+			public static bool ShapesFirst;
 			public int Exact( List<int> O, HashSet<int> Hot = null ) {
 				var P0 = new List<int>(); var P1 = new List<int>(); foreach( int i in O ) { List<int> L; if( Mine.TryGetValue( i, out L ) ) foreach( int t in L ) (Side[t] == 0 ? P0 : P1).Add( t ); }
 				var Perm = No.ToList(); for( int k = 0; k < P0.Count; k++ ) Perm[Slot0[k]] = P0[k]; for( int k = 0; k < P1.Count; k++ ) Perm[Slot1[k]] = P1[k];
@@ -75,15 +77,16 @@ namespace Unpasm {
 					if( nFd[k] >= 3 ) continue; Nx.Clear(); foreach( int[] q in m_Pairs[Perm[k]] ) { int r = Rk[q[0]]; if( r > k ) Nx.Add( new[] { r, q[1], q[2] } ); } if( Nx.Count > 1 ) Nx.Sort( ( a, b ) => a[0].CompareTo( b[0] ) );
 					foreach( int[] q in Nx ) { if( nFd[k] >= 3 ) break; E[3 * k + q[1]] = q[0]; nFd[k]++; E[3 * q[0] + q[2]] = k; nFd[q[0]]++; }
 				}
-				var Taken = new bool[nT]; int[] Top = new int[PgW]; int nBad = 0; var Todo = new Stack<int>(); var Ct = new List<int>();
+				var Unlike = new HashSet<int>(); var Taken = new bool[nT]; int[] Top = new int[PgW]; int nBad = 0; var Todo = new Stack<int>(); var Ct = new List<int>();
 				for( int k0 = 0; k0 < nT; k0++ ) {
 					LightPack.Tri t0 = All[Perm[k0]]; if( Taken[k0] || t0.Vol != Vol || t0.Unlit ) continue; float[] n0 = t0.N; int nAxis = LightPack._Axis( n0 ); Taken[k0] = true; Ct.Clear(); Ct.Add( Perm[k0] ); Todo.Push( k0 );
 					while( Todo.Count > 0 ) { int k = Todo.Pop(); for( int e = 0; e < 3; e++ ) { int z = E[3 * k + e]; if( z < 0 || Taken[z] ) continue; LightPack.Tri tz = All[Perm[z]]; if( tz.Unlit || tz.Vol != Vol ) continue; float[] m = tz.N; float fDot = n0[0] * m[0] + n0[1] * m[1] + n0[2] * m[2]; if( !(fDot > 0.9f) || LightPack._Axis( m ) != nAxis ) continue; Taken[z] = true; Ct.Add( Perm[z] ); Todo.Push( z ); } }
 					RChart r; bool bSame = OfAll.TryGetValue( Perm[k0], out r ) && r.Tris.Count == Ct.Count; if( bSame ) foreach( int t in Ct ) { RChart q; if( !OfAll.TryGetValue( t, out q ) || q != r ) { bSame = false; break; } }
 					int w, h; if( bSame ) { w = r.W; h = r.H; } else { var c = new LightPack.Chart(); c.Tris = Ct.ToList(); LightPack._Boxes( All, new List<LightPack.Chart> { c }, (float)Lumel ); w = Math.Min( Math.Max( c.W, 6 ), PgW ); h = Math.Min( Math.Max( c.H, 6 ), PgH ); }
 					int nAt, nLow; bool bFit = _Place( Top, PgW, PgH, w, h, out nAt, out nLow ); if( !bFit ) { nBad += 1000; break; } for( int k = 0; k < w; k++ ) Top[nAt + k] = nLow + h;
-					if( !bSame || r.U != nAt || r.V != nLow ) { nBad += Ct.Count; if( Hot != null ) foreach( int t in Ct ) { int hh; if( ItemAt.TryGetValue( t, out hh ) ) Hot.Add( hh ); } }
+					if( !bSame || r.U != nAt || r.V != nLow ) { nBad += Ct.Count + (ShapesFirst && !bSame ? 5000 : 0); if( Hot != null ) foreach( int t in Ct ) { int hh; if( ItemAt.TryGetValue( t, out hh ) ) (ShapesFirst && !bSame ? Unlike : Hot).Add( hh ); } }
 				}
+				if( Hot != null && Unlike.Count > 0 ) { Hot.Clear(); Hot.UnionWith( Unlike ); }
 				return nBad;
 			}
 			internal List<LightPack.Tri> All; internal Dictionary<int, List<int>> Mine = new Dictionary<int, List<int>>(); internal Dictionary<int, int> Side = new Dictionary<int, int>(), ItemAt = new Dictionary<int, int>(); internal List<int> Slot0 = new List<int>(), Slot1 = new List<int>();
@@ -2162,7 +2165,7 @@ namespace Unpasm {
 
 		// The volume's segment has an average of its own: every material's corners in pasm's order, each material's triangles as the source has them (not list by
 		// list), a two-sided one's backs after its fronts, the undrawn ones too; the count's inverse as the processor's rcpss gives it...
-		static float[][] _SegCorners( ApeSegment sg, List<ApeMaterial> Kong, Func<ApeMaterial, IEnumerable<uint>> IdxOf ) {
+		internal static float[][] _SegCorners( ApeSegment sg, List<ApeMaterial> Kong, Func<ApeMaterial, IEnumerable<uint>> IdxOf ) {
 			var Out = new List<float[]>();
 			foreach( ApeMaterial m in Kong ) {
 				uint[] I = IdxOf( m ).ToArray(); foreach( uint i in I ) { Vec3 p = sg.Verts[(int)i].Pos; Out.Add( new[] { p.X, p.Y, p.Z } ); }

@@ -66,7 +66,7 @@
 //                      apetris' edit is ApeTris.Apply, the tables are read by DataFiles, the lights files by LightsFile
 //                      (core\, shared with unpasm); the usage says lmtools.
 // 12/16/26 Claude      mtx30: retail animations back to 30 fps sources of proper rotations that pasm compiles to the same bytes
-// 12/25/26 Claude      walksums, kindcharts, walkjoinb, walkjoinc.
+// 12/25/26 Claude      walksums, kindcharts, walkjoinb, walkjoinc, walkjoind.
 //                      (Rev30*.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
@@ -151,6 +151,7 @@ namespace Unpasm {
 				case "walkjoin":	return WalkJoin.Run( asArgs );
 				case "walkjoinb":	return WalkJoinB.Run( asArgs );
 				case "walkjoinc":	return WalkJoinC.Run( asArgs );
+				case "walkjoind":	return WalkJoinD.Run( asArgs );
 				case "onelayer":	return OneLayer.Run( asArgs );
 				case "vertdiff":	return VertDiff.Run( asArgs );
 				case "matdump":	return MatDump.Run( asArgs );

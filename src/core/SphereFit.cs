@@ -769,6 +769,52 @@ namespace Unpasm {
 			return false;
 		}
 
+		// The sum of a segment's corners as its vertices are moved about: the corners' positions side by side and the sum before each, so a move is added
+		// from its vertex's first corner on, and no further than where the sum past its last is the one before the move again...
+		class _Runs {
+			readonly int _n;
+			readonly int[][] _At;			// (a vertex's corners)
+			readonly float[] _X, _Pre;		// (by axis: _n and _n + 1 each)
+			readonly float _fRcp;
+			public _Runs( _Seg g, float fRcp ) {
+				_n = g.Seq.Length; _fRcp = fRcp;
+				_X = new float[_n * 3]; _Pre = new float[(_n + 1) * 3];
+				List<int>[] A = new List<int>[g.P.Length];
+				for( int k = 0; k < _n; k++ ) { int v = g.Seq[k]; if( A[v] == null ) A[v] = new List<int>(); A[v].Add( k ); }
+				_At = A.Select( L => L == null ? null : L.ToArray() ).ToArray();
+				Read( g );
+			}
+			public void Read( _Seg g ) {
+				for( int k = 0; k < _n; k++ ) { float[] q = g.P[g.Seq[k]]; _X[k] = q[0]; _X[_n + k] = q[1]; _X[_n * 2 + k] = q[2]; }
+				Keep( 0 );
+			}
+			public void Put( int v, float[] q ) { foreach( int k in _At[v] ) { _X[k] = q[0]; _X[_n + k] = q[1]; _X[_n * 2 + k] = q[2]; } }
+			public int First( int v ) { return _At[v][0]; }
+			public int Last( int v ) { return _At[v][_At[v].Length - 1]; }
+			// (the centre with the corners as put, those before nLo and after nHi as kept)
+			public unsafe float Centre( int j, int nLo, int nHi ) {
+				fixed( float* pX = &_X[_n * j], pP = &_Pre[(_n + 1) * j] ) {
+					float f = pP[nLo];
+					int k = nLo;
+					for( ; k <= nHi; k++ ) f = (float)(f + pX[k]);
+					while( k < _n ) {
+						if( f == pP[k] && f != 0 ) return (float)(pP[_n] * _fRcp);
+						for( int nTo = Math.Min( _n, k + 8 ); k < nTo; k++ ) f = (float)(f + pX[k]);
+					}
+					return (float)(f * _fRcp);
+				}
+			}
+			// (the corners as put are the ones to go on from, from nLo on)
+			public void Keep( int nLo ) {
+				for( int j = 0; j < 3; j++ ) {
+					int x = _n * j, p = (_n + 1) * j;
+					float f = nLo == 0 ? 0 : _Pre[p + nLo];
+					for( int k = nLo; k < _n; k++ ) { _Pre[p + k] = f; f = (float)(f + _X[x + k]); }
+					_Pre[p + _n] = f;
+				}
+			}
+		}
+
 		// The others moved among their candidates until the three sums give the centre...
 		static bool _Sum( _Seg g, List<float[]>[] C, int nKeep, float[] afW, float fRcp, int nSeed, bool bPairs ) {
 			float[] afC = { _Centre( g, 0, fRcp ), _Centre( g, 1, fRcp ), _Centre( g, 2, fRcp ) };
@@ -782,6 +828,7 @@ namespace Unpasm {
 			// does not stop a step short; the best positions met are those returned)
 			float[][] Best = g.P.Select( p => p == null ? null : (float[])p.Clone() ).ToArray();
 			long nBestE = nE;
+			_Runs Sums = new _Runs( g, fRcp );
 			for( int nTry = 0; nTry < Tries && nBestE != 0; nTry++ ) {
 				int i = anFree[Rng.Next( anFree.Length )];
 				float[] Old = g.P[i], New = C[i][Rng.Next( C[i].Count )];
@@ -801,10 +848,17 @@ namespace Unpasm {
 				}
 				float[] afN = (float[])afC.Clone();
 				g.P[i] = New;
-				for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] || (i2 >= 0 && g.P[i2][j] != Old2[j]) ) afN[j] = _Centre( g, j, fRcp );
+				int nLo = Sums.First( i ), nHi = Sums.Last( i );
+				Sums.Put( i, New );
+				if( i2 >= 0 ) { Sums.Put( i2, g.P[i2] ); nLo = Math.Min( nLo, Sums.First( i2 ) ); nHi = Math.Max( nHi, Sums.Last( i2 ) ); }
+				for( int j = 0; j < 3; j++ ) if( New[j] != Old[j] || (i2 >= 0 && g.P[i2][j] != Old2[j]) ) afN[j] = Sums.Centre( j, nLo, nHi );
 				long nN = Err( afN );
-				if( nN == nE && afN[0] == afC[0] && afN[1] == afC[1] && afN[2] == afC[2] ) { g.P[i] = Old; if( i2 >= 0 ) g.P[i2] = Old2; continue; }
-				if( nN > nE && !(nN <= nE + 2 + nE / 4 && Rng.Next( 16 ) == 0) ) { g.P[i] = Old; if( i2 >= 0 ) g.P[i2] = Old2; continue; }
+				if( (nN == nE && afN[0] == afC[0] && afN[1] == afC[1] && afN[2] == afC[2]) || (nN > nE && !(nN <= nE + 2 + nE / 4 && Rng.Next( 16 ) == 0)) ) {
+					g.P[i] = Old; Sums.Put( i, Old );
+					if( i2 >= 0 ) { g.P[i2] = Old2; Sums.Put( i2, Old2 ); }
+					continue;
+				}
+				Sums.Keep( nLo );
 				nE = nN; afC = afN;
 				if( nE < nBestE ) { nBestE = nE; foreach( int k in g.Used ) Best[k] = g.P[k]; }
 			}
@@ -814,6 +868,7 @@ namespace Unpasm {
 			// (the pair pass: what is left, axis by axis with moves that change that coordinate only, so an axis put right stays
 			// right; one or two such moves a try...)
 			if( bPairs && nE != 0 ) {
+				Sums.Read( g );
 				for( int j = 0; j < 3; j++ ) {
 					long nJ = Math.Abs( _Steps( afC[j], afW[j] ) );
 					if( nJ == 0 ) continue;
@@ -825,15 +880,23 @@ namespace Unpasm {
 							int i = anFree[Rng.Next( anFree.Length )];
 							if( nDone > 0 && ai[0] == i ) continue;
 							float[] Old = g.P[i];
-							List<float[]> Axis = C[i].Where( q => q[j] != Old[j] && q[(j + 1) % 3] == Old[(j + 1) % 3] && q[(j + 2) % 3] == Old[(j + 2) % 3] ).ToList();
-							if( Axis.Count == 0 ) continue;
+							int j1 = (j + 1) % 3, j2 = (j + 2) % 3, nAxis = 0;
+							List<float[]> Ci = C[i];
+							float o0 = Old[j], o1 = Old[j1], o2 = Old[j2];
+							for( int k = 0; k < Ci.Count; k++ ) { float[] q = Ci[k]; if( q[j] != o0 && q[j1] == o1 && q[j2] == o2 ) nAxis++; }
+							if( nAxis == 0 ) continue;
 							ai[nDone] = i; aOld[nDone] = Old; nDone++;
-							g.P[i] = Axis[Rng.Next( Axis.Count )];
+							int nPick = Rng.Next( nAxis );
+							for( int k = 0; k < Ci.Count; k++ ) { float[] q = Ci[k]; if( q[j] != o0 && q[j1] == o1 && q[j2] == o2 && nPick-- == 0 ) { g.P[i] = q; break; } }
+							Sums.Put( i, g.P[i] );
 						}
 						if( nDone == 0 ) continue;
-						float fN = _Centre( g, j, fRcp );
+						int nLo = Sums.First( ai[0] ), nHi = Sums.Last( ai[0] );
+						if( nDone > 1 ) { nLo = Math.Min( nLo, Sums.First( ai[1] ) ); nHi = Math.Max( nHi, Sums.Last( ai[1] ) ); }
+						float fN = Sums.Centre( j, nLo, nHi );
 						long nN = Math.Abs( _Steps( fN, afW[j] ) );
-						if( nN > nJ && !(nN <= nJ + 2 + nJ / 4 && Rng.Next( 16 ) == 0) ) { for( int m = nDone - 1; m >= 0; m-- ) g.P[ai[m]] = aOld[m]; continue; }
+						if( nN > nJ && !(nN <= nJ + 2 + nJ / 4 && Rng.Next( 16 ) == 0) ) { for( int m = nDone - 1; m >= 0; m-- ) { g.P[ai[m]] = aOld[m]; Sums.Put( ai[m], aOld[m] ); } continue; }
+						Sums.Keep( nLo );
 						nJ = nN; afC[j] = fN;
 						if( nJ == 0 ) break;
 					}

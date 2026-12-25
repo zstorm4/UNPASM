@@ -54,6 +54,11 @@ namespace Unpasm {
 		public int[] Deg, End;			// (End: each strip's end in F)
 		public SPiece[] P;
 		public SComp[] After;			// (what committing it leaves of the faces it was run among)
+		// (StripInvert._Cons's last answer: the run it was given in, the ties it went by; 1 it would do, 2 it would not while Q0 is not committed, nor Q1 and
+		// Q2 (-1: nothing to wait for).  Fake: has it a swap's hidden face: 1 no, 2 yes)
+		public int AskRun, Q0, Q1, Q2;
+		public int[][] AskPred;
+		public sbyte Ask, Fake;
 	}
 	// The six experiments of a face among the faces of its set...
 	class SFace {
@@ -132,6 +137,7 @@ namespace Unpasm {
 				StripId = new int[N]; _TestStripId = new int[N]; _Mark = new int[N]; _Pos = new int[N];
 				_EV0 = new int[N * 3]; _EV1 = new int[N * 3]; _EF0 = new int[N * 3]; _EF1 = new int[N * 3]; _EN0 = new int[N * 3]; _EN1 = new int[N * 3];
 				_IdentId = Enumerable.Range( 0, N ).ToArray();
+				_BeC = new SComp[N]; _BeX = new SExp[N]; _BeN = new int[N]; _BeAt = new int[N]; _BeWork = new long[N]; _Nx = new int[N + 1];
 			}
 			if( _Head == null || _Head.Length < nMaxV + 1 ) { _Head = new int[nMaxV + 1]; _Stamp = new int[nMaxV + 1]; _nStamp = 0; _Sig = new ulong[nMaxV + 1]; _SigAt = new int[nMaxV + 1]; _nInit = 0; _VisAt = new int[nMaxV + 1]; _nVis = 0; ClearMemo(); }
 			if( N >= 0xffff || nMaxV > 0xffff ) throw new ArgumentException( "a list of " + N + " faces, vertices to " + nMaxV );
@@ -141,6 +147,8 @@ namespace Unpasm {
 			_nInit++;
 			_nNM = 0;
 			int[] FE = _FE, EF0 = _EF0, EF1 = _EF1, Head = _Head;
+			if( _nInit == 1 ) Array.Clear( _BeAt, 0, _BeAt.Length );		// (counted anew)
+			for( int i = 0; i <= N; i++ ) _Nx[i] = i;
 			int n3 = N * 3;
 			for( int i = 0; i < n3; i++ ) Head[anFV[i]] = -1;
 			_nEdges = 0;
@@ -396,6 +404,13 @@ namespace Unpasm {
 			return an;
 		}
 
+		// (the first face from there on that is in no strip yet, or N: _Nx leads past those that are)
+		int[] _Nx;
+		int _NextLeft( int i ) {
+			int[] Nx = _Nx;
+			while( Nx[i] != i ) i = Nx[i] = Nx[Nx[i]];
+			return i;
+		}
 		int _ResetPoint() {
 			int result = -1, startPoint;
 			if( _bFirstTime ) {
@@ -406,11 +421,9 @@ namespace Unpasm {
 			}
 			if( startPoint == -1 ) startPoint = NvStrip.JumpTo( N, _fMeshJump );
 			_nLastStart = startPoint;
-			int i = startPoint;
-			do {
-				if( StripId[i] < 0 ) { result = i; break; }
-				if( ++i >= N ) i = 0;
-			} while( i != startPoint );
+			int i = _NextLeft( startPoint );
+			if( i == N ) i = _NextLeft( 0 );
+			if( i < N ) result = i;
 			_fMeshJump += 0.1f;
 			if( _fMeshJump > 1.0f ) _fMeshJump = 0.05f;
 			return result;
@@ -472,7 +485,20 @@ namespace Unpasm {
 		}
 
 		// The six experiments of a face (as a reset point would try them): the one worth most (the first of equals: nBest)...
+		// (kept by the face's place while the run has the same faces about it: _BeAt the Init, _BeC the faces it hangs together with)
+		SComp[] _BeC;
+		SExp[] _BeX;
+		int[] _BeN, _BeAt;
+		long[] _BeWork;
 		public SExp BestExperiment( int nFace, out int nBest ) {
+			SComp C = _Comp[_Id[nFace]];
+			if( _BeAt[nFace] == _nInit && _BeC[nFace] == C ) { Hits++; Work += _BeWork[nFace]; nBest = _BeN[nFace]; return _BeX[nFace]; }
+			long nWork = Work;
+			SExp x = _BestOf( nFace, out nBest );
+			_BeAt[nFace] = _nInit; _BeC[nFace] = C; _BeX[nFace] = x; _BeN[nFace] = nBest; _BeWork[nFace] = Work - nWork;
+			return x;
+		}
+		SExp _BestOf( int nFace, out int nBest ) {
 			int nId = _Id[nFace];
 			SComp C = _Comp[nId];
 			int nAt = _At[nId];
@@ -582,7 +608,7 @@ namespace Unpasm {
 			foreach( ushort id in x.F ) {
 				if( id == 0xffff ) continue;
 				int p = _Pos[id];
-				_Mark[p] = int.MaxValue; StripId[p] = 0;
+				_Mark[p] = int.MaxValue; StripId[p] = 0; _Nx[p] = p + 1;
 				_Comp[id] = null;
 			}
 			if( x.After == null ) {

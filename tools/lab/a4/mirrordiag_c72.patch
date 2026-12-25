@@ -1,0 +1,63 @@
+diff --git a/src/core/SphereFit.cs b/src/core/SphereFit.cs
+index 9bb6ab7..60aec7a 100644
+--- a/src/core/SphereFit.cs
++++ b/src/core/SphereFit.cs
+@@ -375,7 +375,7 @@ namespace Unpasm {
+ #endif
+ 				}
+ #if LMTOOLS
+-				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _RadiusDiag( Mesh, g, W ); }
++				if( !bDone && _bDiag && !bBox ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _RadiusDiag( Mesh, g, W ); _MirrorDiag( Mesh, g, W ); }
+ 				if( !bDone && _bDiag && !bBox && g.Used.Length > WideVerts ) { g.P = Was.Select( p => p == null ? null : (float[])p.Clone() ).ToArray(); _Feasible( Mesh, g, W ); }
+ #endif
+ 				if( !bDone ) { g.P = Was; Left++; continue; }
+@@ -448,6 +448,49 @@ namespace Unpasm {
+ 			s_bWide = false; s_bCell = false;
+ 			g.Cand = new List<float[]>[g.P.Length];
+ 		}
++		// (diagnostic: an axis off while the other two are right.  Two triangles whose corners agree in the other two
++		// coordinates (mirror twins across that axis' plane) can change places in the sum without moving the other two
++		// sums: how many such pairs the sequence has, and what the axis' centre becomes for each single exchange, whether
++		// or not the stripper allows it)
++		static void _MirrorDiag( XbMesh Mesh, _Seg g, Sphere W ) {
++			float fRcp = IntelSse.Rcp( (float)g.Seq.Length );
++			float[] afW = { W.Pos.X, W.Pos.Y, W.Pos.Z };
++			for( int j = 0; j < 3; j++ ) {
++				int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
++				if( _Centre( g, j, fRcp ) == afW[j] || _Centre( g, j1, fRcp ) != afW[j1] || _Centre( g, j2, fRcp ) != afW[j2] ) continue;
++				int nTris = g.Seq.Length / 3;
++				Dictionary<string, List<int>> Groups = new Dictionary<string, List<int>>();
++				for( int t = 0; t < nTris; t++ ) {
++					string sKey = "";
++					for( int k = 0; k < 3; k++ ) { float[] p = g.P[g.Seq[t * 3 + k]]; sKey += BitConverter.ToInt32( BitConverter.GetBytes( p[j1] ), 0 ) + "," + BitConverter.ToInt32( BitConverter.GetBytes( p[j2] ), 0 ) + ";"; }
++					List<int> L;
++					if( !Groups.TryGetValue( sKey, out L ) ) Groups[sKey] = L = new List<int>();
++					L.Add( t );
++				}
++				int nPairs = 0, nRight = 0, nDiffer = 0;
++				long nNow = _Steps( _Centre( g, j, fRcp ), afW[j] ), nBest = nNow;
++				SortedDictionary<long, int> Hist = new SortedDictionary<long, int>();
++				int[] Seq0 = g.Seq;
++				foreach( List<int> L in Groups.Values ) for( int a = 0; a < L.Count; a++ ) for( int b = a + 1; b < L.Count; b++ ) {
++					int ta = L[a], tb = L[b];
++					bool bSame = true;
++					for( int k = 0; k < 3; k++ ) if( g.P[Seq0[ta * 3 + k]][j] != g.P[Seq0[tb * 3 + k]][j] ) bSame = false;
++					if( bSame ) continue;
++					nPairs++;
++					int[] S = (int[])Seq0.Clone();
++					for( int k = 0; k < 3; k++ ) { S[ta * 3 + k] = Seq0[tb * 3 + k]; S[tb * 3 + k] = Seq0[ta * 3 + k]; }
++					g.Seq = S;
++					long n = _Steps( _Centre( g, j, fRcp ), afW[j] );
++					g.Seq = Seq0;
++					if( n != nNow ) nDiffer++;
++					if( n == 0 ) nRight++;
++					if( Math.Abs( n ) < Math.Abs( nBest ) ) nBest = n;
++					int c; Hist.TryGetValue( n, out c ); Hist[n] = c + 1;
++				}
++				Console.WriteLine( "    spherefit mirror: {0} seg {1} axis {2} ({3} steps off, the other two right): {4} triangles, {5} pairs that agree in the other two coordinates corner by corner; exchanged one pair at a time: {6} move the centre, {7} give it, nearest {8} steps; steps: {9}",
++					Mesh.Name, g.S, j, nNow, nTris, nPairs, nDiffer, nRight, nBest, string.Join( " ", Hist.Select( kv => kv.Key + "x" + kv.Value ) ) );
++			}
++		}
+ #endif
+ 
+ 		// The mesh header's box: a side that the positions found miss by a little has a rigid vertex whose art position was

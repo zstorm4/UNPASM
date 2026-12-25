@@ -1,0 +1,7 @@
+exec(open('../../work/e17.py',encoding='utf-8').read().split("ed('core/Recovery")[0])
+ed('lmtools/JointOrder.cs',[
+("				for( int nRound = 0; nRound < nRounds; nRound++ ) {\n					Rank = _Rank( x, ByLists()","				int nSince = 0; var Clock = System.Diagnostics.Stopwatch.StartNew();\n				for( int nRound = 0; nRound < nRounds && nSince < 60; nRound++ ) {\n					Rank = _Rank( x, ByLists()"),
+("					if( nC < nBest ) { nBest = nC; foreach( LJ a in Lists ) BestP[a] = Tuple.Create( a.P, a.K ); }\n					if( nC == 0 ) break;","					nSince++; if( nC < nBest ) { nBest = nC; nSince = 0; foreach( LJ a in Lists ) BestP[a] = Tuple.Create( a.P, a.K ); }\n					if( nC == 0 ) break; if( bSay && nRound % 20 == 19 ) Console.WriteLine( \"      {0}: round {1}, {2} circles, best {3}, {4} lists made anew, {5:0} s\", sTex, nRound + 1, nC, nBest, nRemade, Clock.Elapsed.TotalSeconds );"),
+("						string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 400, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ) ); if( P == null ) continue;","""						// (first with the cut triangles held to the order, then with it as a wish)
+						string sSay; List<int[]> P = _SolveUnits( a, Par, Cu, 60, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ), k => a.T[k] >= 0 && Par.ContainsKey( a.T[k] ) ? RankOf( a.T[k] ) : -1 ); if( P == null && nRound % 2 == 1 ) P = _SolveUnits( a, Par, Cu, 400, Rng.Next( 100000 ), out sSay, k => RankOf( a.T[k] ) ); if( P == null ) continue;"""),
+])

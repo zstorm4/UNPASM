@@ -1,0 +1,3 @@
+# sums.sh <build> <in> <out> <n> <world>...
+cd /d/unpasm-source/Output/meshwork/ww4; B=$1; I=$2; O=$3; N=$4; shift 4
+for w in "$@"; do [ -f $I/$w.wld ] || continue; ST=st2 XTRA="-walk 300 -kin ../w5/par_mp/$w.tsv -tie 40 -sums $N ${ALTS}" bash work/merge.sh $B $I $O $w | tail -1 | cut -c1-160; grep "average\|one order\|segment of" log/${O}_$w.log | tail -5 | cut -c1-200; done; echo SUMS_END

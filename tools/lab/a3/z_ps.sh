@@ -1,0 +1,1 @@
+cd /d/unpasm-source/Output/meshwork/a3; UNPASM_SPHDIAG=1 b240/lmtools.exe sphemu pl60/APE ../ret_raw | grep " seg " | cut -c1-110; for f in pl60/APE/*.ape; do m=$(basename $f .ape); cmp -s $f ../best1289/$m.ape && e=equal || e=other; echo "$(date -r $f +%T) $m $e"; done | sort; date +%T

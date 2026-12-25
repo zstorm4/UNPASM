@@ -1,0 +1,3 @@
+# seeds.sh <list> <from seed> <to> <heat> <runs> <start file or -> <folder> <world> <kind>: one list alone from an order, seed after seed, until it is right
+cd /d/unpasm-source/Output/meshwork/w3m; l=$1; L="D:/unpasm-source/Original_Sources/retailxbox.mst $7 data x/wj $8 $9 -all -links -charts"
+for sd in $(seq $2 $3); do if [ "$6" = - ]; then ./${BLD:-y14}/lmtools.exe walkjoin $L -only $l -runs $5 -heat $4 -seed $sd -order x/sd_$l.$sd > x/sd_$l.$sd.out 2>&1; else W3_START=1 ./${BLD:-y14}/lmtools.exe walkjoin $L -lord $6 -only $l -runs $5 -heat $4 -seed $sd -order x/sd_$l.$sd > x/sd_$l.$sd.out 2>&1; fi; c=$(grep "^  cost" x/sd_$l.$sd.out | cut -d' ' -f4 | tr -d :); echo "$l $sd $c"; [ "$c" = 0 ] && break; done; echo SEEDS_DONE

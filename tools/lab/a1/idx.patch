@@ -1,0 +1,38 @@
+diff --git a/src/lmtools/Program.cs b/src/lmtools/Program.cs
+index 2414f29..2f85d18 100644
+--- a/src/lmtools/Program.cs
++++ b/src/lmtools/Program.cs
+@@ -2722,6 +2722,33 @@ namespace Unpasm {
+ 					}
+ 					return 0;
+ 				}
++				case "apestripidx": {
++					// One source material through the port, its strips as the indices CreateStrips writes, the labels renumbered by
++					// first use from <base> (as pasm numbers a VB's vertices).  apestripidx <.ape file> <seg> <material> <base>...
++					ApeFile f = ApeFile.Read( File.ReadAllBytes( asArgs[1] ) );
++					ApeSegment Seg = f.Segments[int.Parse( asArgs[2] )];
++					ApeMaterial Mtl = Seg.Materials[int.Parse( asArgs[3] )];
++					int nBase = int.Parse( asArgs[4] );
++					Dictionary<string, int> Ident = new Dictionary<string, int>();
++					Func<ApeVert, int> Id = v => {
++						string k = string.Join( " ", new[] { v.Pos.X, v.Pos.Y, v.Pos.Z, v.Norm.X, v.Norm.Y, v.Norm.Z, v.R, v.G, v.B, v.A, v.U[0], v.V[0], v.U[1], v.V[1], v.U[2], v.V[2], v.NumWeights, v.BoneIndex[0], v.BoneIndex[1], v.Weight[0], v.Weight[1] }.Select( x => BitConverter.ToUInt32( BitConverter.GetBytes( x ), 0 ).ToString( "x" ) ) );
++						int n;
++						if( !Ident.TryGetValue( k, out n ) ) Ident[k] = n = Ident.Count;
++						return n;
++					};
++					int nTris = (int)Mtl.NumIndices / 3;
++					Dictionary<int, int> First = new Dictionary<int, int>();
++					int[] anIn = new int[nTris * 3];
++					for( int i = 0; i < nTris * 3; i++ ) { int v = Id( Seg.Verts[(int)Seg.Indices[(int)Mtl.FirstIndex + i]] ), n; if( !First.TryGetValue( v, out n ) ) First[v] = n = i; anIn[i] = n; }
++					Dictionary<int, int> Num = new Dictionary<int, int>();
++					foreach( int a in anIn ) if( !Num.ContainsKey( a ) ) Num[a] = nBase + Num.Count;
++					List<List<int>> IS;
++					List<int[]> LF;
++					NvStrip.GenerateIndices( anIn, 24, 12, out IS, out LF );
++					Console.WriteLine( "list: {0}", string.Join( " ", LF.Select( x => string.Join( ",", x.Select( a => Num[a] ) ) ) ) );
++					foreach( List<int> S in IS ) Console.WriteLine( "strip ({0}): {1}", S.Count - 2, string.Join( ",", S.Select( a => Num[a] ) ) );
++					return 0;
++				}
+ 				case "apestrip": {
+ 					// What the NvTriStrip port makes of a source .ape's materials as written (vertices that are equal in everything
+ 					// as one), beside the lists and strips of the mesh pasm compiled from it: apestrip <.ape file> <raw compiled .ape>

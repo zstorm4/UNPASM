@@ -1,0 +1,4 @@
+# seeds.sh <world> <folder> <kind> <seconds> [walkjoin options]: walkjoin over seeds until a kind's lists are all right; best order -> x/sd_<world>.<kind>
+cd /d/unpasm-source/Output/meshwork/w4n; w=$1; d=$2; k=$3; T=$4; shift 4; R=../../../Original_Sources/retailxbox.mst; E=$((SECONDS+T)); b=9999; n=${S0:-1}; mkdir -p x/sd; while [ $SECONDS -lt $E ]; do
+./${BLD:-y2}/lmtools.exe walkjoin $R $d data x/wj $w $k -links -all -seed $n -order x/sd/$w.$k.$n "$@" > x/sd/$w.$k.log 2>&1; c=$(grep "^  cost" x/sd/$w.$k.log | sed 's/  cost \([0-9]*\).*/\1/'); [ -n "$c" ] || { tail -3 x/sd/$w.$k.log; exit; }
+if [ $c -lt $b ]; then b=$c; cp x/sd/$w.$k.$n x/sd_$w.$k.c$c; mv x/sd/$w.$k.$n x/sd_$w.$k; echo "kind $k seed $n $(grep '^  cost' x/sd/$w.$k.log | cut -c1-200) at $SECONDS"; else rm -f x/sd/$w.$k.$n; fi; [ $c = 0 ] && exit; n=$((n+1)); done; echo "kind $k: $n seeds, best $b"

@@ -1,0 +1,4 @@
+exec(open('../../work/e17.py',encoding='utf-8').read().split("ed('core/Recovery")[0])
+ed('lmtools/JointOrder.cs',[
+("					if( bSay ) foreach( string k in Kinds.Where( Und ) ) Console.WriteLine( \"      undrawn kind","					if( bSay ) foreach( string k in Kinds.Where( Und ) ) { var Hs = Orders[k].Select( n => { Vec3[] q = At( n ); return string.Join( \",\", Tl.Tch.Of( q[0], q[1], q[2] ).Where( v => Tl.Far.ContainsKey( v ) ).OrderBy( v => v ) ); } ).GroupBy( h => h ).OrderByDescending( g => g.Key.Length == 0 ? 0 : g.Key.Split( ',' ).Max( v => Tl.Far[int.Parse( v )] ) ); Console.WriteLine( \"      kind {0} touches: {1}\", k, string.Join( \" \", Hs.Select( g => \"[\" + g.Key + \"]x\" + g.Count() ) ) ); }\n					if( bSay ) foreach( string k in Kinds.Where( Und ) ) Console.WriteLine( \"      undrawn kind"),
+])

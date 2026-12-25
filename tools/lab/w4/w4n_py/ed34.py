@@ -1,0 +1,3 @@
+p='D:/unpasm-source/Output/meshwork/w4n/py/twos.py'; s=open(p).read()
+s=s.replace("else: a=min(left,key=lambda n:(In[n],n)); bad+=1","else:\n			a=min(left,key=lambda n:(In[n],n)); bad+=1; q=[a]; seen=set()\n			# (a circle, to be seen)\n			while q[-1] not in seen: seen.add(q[-1]); q.append(next(x for x in left if q[-1] in To[x]))\n			cy=q[q.index(q[-1]):][::-1]; print('   circle',cy,[[kk for kk,c in zip(cn,ch) if any(x==(u,v) for x in zip(c,c[1:]))] for u,v in zip(cy,cy[1:])])",1)
+s=s.replace("ch=[]; tex","ch=[]; cn=[]; tex",1).replace("ch.append(c)","ch.append(c); cn.append(key+('f' if side else 'b'))",1); open(p,'w').write(s)

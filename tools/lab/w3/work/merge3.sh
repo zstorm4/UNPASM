@@ -1,0 +1,3 @@
+# merge.sh <build> <in> <out> <world>...
+cd /d/unpasm-source/Output/meshwork/w3m; R=/d/unpasm-source/Original_Sources/retailxbox.mst; B=$1; I=$2; O=$3; shift 3
+for w in "$@"; do timeout 1800 ./$B/lmtools.exe lmjoint $R $I $w -merge ${ST:-st}/$w.txt -out $O -v $XTRA > log/${O}_$w.log 2>&1; head -1 log/${O}_$w.log | cut -c1-120; echo "   forced $(grep -o '[0-9]* charts out' log/${O}_$w.log | awk '{s+=$1} END{print s}'), off $(grep -o "retail's: [0-9]* -> [0-9]*" log/${O}_$w.log | awk '{a+=$2;b+=$4} END{print a"->"b}'), charts $(./$B/lmtools.exe lmpack rec/$w.wld -check $R $w | grep 'all vol' | cut -d' ' -f3-5) -> $(./$B/lmtools.exe lmpack $O/$w.wld -check $R $w | grep 'all vol'| cut -d' ' -f3-5); $(./$B/lmtools.exe wldkinds $R $O $w -strips work/st_$O.$w.tsv)"; done

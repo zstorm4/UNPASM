@@ -1,0 +1,17 @@
+# patchlab.py <src folder>: W5's source with the lab's needs put in (StripSim's shape fields, the charts in -show, one kind's charts alone, told links, heat on -exact)
+import sys; b='D:/unpasm-source/Output/meshwork/w7/'; d=b+sys.argv[1]+'/'; r=lambda p:open(p,encoding='utf-8-sig').read()
+def put(p,s): open(p,'w',encoding='utf-8').write(s)
+def rep(s,a,c,n=1): assert s.count(a)>=1,a[:70]; return s.replace(a,c,n)
+p=d+'core/StripSim.cs'; s=r(p); s=rep(s,"\tclass SExp {","\tclass SExp {\n\t\tpublic int Shape; public int[] Seq, Need;"); s=rep(s,"\t\tpublic void CommitAt(","\t\tpublic object CompOf( int nFace ) { return _Comp[_Id[nFace]]; }\n\t\tpublic void CommitAt("); put(p,s)
+o=r(b+'srcw6/lmtools/JointOrder.cs'); p=d+'lmtools/JointOrder.cs'; s=r(p)
+i=o.index("\t\t\t// (W7: for the lab's own search)"); j=o.index("\t\t\t// (the charts begun in this order of the items: how many",i); s=rep(s,"\t\t\t// (the charts begun in this order of the items: how many",o[i:j]+"\t\t\t// (the charts begun in this order of the items: how many")
+i=o.index("\t\t\t\t\tif( s_bMine && !bSame"); j=o.index("\t\t\t\t\tint w, h; if( bSame )",i); s=rep(s,"\t\t\t\t\tint w, h; if( bSame )",o[i:j]+"\t\t\t\t\tint w, h; if( bSame )")
+i=o.index("\t\t\t\t\tif( s_bAll && Hot"); j=o.index("\t\t\t\t\tif( !bSame || r.U != nAt",i); s=rep(s,"\t\t\t\t\tif( !bSame || r.U != nAt",o[i:j]+"\t\t\t\t\tif( !bSame || r.U != nAt")
+i=o.index("\t\t\tstatic bool s_bAll ="); j=o.index("\n\t\t\t\tvar P0",i); s=rep(s,"\t\t\tpublic int Exact( List<int> O, HashSet<int> Hot = null ) {",o[i:j]); put(p,s)
+o=r(b+'srcw6/lmtools/WalkJoin.cs'); p=d+'lmtools/WalkJoin.cs'; s=r(p)
+i=s.index('if( Opt( "-show" ) != null ) using( var T = new StreamWriter'); a="SelectMany( x => o.Of[x] ).ToList();\n"; j=s.index(a,i)+len(a); s=s[:j]+"\t\t\t\t\tvar ItP = Cur.Where( o.Of.ContainsKey ).SelectMany( x => o.Of[x].Select( t => x ) ).ToList();\n"+s[j:]
+s=rep(s,'string.Join( " ", P.Select( t => ItemOf[_K( t )] + ":" + string.Join( ",", t ) ) )','string.Join( " ", P.Select( ( t, z9 ) => ItP[z9] + ":" + string.Join( ",", t ) ) )'); s=rep(s,'q.Select( z => ItemOf[_K( P[z] )] )','q.Select( z => ItP[z] )')
+j=s.index("\n\t\t\t\t}\n",i)+len("\n\t\t\t\t}\n"); s=s[:j]+"\t\t\t\tif( Opt( \"-show\" ) != null ) File.AppendAllLines( Opt( \"-show\" ), Lists.Where( o => o.Ch != null ).SelectMany( o => o.Ch.Dump() ) );\n"+s[j:]
+i=o.index(' if( Environment.GetEnvironmentVariable( "EXTRA" ) != null )'); j=o.index('"told" );',i)+9; s=rep(s,'foreach( int[] z in TwoLinks ) Link( z[0], z[1], "two" );','foreach( int[] z in TwoLinks ) Link( z[0], z[1], "two" );'+o[i:j])
+i=o.index("\t\t\t\t\tvar Clock = System.Diagnostics.Stopwatch.StartNew(); int nTry = 0, nTook = 0; HashSet<int> Hot"); j=o.index("\t\t\t\t// (-mend <seconds>",i); i2=s.index("\t\t\t\t\tvar Clock = System.Diagnostics.Stopwatch.StartNew(); int nTry = 0, nTook = 0; HashSet<int> Hot"); j2=s.index("\t\t\t\t// (-mend <seconds>",i2); s=s[:i2]+o[i:j]+s[j2:]; put(p,s)
+s=r(p); i=s.index('if( Opt( "-show" ) != null ) using( var T = new StreamWriter'); j=s.index('o.Ch.Dump()',i); u=s[i:j]; u=u.replace('ItemOf[_K( t )]','IoF( t )').replace('IoF( t ) = kv.Key','ItemOf[_K( t )] = kv.Key').replace('ItemOf[_K( P[i] )]','IoF( P[i] )'); k=u.index('Func<int[], IEnumerable<int>> Strip'); u=u[:k]+'Func<int[], int> IoF = t9 => { int x9; return ItemOf.TryGetValue( _K( t9 ), out x9 ) ? x9 : -1; }; '+u[k:]; s=s[:i]+u+s[j:]; put(p,s); print('patched')

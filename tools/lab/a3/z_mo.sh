@@ -1,0 +1,1 @@
+cd /d/unpasm-source/Output/meshwork/a3; mkdir -p d2; UNPASM_CHAINONLY=1 UNPASM_COMBODIAG=1 UNPASM_RESUMEAPE='D:/unpasm-source/Output/meshwork/a3/s0/APE' timeout 110 b224/lmtools.exe meshes /d/unpasm-source/Original_Sources/retailxbox.mst d2 --flat --jobs 1 --chainrounds 0 "$@" 2>&1 | grep "materials (\|materials in the\|have one\|orders of its" | cut -c1-1800

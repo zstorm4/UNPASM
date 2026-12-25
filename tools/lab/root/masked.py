@@ -1,0 +1,57 @@
+# masked.py <tag> [<tag2>...] : each mesh against retail with the bytes pasm never sets (its own heap leftovers) left out of the compare.
+# With several tags, the first whose file has retail's size is used (spare motifs come from pasm's stack: normal run / debugged run).
+# Writes msk_<tag>.tsv: name, EXACT | MEM (equal but for pasm's memory bytes) | DIFF kinds | SIZE
+import sys, os, collections, struct
+sys.path.insert(0, '.'); import spare
+tags = sys.argv[1:]; R = spare.load('sec_ret.tsv')
+HDR = [(16,16,'hdr sphere'),(32,24,'hdr box'),(56,2,'hdr flags'),(58,2,'hdr collmask'),(60,12,'hdr counts'),(72,32,'hdr lod dist'),(104,32,'hdr pointers')]
+def maskof(a, secs):
+	m = bytearray(len(a))		# 1 = pasm's memory
+	z = a[:16].index(0) if 0 in a[:16] else 15
+	for i in range(z + 1, 16): m[i] = 1
+	for k, o, b in secs:
+		if k == 'segment': m[o+21:o+24] = b'\1\1\1'
+		elif k == 'material':
+			if a[o+32:o+35] == b'\0\0\0': m[o+35] = 1
+			m[o+37] = 1; m[o+40:o+44] = b'\1\1\1\1'
+		elif k == 'collision node':
+			m[o+13] = 1
+			if a[o:o+4] == b'\0\0\0\0': m[o+12] = 1
+		elif k == 'light': m[o+31] = 1; m[o+47] = 1
+		elif k == 'collision indices':
+			e = o + b
+			if e % 4: m[e:e+2] = b'\1\1'
+		elif k == 'collision normals':
+			e = o + b
+			if (b // 12) % 2: m[e:e+4] = b'\1\1\1\1'
+	return m
+def kindmap(secs, n):
+	m = ['gap'] * n
+	for i in range(0, 16): m[i] = 'hdr name'
+	for o, b, k in HDR:
+		for i in range(o, o + b): m[i] = k
+	for k, o, b in secs:
+		if k != 'file':
+			for i in range(o, min(o + b, n)): m[i] = k
+	return m
+out = open('msk_%s.tsv' % tags[0], 'w'); tab = collections.Counter(); kc = collections.Counter()
+for n in sorted(R):
+	a = open('ret_raw/%s.ape' % n, 'rb').read(); b = None
+	for t in tags:
+		p = 'raw_%s/%s.ape' % (t, n)
+		if os.path.exists(p) and os.path.getsize(p) == len(a): b = open(p, 'rb').read(); used = t; break
+	if b is None: out.write('%s\tSIZE\n' % n); tab['SIZE'] += 1; continue
+	if a == b: out.write('%s\tEXACT\t%s\n' % (n, used)); tab['EXACT'] += 1; continue
+	m = maskof(a, R[n]); km = None; c = collections.Counter(); nm = 0
+	for i in range(len(a)):
+		if a[i] != b[i]:
+			if m[i]: nm += 1; continue
+			if km is None: km = kindmap(R[n], len(a))
+			c[km[i]] += 1
+	if not c: out.write('%s\tMEM\t%s\t%d\n' % (n, used, nm)); tab['MEM'] += 1; continue
+	out.write('%s\tDIFF\t%s\t%s\n' % (n, used, ' '.join('%s:%d' % kv for kv in sorted(c.items())))); tab['DIFF'] += 1
+	for k in c: kc[k] += 1
+out.close()
+for k, v in tab.most_common(): print('%5d  %s' % (v, k))
+print('kinds differing among DIFF:')
+for k, v in kc.most_common(): print('%5d  %s' % (v, k))

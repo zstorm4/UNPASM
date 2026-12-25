@@ -1,0 +1,2 @@
+cd /d/unpasm-source/Output/meshwork/w4n; until grep -q RELEND x/rel2.out; do sleep 3; done; cd ../w1; bash relcheck.sh ../w4n/df_out2 w4n_out3 | tail -5; bash ucheck.sh i19 ../w4n/df_out2 ../w4n/rf_out2 w4n_out3 > ../w4n/x/uc3.txt 2>&1
+for w in we11multi11 we15multi15; do for e in wld aid; do cmp $(find relc/u_w4n_out3 -name "$w.$e" | head -1) ../w4n/rf_out2/$w.$e && echo "unpasm.exe = lmtools.exe $w.$e"; done; done; echo RELEND3

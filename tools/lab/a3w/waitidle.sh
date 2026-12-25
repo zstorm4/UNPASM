@@ -1,0 +1,2 @@
+# waits until the main pasm has used under 0.3 s of CPU in 10 s, six times running
+n=0; for i in $(seq 1 330); do c=$(powershell -NoProfile -Command '$p=Get-Process pasm -ErrorAction SilentlyContinue; if($p){$a=$p.CPU; Start-Sleep 10; $p.Refresh(); if($p.CPU-$a -lt 0.3){"idle"}else{"busy"}}else{Start-Sleep 10;"gone"}' | tr -d '\r'); [ "$c" = busy ] && n=0 || n=$((n+1)); [ $n -ge 6 ] && { echo "main pasm $c $(date +%T)"; exit 0; }; done; echo "still busy $(date +%T)"; exit 1

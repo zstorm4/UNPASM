@@ -1,0 +1,1 @@
+export GRP='^(fl|uf)1$:XZ;^(fl|uf)2$:XZ;^(fl|uf)3$:XZ;^(fl|uf)4$:XZ;^(fl|uf)5$:XZ;^(fl|uf)6$:XZ;^(fl|uf)7$:XZ;^(fl|uf)8$:XZ;^(fl|uf)9$:XZ;^(fl|uf)10$:XZ;^(fl|uf)11$:XZ;^(fl|uf)12$:XZ;^(fl|uf)13$:XZ;^(fl|uf)14$:XZ;^(fl|uf)15$:XZ;^(fl|uf)16$:XZ;^sf:cxyz;^bn(40|5[4567])$:Y;^bn50$:exyz;^sp50$:d;^wa:CYxz;^mw:CY;^mw:exz;^n07:xyz;^bn51$:xyz;^di:EY;^n01$:exyz'

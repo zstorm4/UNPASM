@@ -1,0 +1,4 @@
+exec(open('../../work/e17.py',encoding='utf-8').read().split("ed('core/Recovery")[0])
+ed('lmtools/JointOrder.cs',[
+("			// (a two-sided triangle's back is cut by itself, begun at the corner after its front's: what","			if( bSay ) { foreach( var kv in _Bits( All, Par, Cu ) ) { int f = 7; foreach( int b in kv.Value.Values ) f &= b; if( f == 0 ) Console.WriteLine( \"  parent {0}: no first corner for all its lists: {1}; given by the cut {2}\", kv.Key, string.Join( \" \", kv.Value.Select( q => q.Key.Key + \":\" + q.Value ) ), string.Join( \" | \", Enumerable.Range( 0, 3 ).Where( r => Cu[kv.Key].I[r] != null ).Select( r => r + \" \" + string.Join( \" \", Cu[kv.Key].I[r].Zip( Cu[kv.Key].R[r], ( i, t ) => i + \".\" + t ) ) ) ) ); } }\n			// (a two-sided triangle's back is cut by itself, begun at the corner after its front's: what"),
+])

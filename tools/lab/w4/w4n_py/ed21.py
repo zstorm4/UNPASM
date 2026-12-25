@@ -1,0 +1,5 @@
+p='D:/unpasm-source/Output/meshwork/w4n/srcw/src/core/KindOrder.cs'; s=open(p,encoding='utf-8-sig',newline='').read()
+a="					for( int n = 0; n < Order.Count; n++ ) for( int c = 0; c < 3; c++ ) a.Sg.Indices[(int)a.M.FirstIndex + n * 3 + c] = Order[n].I[c];"
+assert a in s
+s=s.replace(a,"""					if( s_bSay ) { Func<_Un, string> At = x => string.Join( " ", x.I.Select( i => { Vec3 v = a.Sg.Verts[(int)i].Pos; return string.Format( "({0:0.#},{1:0.#},{2:0.#})", v.X, v.Y, v.Z ); } ) ); Func<int, string> Is = n => string.Join( " ", Enumerable.Range( 0, 3 ).Select( c => { Vec3 v = a.Sg.Verts[(int)a.Sg.Indices[(int)a.M.FirstIndex + n * 3 + c]].Pos; return string.Format( "({0:0.#},{1:0.#},{2:0.#})", v.X, v.Y, v.Z ); } ) ); for( int n = 0; n < Order.Count; n++ ) if( Order[n].N != n || Is( n ) != At( Order[n] ) ) Console.WriteLine( "  undrawn {0} {1}: {2} is {3} and should be {4} {5} packet {6}", a.Sg.Name, a.Idx, n, Is( n ), Order[n].N, At( Order[n] ), Order[n].Packet ); }
+"""+a,1); open(p,'w',encoding='utf-8-sig',newline='').write(s)

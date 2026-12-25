@@ -1,0 +1,2 @@
+# rel.sh <folder of data files> <tag> <folder of worlds lmtools wrote> <world>: the released unpasm writes the same worlds; unpasm.exe writes lmtools.exe's
+cd /d/unpasm-source/Output/meshwork/w1; bash relcheck.sh ../w5c/$1 $2 | tail -3; bash ucheck.sh i11 ../w5c/$1 ../w5c/$3 $2 > ../w5c/x/uc_$2.txt 2>&1; for e in wld aid; do cmp $(find relc/u_$2 -name "$4.$e" | head -1) ../w5c/$3/$4.$e && echo "unpasm.exe = lmtools.exe: $4.$e"; done

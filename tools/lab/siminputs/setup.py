@@ -1,0 +1,3 @@
+# setup.py <we..> <inst file> <before file>: writes out\d_U.txt (the union data file)...
+import sys; sys.path.insert(0,'D:/unpasm-source/Output/lmverify/simw'); import lib
+W=lib.World(*sys.argv[1:4]); print(W.union()); print('changed %d, new %d, dropped %d'%(len(W.old),len(W.new),len(W.out)))

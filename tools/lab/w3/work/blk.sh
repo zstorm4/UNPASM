@@ -1,0 +1,2 @@
+# blk.sh <out> "<instances in order>" : the pipes' kinds by instances in one order
+cd /d/unpasm-source/Output/meshwork/w3m; BLK="$2" py -I py/insts3.py ${IN:-N19} we09multi09 D:/unpasm-source/Original_Sources/worlds/werrreactr1.wld $1 28:42.0 24:43.0 24:46.0 - 24 27 28 34 > x/blk.out 2>&1; grep -i error x/blk.out; ./y27/lmtools.exe walklists D:/unpasm-source/Original_Sources/retailxbox.mst $1 wl/$1 we09multi09 | cut -c1-60 | head -1; awk -F'\t' '$7==0{printf "%s:%s_%s(%s) ", $2,$3,$4,$5}' wl/$1/we09multi09.tsv; echo

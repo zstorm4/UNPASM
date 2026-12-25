@@ -1,0 +1,4 @@
+# glueloop.sh <world> <kind> <in folder> <prefix> <from> <to> <heats...>: annealed with its quads together, again and again from where the last pass left it (a new numbering each time)
+cd /d/unpasm-source/Output/meshwork/w3m; w=$1; k=$2; D=$3; X=$4; a=$5; b=$6; shift 6; H=("$@"); R=D:/unpasm-source/Original_Sources/retailxbox.mst; i=0
+for n in $(seq $a $b); do h=${H[$((i % ${#H[@]}))]}; i=$((i+1)); py -I py/glue2.py $D $w $k x/$X.gl > /dev/null
+./y36/lmtools.exe walkjoin $R $D data x/wj $w $k -all -links -charts -chain x/$X.gl -glue x/$X.gl.pairs -runs ${RUNS:-30000} -heat $h -seed $n -order x/$X.o > x/$X.$n.out 2>&1; c=$(grep "^  cost" x/$X.$n.out | tail -1); echo "$n heat $h $c"; py -I py/putord.py $D $w $k x/$X.o $X$n; [ $((n-2)) -ge $a ] && rm -rf $X$((n-2)); D=$X$n; echo "$c" | grep -q "cost 0:" && break; done; echo GLUE_DONE $D

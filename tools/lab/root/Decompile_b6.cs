@@ -1,0 +1,2240 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// Decompile.cs - a compiled Xbox mesh back to the APE (and .aid) pasm compiled it from.
+//
+// Author: Claude
+//////////////////////////////////////////////////////////////////////////////////////
+// What pasm did, undone (App/pasm2: KongDef.cpp SetShaderTypes, KongToMLMesh.cpp,
+// KongToVisFile.cpp's lights, MLMaterial.cpp's registers):
+//
+// - Segments: one per compiled segment (FMeshSeg_t).  A rigid segment (one bone) is named
+//   after its bone, as the Max node it came from was; its vertices were stored in that
+//   bone's space and go back through AtRestBoneToModelMtx.  A skinned segment's vertices
+//   are in model space, weighted over the segment's anBoneMtxIndex[] (the last weight is
+//   1 - the others).  Every vertex is written skinned, as the exporter did.
+// - Materials: one per compiled material, segment and LOD that has triangles; the APE
+//   shader number is the inverse of SetShaderTypes(), the textures go back in the slots
+//   it read them from (environment maps of 1-layer shaders as the second layer's diffuse,
+//   the exporter's "legacy" way, as the art did), the colors from the motifs.
+// - Bones, lights and the .aid's LOD switches, shadow LOD bias and part lists from the
+//   mesh.
+//
+// Not recovered (not in the compiled mesh, or not yet): per-triangle collision properties
+// (they live in the kDOP trees: written as collide-with-everything), two-sided flags
+// (pasm doubled the triangles; they stay doubled), the original vertex order and
+// segment names of skinned segments.
+//////////////////////////////////////////////////////////////////////////////////////
+// Modification History:
+//
+// Date     Who         Description
+// -------- ----------  --------------------------------------------------------------
+// 11/04/26 Claude      Created.
+// 12/11/26 Claude      An object mesh's lights take pasm's object rule (LIGHT_ATTACHED, not the world's NOLIGHT_TERRAIN).
+// 12/11/26 Claude      A texture flip rate of N frames writes 60 / (N + 0.01) fps: 60 / N came back as N - 1.
+// 12/11/26 Claude      One source for unpasm and lmtools: the experiment switches and diagnostics (UNPASM_ENVLEGACY, NOFOLD,
+//                      NOORDER, NOFLIP, TURNFOLD_OWN, the *DIAG prints), VrGuessOf, StepFloat and ExactModelPos behind LMTOOLS.
+// 12/17/26 Claude      The bones are written in the exporter's order (BoneOrder.cs), not the compiled one.
+// 12/17/26 Claude      A stripped display list's triangles in the collision data's order and first corners (StripOrder.Refine).
+// 12/18/26 Claude      The triangle order searched among the first-use orders, in the collision data's order (StripOrder.Solve's Chain).
+// 12/18/26 Claude      A rigid segment's normals as the model-space floats pasm turns back into the compiled bits (PasmNormal.cs).
+//////////////////////////////////////////////////////////////////////////////////////
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace Unpasm {
+
+	static class Decompile {
+		// Worlds keep their shipped lightmaps (an extension pasm doesn't read): the lightmap's name in the base
+		// layer's texture slot LIGHTMAP_SLOT (APE_LAYER_TEXTURE_UNUSED_1), its UVs in each vertex's UV set
+		// LIGHTMAP_UV_SET (no shader uses four layers)...
+		public const int LIGHTMAP_SLOT = 9, LIGHTMAP_UV_SET = 3;
+		public static bool KeepLightMaps;
+		static int _nLMSet = -1;
+
+		// Set by the world decompiler: the world has lightmaps (so its unlit, lightable materials were kept from them)...
+		public static bool WorldLightMapped;
+
+		// Set by the world decompiler: APE_MAT_FLAGS_* to add to a compiled material's APE materials (what the shipped
+		// lightmaps say the bake did with it: DO_NOT_BLOCK_LM 0x40, found by LightBlock)...
+		public static Dictionary<XbMaterial, uint> ExtraMtlFlags;
+		// (and whether an unlit world material is vertex radiosity lit, where its stored answer says: without it that is
+		// read from its colours, varied = baked)
+		public static Dictionary<XbMaterial, bool> VertRadOverride;
+		// (and a compiled material's area light, r/g/b/intensity, as its stored answer has it: pasm drops it too)
+		public static Dictionary<XbMaterial, float[]> ExtraMtlLight;
+
+		// APE_MAT_FLAGS_* the lightmapper reads...
+		public const uint MAT_DO_NOT_LM = 0x04, MAT_NO_LM_USE = 0x20, MAT_DO_NOT_BLOCK_LM = 0x40, MAT_VERT_RADIOSITY = 0x80;
+
+		// A material's vertex colors: more than a few distinct RGB values means pasm baked vertex radiosity into them
+		// (ApeToWorldFile.cpp overwrites them); the art's own are one color...
+		static bool _VariedColors( XbMesh Mesh, XbMaterial Mtl ) {
+			HashSet<uint> Colors = new HashSet<uint>();
+			foreach( XbCluster c in Mtl.Clusters ) {
+				foreach( int[] t in Mesh.Triangles( c ) ) {
+					foreach( int i in t ) {
+						Colors.Add( Mesh.GetVertex( c.VB, i ).ARGB & 0x00ffffff );
+						if( Colors.Count > 4 ) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		// The two tests of worker 1's audit (11/28) on a material the rule above, or its stored answer, calls vertex radiosity,
+		// only with VrTests (a data file's "#! vrtests", or UNPASM_VRTESTS=1):
+		//   - every corner R=G=B and none at the world's ambient floor: art (we06's sign prism, six grey levels; a baked
+		//     grey surface has corners in full shadow, at the floor: we12's dirt at 30/30/30);
+		//   - a triangle with a corner under the floor on any channel: art, since pasm's ambient is a per-channel minimum
+		//     on everything it bakes.  The material is then split: such triangles stay, not vertex radiosity, and the
+		//     others go into a *vertrad copy (VrSplits; worlds --recover runs apetris -vertrad for each, after the data
+		//     file's own edits).  we02's vol15:009 tecf_trim2: 36 of 228 triangles at 0/0/0 under the floor 16/16/16...
+		// (A stored "#! vertrad" / "#! novertrad" line is never overridden.  The floor a material is tested against is the
+		// world's without that material's own vote, -1 on a channel no other material speaks for: nothing is under it and
+		// nothing at it, so we06's prism, the only varied unlit material of its world, is still caught as grey...)
+		public static bool VrTests;
+		// Two-sided faces kept by their front (11/28, worker 4, Night Sneak 2): pasm wrote a two-sided material's fronts, then all
+		// their backs (v1, v0, v2: ApeToKongFormat.cpp 747-786), and a world volume's material went into two containers, the
+		// triangles facing the directional light, then those facing away, when four or more face away (MLSegment.cpp 121-240).
+		// So a compiled material is fronts and backs facing the light, then fronts and backs facing away, and "the earlier one
+		// stands for both" keeps the back of every front that faces away.  With this on ("#! turnfold", or UNPASM_TURNFOLD=1),
+		// a lightmapped world material keeps the front where the pairs' order shows it (_BackBlocks); counted in TurnFoldCount...
+		public static bool TurnFold;
+		// ("#! fold volNN:MM" in the data file, 12/08 worker 1, Ruins 1: that compiled material folded as two-sided whatever its strips or
+		// unpaired triangles; the designers' source shows it two-sided, and pasm wrote its fronts, then their backs, so the explicit reversed
+		// copies the compile holds are its backs; each pair keeps one triangle, unpaired ones stay one-sided)...
+		public static HashSet<XbMaterial> ForceFold;
+		// ("#! nofold" / "#! nofold volNN:MM": the world's, or that compiled material's, back faces kept as triangles of their own in a
+		// one-sided material, as the compile holds them, so each can take the designers' place and corners; 12/09 worker 1)...
+		public static bool NoFoldAll;
+		public static bool NoFoldLM;		// #! nofold lm: only lightmapped materials stay unfolded (a vertex-lit one keeps its fold: pasm lights explicit backs brighter)...
+		public static HashSet<XbMaterial> NoFold;
+		public static int TurnFoldCount, TurnFoldTris;
+		public static VrFloors VrFloor;
+		public class VrFloors {
+			public Dictionary<int, int>[] Hist = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
+			public Dictionary<XbMaterial, int[]> Vote = new Dictionary<XbMaterial, int[]>();	// (lowest r, g, b and the corners at each)
+			public int[] For( XbMaterial Mtl ) {
+				int[] anVote;
+				if( Mtl == null ) anVote = null; else Vote.TryGetValue( Mtl, out anVote );
+				int[] an = new int[3];
+				for( int k = 0; k < 3; k++ ) {
+					int nBest = -1, nMost = 0;
+					foreach( var p in Hist[k].OrderBy( p => p.Key ) ) {
+						int n = p.Value - (anVote != null && anVote[k] == p.Key ? anVote[3 + k] : 0);
+						if( n > nMost ) { nMost = n; nBest = p.Key; }
+					}
+					an[k] = nBest;
+				}
+				return an;
+			}
+		}
+		public class VrSplit { public ApeSegment Seg; public ApeMaterial Mtl; public HashSet<string> Under; public int[] Floor; }
+		public static List<VrSplit> VrSplits = new List<VrSplit>();
+
+		static bool _UnderFloor( uint nARGB, int[] anFloor ) {
+			return (int)((nARGB >> 16) & 255) < anFloor[0] || (int)((nARGB >> 8) & 255) < anFloor[1] || (int)(nARGB & 255) < anFloor[2];
+		}
+
+		public static void VrVerdict( XbMesh Mesh, XbMaterial Mtl, int[] anFloor, out bool bGrey, out int nUnder, out int nTris ) {
+			bGrey = true; nUnder = 0; nTris = 0;
+			foreach( XbCluster c in Mtl.Clusters ) {
+				foreach( int[] t in Mesh.Triangles( c ) ) {
+					bool bUnder = false;
+					foreach( int i in t ) {
+						uint n = Mesh.GetVertex( c.VB, i ).ARGB & 0x00ffffff;
+						int r = (int)(n >> 16), g = (int)((n >> 8) & 255), b = (int)(n & 255);
+						if( r != g || g != b || (r == anFloor[0] && g == anFloor[1] && b == anFloor[2]) ) bGrey = false;
+						if( _UnderFloor( n, anFloor ) ) bUnder = true;
+					}
+					nTris++;
+					if( bUnder ) nUnder++;
+				}
+			}
+			if( nTris == 0 ) bGrey = false;
+#if LMTOOLS
+		}
+
+		// Whether a world material is one the lightmapper left unlit, and what the colour rule alone says of it (vrguess)...
+		public static bool VrGuessOf( XbMesh Mesh, XbMaterial Mtl, out bool bGuess ) {
+			bGuess = false;
+			if( Mtl.LightMaps.Count > 0 || Shaders.Surface[Mtl.SurfaceShader].Name.StartsWith( "ADD_" ) ) return false;
+			bGuess = _VariedColors( Mesh, Mtl );
+			return true;
+#endif
+		}
+
+		// A world's ambient floor as its vertex radiosity bake shows it: on each channel the commonest lowest value of an
+		// unlit material with varied colours, each such material counted by its corners at that value (the lightmaps'
+		// darkest texels are stray DXT texels: worker 4, 11/28)...
+		public static VrFloors WorldVrFloor( XbWorld w ) {
+			VrFloors F = new VrFloors();
+			var Hist = F.Hist;
+			foreach( XbMesh Mesh in w.Meshes ) {
+				foreach( XbMaterial Mtl in Mesh.Materials ) {
+					if( Mtl.LightMaps.Count > 0 || Shaders.Surface[Mtl.SurfaceShader].Name.StartsWith( "ADD_" ) || !_VariedColors( Mesh, Mtl ) ) continue;
+					int[] anMin = { 256, 256, 256 }, anAt = new int[3];
+					foreach( XbCluster c in Mtl.Clusters ) {
+						foreach( int[] t in Mesh.Triangles( c ) ) {
+							foreach( int i in t ) {
+								uint n = Mesh.GetVertex( c.VB, i ).ARGB;
+								int[] an = { (int)((n >> 16) & 255), (int)((n >> 8) & 255), (int)(n & 255) };
+								for( int k = 0; k < 3; k++ ) {
+									if( an[k] < anMin[k] ) { anMin[k] = an[k]; anAt[k] = 0; }
+									if( an[k] == anMin[k] ) anAt[k]++;
+								}
+							}
+						}
+					}
+					if( anMin[0] > 255 ) continue;
+					for( int k = 0; k < 3; k++ ) {
+						int nHave; Hist[k].TryGetValue( anMin[k], out nHave ); Hist[k][anMin[k]] = nHave + anAt[k];
+					}
+					F.Vote[Mtl] = new[] { anMin[0], anMin[1], anMin[2], anAt[0], anAt[1], anAt[2] };
+				}
+			}
+			return F;
+		}
+
+		// The lightmapper's flags for a material, from what it left: in a mesh or world that has lightmaps, a material
+		// it could have lit (not additive) but didn't was kept from it; a world's with baked vertex colors was vertex
+		// radiosity lit (APE_MAT_FLAGS_VERT_RADIOSITY), the others had no lightmap (APE_MAT_FLAGS_DO_NOT_LM; NO_LM_USE
+		// leaves the same trace, but also stops it blocking light, which can't be seen)...
+		static uint _LightMapFlags( XbMesh Mesh, XbMaterial Mtl, bool bLightMapped ) {
+			if( !bLightMapped || Mtl.LightMaps.Count > 0 || Shaders.Surface[Mtl.SurfaceShader].Name.StartsWith( "ADD_" ) ) {
+				return 0;
+			}
+			// (A uniformly, highly emissive material (no emissive mask, R, G, B each over 0.9) is no exception: this pasm's
+			// source keeps such materials from lightmaps itself (KongDef.cpp SetShaderTypes(), at the emissive mask; a
+			// copy near the top is commented out), but retail lightmapped them in 21 meshes (gom_ctytwr1's temh_lit7,
+			// goss_cwall's tess_blt_02, ...), so retail's pasm didn't, and the one left unlit (gobcmagslce's tebc_trgt02,
+			// grdwcratb00) was the art's *notinlm.  A pasm with the rule leaves those 21 unlit: nothing in the APE can
+			// open them (`funccheck` counts them).)
+			// (The art flags vertex radiosity materials DO_NOT_LM too; VERT_RADIOSITY alone compiles the same)
+			return (KeepLightMaps && _VariedColors( Mesh, Mtl )) ? (MAT_VERT_RADIOSITY | MAT_DO_NOT_LM) : MAT_DO_NOT_LM;
+		}
+
+		// APE shader numbers (ApeShaderType_e)...
+		const int APE_oBASE = 0, APE_cBASE = 1, APE_tBASE = 2, APE_obsBASE = 3, APE_beoBASE = 4, APE_etbsBASE = 5,
+			APE_oBASE_LERP_tLAYER = 6, APE_cBASE_LERP_tLAYER = 7, APE_tBASE_LERP_tLAYER = 8,
+			APE_oBASE_LERP_vLAYER = 9, APE_cBASE_LERP_vLAYER = 10, APE_oBASE_LERP_pLAYER = 11, APE_cBASE_LERP_pLAYER = 12,
+			APE_oBASE_ADD_rbENV = 15, APE_etBASE_ADD_rbENV = 16, APE_ADD_BASE = 18, APE_oBASE_ADD_rbSREFLECT = 19,
+			APE_tBASE_vALPHA = 20, APE_LIQUID_ENV = 21, APE_LIQUID_LAYER_ENV = 22, APE_LIQUID_TEXTURE = 23,
+			APE_LIQUID_MOLTEN_1LAYER = 24, APE_LIQUID_MOLTEN_2LAYER = 25,
+			APE_oBASE_LERP_tLAYER_ADD_rbENV = 26, APE_oBASE_LERP_vLAYER_ADD_rbENV = 27, APE_oBASE_LERP_pLAYER_ADD_rbENV = 28,
+			APE_pBASE = 29, APE_epbsBASE = 30, APE_ADD_vBASE = 31;
+
+		// Engine shader (name, less any _DETAIL) to the APE shader, and the layers that shader has...
+		static int _ApeShader( string sSurface, out int nLayers, out bool bEnvInLayer ) {
+			bEnvInLayer = false;
+			nLayers = 1;
+			switch( sSurface ) {
+			case "oBASE": return APE_oBASE;
+			case "cBASE": return APE_cBASE;
+			case "tBASE": case "etBASE": case "tBASE_ADD_SPEC": case "etBASE_ADD_SPEC": return APE_tBASE;
+			case "etBASE_ADD_bSPEC": return APE_etbsBASE;
+			case "pBASE": case "epBASE": case "pBASE_ADD_SPEC": case "epBASE_ADD_SPEC": return APE_pBASE;
+			case "epBASE_ADD_bSPEC": return APE_epbsBASE;
+			case "ADD_BASE": return APE_ADD_BASE;
+			case "ADD_vBASE": return APE_ADD_vBASE;
+			case "tBASE_vALPHA": return APE_tBASE_vALPHA;
+			case "oBASE_ADD_rbENV": bEnvInLayer = true; nLayers = 2; return APE_oBASE_ADD_rbENV;
+			case "etBASE_ADD_rbENV": bEnvInLayer = true; nLayers = 2; return APE_etBASE_ADD_rbENV;
+			case "oBASE_ADD_rbSREFLECT": bEnvInLayer = true; nLayers = 2; return APE_oBASE_ADD_rbSREFLECT;
+			case "oBASE_LERP_tLAYER": nLayers = 2; return APE_oBASE_LERP_tLAYER;
+			case "cBASE_LERP_tLAYER": nLayers = 2; return APE_cBASE_LERP_tLAYER;
+			case "tBASE_LERP_tLAYER": case "tBASE_ADD_SPEC_LERP_tLAYER": nLayers = 2; return APE_tBASE_LERP_tLAYER;
+			case "oBASE_LERP_vLAYER": nLayers = 2; return APE_oBASE_LERP_vLAYER;
+			case "cBASE_LERP_vLAYER": nLayers = 2; return APE_cBASE_LERP_vLAYER;
+			case "oBASE_LERP_pLAYER": nLayers = 2; return APE_oBASE_LERP_pLAYER;
+			case "cBASE_LERP_pLAYER": nLayers = 2; return APE_cBASE_LERP_pLAYER;
+			case "oBASE_LERP_tLAYER_ADD_rbENV": nLayers = 2; return APE_oBASE_LERP_tLAYER_ADD_rbENV;
+			case "oBASE_LERP_vLAYER_ADD_rbENV": nLayers = 2; return APE_oBASE_LERP_vLAYER_ADD_rbENV;
+			case "oBASE_LERP_pLAYER_ADD_rbENV": nLayers = 2; return APE_oBASE_LERP_pLAYER_ADD_rbENV;
+			case "LIQUID_ENV": return APE_LIQUID_ENV;
+			case "LIQUID_LAYER_ENV": nLayers = 2; return APE_LIQUID_LAYER_ENV;
+			case "LIQUID_TEXTURE": return APE_LIQUID_TEXTURE;
+			case "LIQUID_MOLTEN_1LAYER": return APE_LIQUID_MOLTEN_1LAYER;
+			case "LIQUID_MOLTEN_2LAYER": nLayers = 2; return APE_LIQUID_MOLTEN_2LAYER;
+			}
+			throw new FormatException( "no APE shader for surface shader " + sSurface );
+		}
+
+		// How a base + environment material's environment map came into pasm (MLMaterial::Set()): 1 = from the base
+		// layer's environment slot with one layer used, 2 = the legacy way, as a second layer's diffuse, 0 = can't tell.
+		// pasm writes a material's texture instances as one block (CopyTextureData()): each used layer's diffuse, the
+		// bump, detail and mask textures, the environment map, then the lightmaps.  With one layer LAYER1 points to
+		// the environment map; with two it points to layer 1's own diffuse (the block's second), and the environment
+		// texture pasm makes as well (KongDef.cpp: the legacy copy of layer 1's diffuse, nEnvironmentMap = DIFFUSE +
+		// MAX, or the base layer's environment slot when the art filled it: gormsewfld1) sits in the block with no
+		// register pointing to it (sEnvSlot: its name when it isn't layer 1's).  Most of retail's oBASE_ADD_rbENV
+		// materials are the first kind (lightmap at ST 2); written as two layers they compiled one texture more (ST 3)...
+#if LMTOOLS
+		static readonly bool _bEnvLegacy = Environment.GetEnvironmentVariable( "UNPASM_ENVLEGACY" ) == "1";
+
+#endif
+		static int _EnvKind( XbMesh Mesh, XbMaterial Mtl, out string sEnvSlot ) {
+			sEnvSlot = null;
+			XbTexRef Base = Mtl.Layers[0], Env = Mtl.Layers[1];
+			if( Base == null || Env == null || Env.Name == "" ) {
+				return 0;
+			}
+			// The block's end: the next material's first texture instance, else what pasm writes after them all...
+			uint nEnd = uint.MaxValue;
+			foreach( XbMaterial m in Mesh.Materials ) {
+				if( m.Layers[0] != null && m.Layers[0].Offset > Base.Offset && m.Layers[0].Offset < nEnd ) {
+					nEnd = m.Layers[0].Offset;
+				}
+				if( m.FirstAfterTexInsts > Base.Offset && m.FirstAfterTexInsts < nEnd ) {
+					nEnd = m.FirstAfterTexInsts;
+				}
+			}
+			if( nEnd == uint.MaxValue || (nEnd - Base.Offset) % 28 != 0 || Env.Offset < Base.Offset || Env.Offset >= nEnd ) {
+				return 0;
+			}
+			HashSet<uint> Refd = new HashSet<uint>();
+			foreach( XbTexRef r in Mtl.Layers.Concat( new[] { Mtl.DetailMap, Mtl.ZMask, Mtl.EMask, Mtl.SMask, Mtl.BumpMap } ) ) {
+				if( r != null ) Refd.Add( r.Offset );
+			}
+			foreach( XbLightMap l in Mtl.LightMaps ) {
+				if( l.Tex != null ) Refd.Add( l.Tex.Offset );
+			}
+			List<XbTexRef> Unref = new List<XbTexRef>();
+			for( uint o = Base.Offset; o < nEnd; o += 28 ) {
+				if( !Refd.Contains( o ) ) {
+					XbTexRef r = Mesh.TexRefAt( o );
+					if( r != null ) Unref.Add( r );
+				}
+			}
+			if( Unref.Count == 0 ) {
+				return 1;
+			}
+			if( Unref.Count != 1 || Env.Offset != Base.Offset + 28 ) {
+				return 0;
+			}
+			// (Names compared trimmed: Research 1's "tewr_sky " layer has a plain "tewr_sky" copy)...
+			if( !Unref[0].Name.Trim().Equals( Env.Name.Trim(), StringComparison.OrdinalIgnoreCase ) ) {
+				sEnvSlot = Unref[0].Name;
+			}
+			return 2;
+		}
+
+		static string _Tex( XbTexRef Ref ) { return Ref == null ? "" : Ref.Name; }
+
+		static Vec3 _Xform( Mtx43 m, Vec3 v ) {
+			return new Vec3( v.X * m.Right.X + v.Y * m.Up.X + v.Z * m.Front.X + m.Pos.X,
+							 v.X * m.Right.Y + v.Y * m.Up.Y + v.Z * m.Front.Y + m.Pos.Y,
+							 v.X * m.Right.Z + v.Y * m.Up.Z + v.Z * m.Front.Z + m.Pos.Z );
+		}
+
+		static Vec3 _Rotate( Mtx43 m, Vec3 v ) {
+			return new Vec3( v.X * m.Right.X + v.Y * m.Up.X + v.Z * m.Front.X,
+							 v.X * m.Right.Y + v.Y * m.Up.Y + v.Z * m.Front.Y,
+							 v.X * m.Right.Z + v.Y * m.Up.Z + v.Z * m.Front.Z );
+		}
+
+		// The material's layers and commands, as the artist set them in Max...
+		static ApeMaterial _Material( XbMesh Mesh, XbMaterial Mtl, int nLOD ) {
+			string sSurface = Shaders.Surface[Mtl.SurfaceShader].Name;
+			bool bDetail = sSurface.EndsWith( "_DETAIL" );
+			if( bDetail ) {
+				sSurface = sSurface.Substring( 0, sSurface.Length - 7 );
+			}
+			int nLayers;
+			bool bEnvInLayer;
+			int nShader = _ApeShader( sSurface, out nLayers, out bEnvInLayer );
+			// pasm's legacy one-layer shaders (KongDef.cpp SetShaderTypes()): obsBASE always takes VSPEC_MASK with the
+			// diffuse texture as the specular mask, and beoBASE VLIGHT_MASK_EMISSIVE with it as the emissive mask, whether
+			// specular / emissive are on or not.  oBASE gets VSPEC_MASK no other way (a specular mask leaves it VSPEC_BASIC),
+			// and VLIGHT_MASK_EMISSIVE only with emissive on (a motif), so these come back as what they were...
+			if( nShader == APE_oBASE ) {
+				if( Shaders.SpecularName( Mtl.SpecShader ) == "VSPEC_MASK" ) {
+					nShader = APE_obsBASE;
+				} else if( Shaders.LightName( Mtl.LightShader ) == "VLIGHT_MASK_EMISSIVE" && !Mtl.HasEMotif ) {
+					nShader = APE_beoBASE;
+				}
+			}
+
+			ApeMaterial m = new ApeMaterial();
+			for( int i = 0; i < 4; i++ ) {
+				m.Layers.Add( new ApeLayer() );
+			}
+			m.LayersUsed = (uint)nLayers;
+			m.LODIndex = (ushort)nLOD;
+			m.Commands.ShaderNum = nShader;
+			for( int i = 0; i < nLayers; i++ ) {
+				m.Layers[i].Commands.ShaderNum = nShader;
+				m.Layers[i].Textured = 1;
+			}
+
+			ApeLayer Base = m.Layers[0];
+			Base.Texnames[ApeLayer.TEXTURE_DIFFUSE] = _Tex( Mtl.Layers[0] );
+			if( bEnvInLayer ) {
+				// The environment map as the second layer's diffuse, as most of the art has it (pasm's "legacy" way; the
+				// base layer's reflection slot compiles the same)...
+				m.Layers[1].Texnames[ApeLayer.TEXTURE_DIFFUSE] = _Tex( Mtl.Layers[1] );
+			} else if( nLayers == 2 ) {
+				m.Layers[1].Texnames[ApeLayer.TEXTURE_DIFFUSE] = _Tex( Mtl.Layers[1] );
+				// The lerp-and-reflect shaders have the environment map as a third texture, read from the base
+				// layer's reflection slot...
+				if( nShader == APE_oBASE_LERP_tLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_vLAYER_ADD_rbENV || nShader == APE_oBASE_LERP_pLAYER_ADD_rbENV ) {
+					Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = _Tex( Mtl.Layers[2] );
+				}
+			}
+			// The transparency mask (ZMASK): the texture whose alpha cuts or blends the surface (pasm's default is the
+			// diffuse texture, so only another texture needs naming)...
+			if( Mtl.ZMask != null && Mtl.ZMask.Name != "" && !Mtl.ZMask.Name.Equals( Base.Texnames[ApeLayer.TEXTURE_DIFFUSE], StringComparison.OrdinalIgnoreCase ) ) {
+				Base.Texnames[ApeLayer.TEXTURE_ALPHA_MASK] = Mtl.ZMask.Name;
+			}
+			if( bDetail && Mtl.DetailMap != null ) {
+				Base.Texnames[ApeLayer.TEXTURE_DETAIL] = Mtl.DetailMap.Name;
+				m.Commands.DetailTile = Mtl.DetailTile;
+				Base.Commands.DetailTile = Mtl.DetailTile;
+			}
+			if( Mtl.EMask != null ) {
+				Base.Texnames[ApeLayer.TEXTURE_EMISSIVE_MASK] = Mtl.EMask.Name;
+			}
+			if( Mtl.SMask != null ) {
+				Base.Texnames[ApeLayer.TEXTURE_SPECULAR_MASK] = Mtl.SMask.Name;
+			}
+			if( Mtl.BumpMap != null ) {
+				Base.Texnames[ApeLayer.TEXTURE_BUMP] = Mtl.BumpMap.Name;
+				m.Commands.BumpTile = Mtl.BumpTile;
+				Base.Commands.BumpTile = Mtl.BumpTile;
+			}
+
+			// Wrap (CFTexInst::FLAG_WRAP_S/T came from the layer's tiling)...
+			for( int i = 0; i < nLayers; i++ ) {
+				XbTexRef Ref = Mtl.Layers[i];
+				if( Ref != null ) {
+					m.Layers[i].TileU = (byte)((Ref.InstFlags & 1) != 0 ? 1 : 0);
+					m.Layers[i].TileV = (byte)((Ref.InstFlags & 2) != 0 ? 1 : 0);
+					// The layer's ID: 0-127 the artist's (kept), 128-254 automatic (pasm numbers each 128+ ID itself from
+					// 128 on: ApeToKongFormat.cpp; the art writes 128), 255 none.  pasm only makes a layer's scroll /
+					// flip / rotation when it has an ID (MLMaterial::AddLayer())...
+					// The compiled ID as is: pasm merges identical materials first, then numbers each layer with an
+					// ID over 127 from 128 in segment / material order (ApeToKongFormat.cpp), so distinct numbers
+					// mean the art's values differed (which kept the materials apart); writing them all as 128 made
+					// them identical and pasm merged them.  Kept distinct, pasm renumbers them the same way...
+					m.Layers[i].Commands.ID = (byte)Ref.LayerID;
+					// A later layer with no ID entry of its own (TexLayerIDIndex 255) showing layer 0's ID only echoes
+					// it (godm_forc1's environment layer): the art gave it none, else pasm numbers it apart...
+					// (Automatic IDs only: a manual one, under 128, pasm keeps as written: trmctank_01's #11 layers)
+					if( i > 0 && Ref.LayerID != 255 && Ref.LayerID >= 128 && i < Mtl.TexLayerIDIndex.Length && Mtl.TexLayerIDIndex[i] == 255
+						&& Mtl.Layers[0] != null && Mtl.Layers[0].LayerID == Ref.LayerID ) {
+						m.Layers[i].Commands.ID = 255;
+					}
+				}
+			}
+
+			// Colors: emissive and specular are "on" when there's a motif for them...
+			if( Mtl.HasEMotif ) {
+				Base.SelfIllumRGB = new Vec3( Mtl.EMotif.R, Mtl.EMotif.G, Mtl.EMotif.B );
+				m.Commands.UseEmissiveColor = 1;
+				m.Commands.EmissiveMotifID = Mtl.EMotif.Motif;
+			}
+			// Specular is on (shininess > 0) exactly when pasm wrote a specular motif (MLMaterial::CopyLightShaderMSR());
+			// its color is the specular color times the shine strength, the exponent the shininess...
+			if( Mtl.HasSMotif ) {
+				Base.Shininess = Mtl.SpecExp > 0 ? Mtl.SpecExp : 1.0f;
+				Base.ShinStr = 1.0f;
+				Base.SpecularRGB = new Vec3( Mtl.SMotif.R, Mtl.SMotif.G, Mtl.SMotif.B );
+				m.Commands.UseSpecularColor = 1;
+				m.Commands.SpecularMotifID = Mtl.SMotif.Motif;
+			}
+
+			// The base layer's alpha multiplier: pasm stores it as the environment motif's color (all four channels)...
+			if( Mtl.HasEnvMotif ) {
+				Base.UnitAlphaMultiplier = Mtl.EnvMotif.R;
+			}
+			if( Mtl.HasDMotif ) {
+				Base.DiffuseRGB = new Vec3( Mtl.DMotif.R, Mtl.DMotif.G, Mtl.DMotif.B );
+				if( Mtl.DMotif.Motif != 0 || Mtl.DMotif.R != 1 || Mtl.DMotif.G != 1 || Mtl.DMotif.B != 1 ) {
+					m.Commands.UseDiffuseColor = 1;
+					m.Commands.DiffuseMotifID = Mtl.DMotif.Motif;
+				}
+			}
+
+			// The environment map in the base layer's environment slot: pasm's environment texture always takes layer
+			// 0's ID (MLMaterial.cpp), with no ID entry of its own, so an environment texture showing layer 0's automatic
+			// ID without an entry came from that slot with one layer used (godm_forc1, gormpdual); as a second layer pasm
+			// would number it apart.  (Manual IDs rebuild the same either way: the tank's #11 layers.)
+			// The material's texture instances decide it where they can (_EnvKind(); UNPASM_ENVLEGACY=1: the IDs alone, as
+			// before)...
+			string sEnvSlot = null;
+#if LMTOOLS
+			int nEnvKind = bEnvInLayer && !_bEnvLegacy ? _EnvKind( Mesh, Mtl, out sEnvSlot ) : 0;
+#else
+			int nEnvKind = bEnvInLayer ? _EnvKind( Mesh, Mtl, out sEnvSlot ) : 0;
+#endif
+			if( nEnvKind == 2 && sEnvSlot != null ) {
+				Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = sEnvSlot;
+			}
+			if( nLayers == 2 && (nEnvKind == 1 || (nEnvKind == 0 && (bEnvInLayer || nShader == APE_LIQUID_LAYER_ENV) && Mtl.Layers[0] != null && Mtl.Layers[1] != null
+				&& Mtl.Layers[0].LayerID != 255 && Mtl.Layers[0].LayerID >= 128 && Mtl.Layers[1].LayerID == Mtl.Layers[0].LayerID
+				&& Mtl.TexLayerIDIndex.Length > 1 && Mtl.TexLayerIDIndex[1] == 255)) ) {
+				Base.Texnames[ApeLayer.TEXTURE_ENVIRONMENT] = _Tex( Mtl.Layers[1] );
+				m.Layers[1] = new ApeLayer();
+				nLayers = 1;
+				m.LayersUsed = 1;
+			}
+
+			// Texture animation (FMeshTexLayerID_t, by the layer's ID)...
+			for( int i = 0; i < nLayers; i++ ) {
+				XbTexRef Ref = Mtl.Layers[i];
+				if( Ref == null || Ref.LayerID == 255 ) {
+					continue;
+				}
+				// The material's own entry (FMeshMaterial_t's TexLayerIDIndex): materials can share an ID with
+				// different animation each (gfd_respwn1's three #1 layers), so not the first entry with the ID...
+				int nEntry = i < Mtl.TexLayerIDIndex.Length ? Mtl.TexLayerIDIndex[i] : 255;
+				XbTexLayerID ID = nEntry < Mesh.TexLayerIDs.Count && Mesh.TexLayerIDs[nEntry].ID == Ref.LayerID ? Mesh.TexLayerIDs[nEntry]
+					: Mesh.TexLayerIDs.FirstOrDefault( t => t.ID == Ref.LayerID );
+				if( ID == null ) {
+					continue;
+				}
+				ApeCommands c = m.Layers[i].Commands;
+				if( (ID.Flags & 0x01) != 0 ) {
+					c.DeltaUPerSec = ID.ScrollS;
+					c.DeltaVPerSec = ID.ScrollT;
+				}
+				if( (ID.Flags & 0x02) != 0 && ID.FlipPageCount > 0 ) {
+					c.NumTexFrames = (uint)ID.FlipPageCount;
+					// pasm stores (u8)(1 / (fps * (1/60))), truncated (MLMaterial.cpp 615-625): 60 / N comes back a hair under N and
+					// truncates to N - 1, so aim a hundredth of a frame above N...
+					c.FramesPerSec = ID.FramesPerFlip > 0 ? (float)(60.0 / (ID.FramesPerFlip + 0.01)) : 0;
+				}
+				if( ID.RotationPerSec != 0 ) {
+					c.UVRotationPerSec = ID.RotationPerSec;
+					c.RotateU = ID.RotAnchorU / 255.0f;
+					c.RotateV = ID.RotAnchorV / 255.0f;
+				}
+			}
+
+			// Flags (FMESH_MTLFLAG_* back to APE_MAT_FLAGS_* and the layer flags above them)...
+			uint nFlags = 0;
+			if( (Mtl.MtlFlags & 0x0004) != 0 ) nFlags |= 0x08;			// ZWRITE_ON
+			if( (Mtl.MtlFlags & 0x0008) != 0 ) nFlags |= 0x10;			// DO_NOT_TINT
+			if( (Mtl.MtlFlags & 0x0010) != 0 ) nFlags |= 0x100;			// DO_NOT_CAST_SHADOWS
+			if( (Mtl.MtlFlags & 0x0020) != 0 ) nFlags |= 0x200;			// INVERT_EMISSIVE_MASK
+			if( (Mtl.MtlFlags & 0x0040) != 0 ) nFlags |= 0x400;			// ANGULAR_EMISSIVE
+			if( (Mtl.MtlFlags & 0x0080) != 0 ) nFlags |= 0x800;			// ANGULAR_TRANSLUCENCY
+			if( (Mtl.MtlFlags & 0x0100) != 0 ) nFlags |= 0x1000;		// NO_ALPHA_SCROLL
+			m.Flags = nFlags;
+			m.Commands.Flags = (byte)(nFlags & 0xff);
+			if( (Mtl.MtlFlags & 0x0001) != 0 ) {
+				m.Commands.NoColl = 1;
+				m.Commands.CollMask = 0;
+			}
+			// *order (any order number): pasm keeps only "render last" (FMESH_MTLFLAG_RENDER_LAST)...
+			if( (Mtl.MtlFlags & 0x0002) != 0 ) {
+				m.Commands.OrderNum = 1;
+			}
+			// The affect angle: pasm stores cos( angle / 2 ) (and 0 for a translucency angle of 180)...
+			if( (Mtl.MtlFlags & 0x00c0) != 0 && Mtl.AffectAngle >= -1 && Mtl.AffectAngle <= 1 ) {
+				m.AffectAngle = (ushort)Math.Round( 2.0 * Math.Acos( Mtl.AffectAngle ) * 180.0 / Math.PI );
+			}
+			m.Commands.ZTugValue = (uint)Mtl.DepthBias;
+			m.Commands.Tint = Mtl.Tint;
+			Base.Commands = _CopyCommands( m.Commands, Base.Commands );
+
+			// The shipped lightmap (unpasm's extension, which pasm doesn't read): its name in the base layer's last
+			// spare texture slot (APE_LAYER_TEXTURE_UNUSED_1); its UVs are each vertex's UV set 3...
+			if( KeepLightMaps && Mtl.LightMaps.Count > 0 && Mtl.LightMaps[0].Tex != null ) {
+				Base.Texnames[LIGHTMAP_SLOT] = Mtl.LightMaps[0].Tex.Name;
+			}
+			return m;
+		}
+
+		// The material-level commands also go on the base layer (the exporter fills both)...
+		static ApeCommands _CopyCommands( ApeCommands From, ApeCommands Layer ) {
+			ApeCommands c = new ApeCommands();
+			c.ShaderNum = From.ShaderNum; c.OrderNum = From.OrderNum;
+			c.EmissiveMotifID = From.EmissiveMotifID; c.SpecularMotifID = From.SpecularMotifID; c.DiffuseMotifID = From.DiffuseMotifID;
+			c.UseEmissiveColor = From.UseEmissiveColor; c.UseSpecularColor = From.UseSpecularColor; c.UseDiffuseColor = From.UseDiffuseColor;
+			c.ZTugValue = From.ZTugValue; c.NoColl = From.NoColl; c.CollMask = From.CollMask; c.Flags = From.Flags;
+			c.Tint = From.Tint; c.BumpTile = From.BumpTile; c.DetailTile = From.DetailTile;
+			c.ID = Layer.ID; c.DeltaUPerSec = Layer.DeltaUPerSec; c.DeltaVPerSec = Layer.DeltaVPerSec;
+			c.NumTexFrames = Layer.NumTexFrames; c.FramesPerSec = Layer.FramesPerSec;
+			c.UVRotationPerSec = Layer.UVRotationPerSec; c.RotateU = Layer.RotateU; c.RotateV = Layer.RotateV;
+			return c;
+		}
+
+		public static ApeFile Mesh( XbMesh Mesh, out string sAid ) {
+			ApeFile f = new ApeFile();
+			f.Name = Mesh.Name;
+			f.WorldFile = 0;
+
+			// Bones...
+			for( int b = 0; b < Mesh.Bones.Count; b++ ) {
+				XbBone x = Mesh.Bones[b];
+				ApeBone Bone = new ApeBone();
+				Bone.Name = x.Name;
+				Bone.Index = (uint)b;
+				Bone.Parent = x.Parent;
+				Bone.Flags = (uint)((x.Flags & 0x01) != 0 ? 1 : 0);		// FMESH_BONEFLAG_VOIDBONE -> APE_BONE_FLAG_NOT_USED
+				Bone.ModelToBone = x.ModelToBone;
+				Bone.Children.AddRange( x.Children );
+				f.Bones.Add( Bone );
+			}
+
+			// Lights...
+			foreach( XbLight x in Mesh.Lights ) {
+				f.Lights.Add( Light( x, x.ParentBone >= 0 && x.ParentBone < Mesh.Bones.Count ? Mesh.Bones[x.ParentBone].Name : "", true ) );
+			}
+			int nCollLOD = DecompileSegments( Mesh, f );
+			sAid = _MeshAid( Mesh, nCollLOD );
+			// The bones back in the order the exporter wrote them (BoneOrder.cs: pasm's skeleton index array follows it)...
+			int[] anWritten = BoneOrder.Solve( Mesh );
+			if( anWritten != null ) {
+				BoneOrder.Apply( f, anWritten );
+			}
+			return f;
+		}
+
+		// An FLightInit_t back to an ApeLight_t (the inverse of KongToVisFile.cpp's light conversion for a world's lights, and
+		// of MLMesh_Light.h's for an object mesh's: there LIGHT_SELF becomes LIGHT_ATTACHED and OBJ_DONT_LIGHT_TERRAIN becomes
+		// NOLIGHT_TERRAIN, so the world rule gave every object light that lights terrain LIGHT_SELF, and it lit its own mesh:
+		// Glitch's headlamp on his dome)...
+		public static ApeLight Light( XbLight x, string sParentBone, bool bObject = false ) {
+			{
+				ApeLight l = new ApeLight();
+				l.Name = x.Name;
+				l.Type = (uint)(x.Type == 0 ? 2 : x.Type == 1 ? 1 : x.Type == 2 ? 0 : 3);	// FLightType_e -> ApeLightType_e
+				l.Sphere = x.Influence;
+				l.Dir = x.Orientation.Front;
+				l.Color = new Vec3( x.Motif.R, x.Motif.G, x.Motif.B );
+				l.MotifID = x.Motif.Motif;
+				l.Intensity = x.Intensity;
+				l.SpotInner = x.SpotInner;
+				l.SpotOuter = x.SpotOuter;
+				l.CoronaScale = x.CoronaScale;
+				l.Orientation = x.Orientation;
+				l.CoronaTex = x.CoronaTex;
+				l.PerPixelTex = x.PerPixelTex;
+				l.LightID = (ushort)x.LightID;
+				l.ParentBone = sParentBone;
+				uint nFlags = 0;
+				if( bObject ) {
+					if( (x.Flags & 0x08) != 0 ) nFlags |= 0x0002;		// LIGHT_ATTACHED -> LIGHT_SELF
+					if( (x.Flags & 0x10) != 0 ) nFlags |= 0x0004;		// NOLIGHT_TERRAIN -> OBJ_DONT_LIGHT_TERRAIN
+				} else if( (x.Flags & 0x10) == 0 ) {
+					nFlags |= 0x0002;								// !NOLIGHT_TERRAIN -> LIGHT_SELF
+				}
+				if( (x.Flags & 0x40000000) != 0 ) nFlags |= 0x0400;		// DYNAMIC_ONLY
+				if( (x.Flags & 0x40) != 0 ) nFlags |= 0x0008;			// PER_PIXEL
+				if( (x.Flags & 0x80) != 0 ) nFlags |= 0x0800;			// MESH_MUST_BE_PER_PIXEL
+				if( (x.Flags & 0x200) != 0 ) nFlags |= 0x0020;			// LIGHTMAP_LIGHT
+				if( (x.Flags & 0x400) != 0 ) nFlags |= 0x0080;			// CORONA (shares its bit with UNIQUE_LIGHTMAP)
+				if( (x.Flags & 0x800) != 0 ) nFlags |= 0x0100;			// CORONA_PROXFADE
+				if( (x.Flags & 0x2000) != 0 ) nFlags |= 0x0200;			// CAST_SHADOWS
+				l.Flags = nFlags;
+				return l;
+			}
+		}
+
+		// The mesh's segments (render triangles split by material, LOD, two-sidedness and collision settings, and its
+		// collision-only triangles) added to f.  Returns the collision LOD...
+		public static int DecompileSegments( XbMesh Mesh, ApeFile f ) {
+			// Lightmapped: a world's when the world is; an object mesh's when pasm made it with lightmap UVs (each lit
+			// material then has a placeholder "black" lightmap register: KongToMLMesh.cpp)...
+			bool bLightMapped = KeepLightMaps ? WorldLightMapped : Mesh.Materials.Any( x => x.LightMaps.Count > 0 );
+
+			// Collision: each collision triangle's settings by its VB corners; the LOD pasm built collision from (the one
+			// whose render triangles are in it); for other LODs, each material's usual settings there...
+			// (Keyed both by its VB indices and by its corner positions: a render triangle finds its collision by its
+			// indices first, then by position, except a *nocoll material's, whose collision is none: a decal lying on a
+			// colliding surface has the surface's corners...)
+			Dictionary<string, long> CollByTri = new Dictionary<string, long>();
+			foreach( XbCollTri Tri in Mesh.CollTris ) {
+				foreach( string sKey in new[] { _IdxKey( Tri.VB, Tri.Idx ), _TriKey( Mesh, Tri.VB, Tri.Idx ) } ) {
+					if( !CollByTri.ContainsKey( sKey ) ) {
+						CollByTri[sKey] = ((long)Tri.Mask << 16) | (long)Tri.Type;
+					}
+				}
+			}
+			// (And by its corner positions in order: pasm's collision always winds the other way round from the render
+			// triangle it came from (MLMesh_Coll.cpp swaps corners 1 and 2), so a render triangle wound the same way as a
+			// collision triangle on its corners didn't make it: that's collision-only art (gowk_dgate0, gohg_fuel02), and
+			// the render triangle isn't in collision.)
+			Dictionary<string, long> CollOriented = new Dictionary<string, long>();
+			foreach( XbCollTri Tri in Mesh.CollTris ) {
+				string sKey = _OrientKey( Mesh, Tri.VB, new[] { Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] } );
+				if( !CollOriented.ContainsKey( sKey ) ) CollOriented[sKey] = ((long)Tri.Mask << 16) | (long)Tri.Type;
+			}
+			HashSet<string> ClaimedByFlip = new HashSet<string>();		// (collision triangles a render triangle written the art's way round makes)
+			// (More collision triangles on a render triangle's corners than render triangles wound against them: the art
+			// had copies of the triangle, which pasm made collision from before NvTriStrip dropped the copies from what's
+			// drawn (grzazomba00): the copies are written too, and the stripper drops them again.)
+			Dictionary<string, int> CollCountByKey = new Dictionary<string, int>(), RenderCountByKey = new Dictionary<string, int>();
+			foreach( XbCollTri Tri in Mesh.CollTris ) {
+				string sKey = _OrientKey( Mesh, Tri.VB, new[] { Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] } );
+				int n;
+				CollCountByKey[sKey] = (CollCountByKey.TryGetValue( sKey, out n ) ? n : 0) + 1;
+			}
+			foreach( XbMaterial x in Mesh.Materials ) {
+				foreach( XbCluster c in x.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) {
+						string sKey = _OrientKey( Mesh, c.VB, t );
+						int n;
+						RenderCountByKey[sKey] = (RenderCountByKey.TryGetValue( sKey, out n ) ? n : 0) + 1;
+					}
+				}
+			}
+			HashSet<string> CopiesDone = new HashSet<string>();
+			HashSet<string> RenderOriented = new HashSet<string>();
+			foreach( XbMaterial x in Mesh.Materials ) {
+				foreach( XbCluster c in x.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) RenderOriented.Add( _OrientKey( Mesh, c.VB, t ) );
+				}
+			}
+			// (Every collision setting on each key: two render triangles on the same corners in two materials (an overlay:
+			// grmgdead02's grunt) each made their own collision triangle, and each takes the setting its material has
+			// on its other triangles, where only one collision triangle is on their corners.)
+			Dictionary<string, List<long>> CollValues = new Dictionary<string, List<long>>();
+			foreach( XbCollTri Tri in Mesh.CollTris ) {
+				long v = ((long)Tri.Mask << 16) | (long)Tri.Type;
+				foreach( string sKey in new[] { _IdxKey( Tri.VB, Tri.Idx ), _TriKey( Mesh, Tri.VB, Tri.Idx ), _OrientKey( Mesh, Tri.VB, new[] { Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] } ) } ) {
+					List<long> L;
+					if( !CollValues.TryGetValue( sKey, out L ) ) CollValues[sKey] = L = new List<long>();
+					if( !L.Contains( v ) ) L.Add( v );
+				}
+			}
+			Dictionary<XbMaterial, long> MtlUsualSingle = new Dictionary<XbMaterial, long>();
+			foreach( XbMaterial x in Mesh.Materials ) {
+				Dictionary<long, int> Counts = new Dictionary<long, int>();
+				foreach( XbCluster c in x.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) {
+						List<long> L;
+						if( CollValues.TryGetValue( _OrientKey( Mesh, c.VB, t ), out L ) && L.Count == 1 ) { int n; Counts[L[0]] = (Counts.TryGetValue( L[0], out n ) ? n : 0) + 1; }
+					}
+				}
+				if( Counts.Count > 0 ) MtlUsualSingle[x] = Counts.OrderByDescending( kv => kv.Value ).First().Key;
+			}
+			Func<XbMaterial, int, int[], long, bool> FindColl = null;
+			long nFound = 0;
+			// (set when the collision on a triangle's corners is wound its own way: nFlipColl is that collision's settings)
+			bool bFlipped = false;
+			long nFlipColl = 0;
+			// (the materials with a render triangle on each key; a material lying wholly on another's triangles has no
+			// setting of its own to go by, and takes the one the others on the key don't)
+			Dictionary<string, List<XbMaterial>> KeyMtls = new Dictionary<string, List<XbMaterial>>();
+			foreach( XbMaterial x in Mesh.Materials ) {
+				foreach( XbCluster c in x.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) {
+						foreach( string sKey in new[] { _OrientKey( Mesh, c.VB, t ), _IdxKey( c.VB, t ), _TriKey( Mesh, c.VB, t ) } ) {
+							List<XbMaterial> L;
+							if( !KeyMtls.TryGetValue( sKey, out L ) ) KeyMtls[sKey] = L = new List<XbMaterial>();
+							if( !L.Contains( x ) ) L.Add( x );
+						}
+					}
+				}
+			}
+			Func<XbMaterial, string, bool> Choose = ( Mtl, sKey ) => {
+				List<long> L;
+				long u;
+				if( !CollValues.TryGetValue( sKey, out L ) || L.Count < 2 ) return true;
+				if( MtlUsualSingle.TryGetValue( Mtl, out u ) && L.Contains( u ) ) {
+					nFound = u;
+					return true;
+				}
+				List<XbMaterial> Others;
+				if( KeyMtls.TryGetValue( sKey, out Others ) ) {
+					HashSet<long> Used = new HashSet<long>( Others.Where( o => o != Mtl && MtlUsualSingle.ContainsKey( o ) ).Select( o => MtlUsualSingle[o] ) );
+					List<long> Left = L.Where( v => !Used.Contains( v ) ).ToList();
+					if( Left.Count > 0 ) nFound = Left[0];
+				}
+				return true;
+			};
+			FindColl = ( Mtl, nVB, Tri, nUnused ) => {
+				bFlipped = false;
+				bool bNoColl = (Mtl.MtlFlags & 0x0001) != 0;
+				string sOrient = _OrientKey( Mesh, nVB, Tri );
+				if( !bNoColl && CollOriented.TryGetValue( sOrient, out nFound ) ) return Choose( Mtl, sOrient );
+				string sReverse = _OrientKey( Mesh, nVB, new[] { Tri[0], Tri[2], Tri[1] } );
+				if( CollOriented.ContainsKey( sReverse ) && !CollOriented.ContainsKey( sOrient ) ) {
+					bFlipped = !bNoColl;
+					nFlipColl = CollOriented[sReverse];
+					return false;
+				}
+				string sIdx = _IdxKey( nVB, Tri );
+				if( CollByTri.TryGetValue( sIdx, out nFound ) ) return Choose( Mtl, sIdx );
+				string sTri = _TriKey( Mesh, nVB, Tri );
+				return !bNoColl && CollByTri.TryGetValue( sTri, out nFound ) && Choose( Mtl, sTri );
+			};
+			HashSet<string> RenderKeys = new HashSet<string>();
+			Dictionary<int, int> CollHitsByLOD = new Dictionary<int, int>();
+			Dictionary<int, Dictionary<long, int>> CollByMtl = new Dictionary<int, Dictionary<long, int>>();
+			for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
+				foreach( XbCluster Cluster in Mesh.Materials[nMtl].Clusters ) {
+					foreach( int[] Tri in Mesh.Triangles( Cluster ) ) {
+						RenderKeys.Add( _TriKey( Mesh, Cluster.VB, Tri ) );
+						RenderKeys.Add( _IdxKey( Cluster.VB, Tri ) );
+						long nColl;
+						if( FindColl( Mesh.Materials[nMtl], Cluster.VB, Tri, 0 ) ) {
+							nColl = nFound;
+							int n;
+							CollHitsByLOD[Cluster.LOD] = (CollHitsByLOD.TryGetValue( Cluster.LOD, out n ) ? n : 0) + 1;
+							Dictionary<long, int> Counts;
+							if( !CollByMtl.TryGetValue( nMtl, out Counts ) ) {
+								CollByMtl[nMtl] = Counts = new Dictionary<long, int>();
+							}
+							Counts[nColl] = (Counts.TryGetValue( nColl, out n ) ? n : 0) + 1;
+						}
+					}
+				}
+			}
+			int nCollLOD = CollHitsByLOD.Count > 0 ? CollHitsByLOD.OrderByDescending( p => p.Value ).First().Key : 0;
+
+			// Each material's collision setting where it says so: its triangles at the collision LOD in rigid segments,
+			// none (-1) for one not in collision there that was big enough to be.  Collision is part of what pasm
+			// compares to merge materials, and retail materials span LODs (LOD masks), so the art set it once for all
+			// LODs: the other LODs (and skinned segments, which get no collision) take this one...
+			Dictionary<int, long> MtlCollUsual = new Dictionary<int, long>();
+			if( Mesh.CollTris.Count > 0 ) {
+				for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
+					Dictionary<long, int> Counts = new Dictionary<long, int>();
+					foreach( XbCluster Cluster in Mesh.Materials[nMtl].Clusters.Where( c => c.LOD == nCollLOD && Mesh.Segs[c.Seg].BoneMtxCount <= 1 ) ) {
+						foreach( int[] Tri in Mesh.Triangles( Cluster ) ) {
+							long nColl;
+							bool bHit = FindColl( Mesh.Materials[nMtl], Cluster.VB, Tri, 0 );
+							nColl = nFound;
+							if( !bHit ) {
+								Vec3 p0 = Mesh.GetVertex( Cluster.VB, Tri[0] ).Pos, p1 = Mesh.GetVertex( Cluster.VB, Tri[1] ).Pos, p2 = Mesh.GetVertex( Cluster.VB, Tri[2] ).Pos;
+								float ax = p0.X - p1.X, ay = p0.Y - p1.Y, az = p0.Z - p1.Z, bx = p0.X - p2.X, by = p0.Y - p2.Y, bz = p0.Z - p2.Z;
+								float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+								if( cx * cx + cy * cy + cz * cz < 0.00001f || _MaybeTooSmall( Mesh, Cluster.VB, Tri ) ) {
+									continue;		// (Too small to collide: says nothing)
+								}
+								nColl = -1;
+							}
+							int n;
+							Counts[nColl] = (Counts.TryGetValue( nColl, out n ) ? n : 0) + 1;
+						}
+					}
+					if( Counts.Count > 0 ) {
+						MtlCollUsual[nMtl] = Counts.OrderByDescending( p => p.Value ).First().Key;
+					}
+				}
+			}
+
+			// Vertices no drawn or collision triangle uses: pasm put the vertices of NO_DRAW geometry without collision
+			// in the VB, but no triangles (MLMesh_PC.cpp skips NO_DRAW materials), so a mesh (grdsgun_001) or a segment
+			// can be only that.  Each run of them goes to the segment whose bound sphere holds it, as a NO_DRAW,
+			// collisionless material: triangles through the run in order, so pasm adds them back in that order...
+			// (Object meshes only: a world's volume meshes went through pasm's clipping, whose leftovers aren't art.)
+			Dictionary<int, List<KeyValuePair<int, List<int>>>> OrphansBySeg = KeepLightMaps ? new Dictionary<int, List<KeyValuePair<int, List<int>>>>() : _OrphanRuns( Mesh );
+
+			// Two-sided materials: pasm doubled a whole material (two-sidedness is part of its identity), so a compiled
+			// material was two-sided when every triangle of it, in every segment and LOD, pairs with a reversed copy
+			// (and it has no strips: pasm never stripped a two-sided one).  A segment whose part of a one-sided
+			// material happens to be all back-to-back faces stays as it is...
+			Dictionary<int, bool> MtlTwoSided = new Dictionary<int, bool>();
+			for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
+				bool bAll = Mesh.Materials[nMtl].Clusters.Count > 0;
+				foreach( var Group in Mesh.Materials[nMtl].Clusters.GroupBy( c => new { c.Seg, c.LOD } ) ) {
+					if( Group.Any( c => c.StripCount > 0 ) ) {
+						bAll = false;
+						break;
+					}
+					List<ApeVert> Verts = new List<ApeVert>();
+					List<uint[]> Tris = new List<uint[]>();
+					Dictionary<long, int> Map = new Dictionary<long, int>();
+					foreach( XbCluster c in Group ) {
+						foreach( int[] t in Mesh.Triangles( c ) ) {
+							uint[] an = new uint[3];
+							for( int k = 0; k < 3; k++ ) {
+								long nKey = ((long)c.VB << 32) | (uint)t[k];
+								int n;
+								if( !Map.TryGetValue( nKey, out n ) ) {
+									XbMesh.Vertex x = Mesh.GetVertex( c.VB, t[k] );
+									ApeVert v = new ApeVert();
+									v.Pos = x.Pos;
+									v.Norm = x.Norm;
+									v.U[0] = x.U[0]; v.V[0] = x.V[0];
+									Map[nKey] = n = Verts.Count;
+									Verts.Add( v );
+								}
+								an[k] = (uint)n;
+							}
+							Tris.Add( an );
+						}
+					}
+					bool[] abUnused;
+					if( Tris.Count == 0 || _FoldTwoSided( Verts, Tris, out abUnused ).Count * 2 != Tris.Count ) {
+						bAll = false;
+						break;
+					}
+				}
+				MtlTwoSided[nMtl] = bAll;
+			}
+
+			// Which compiled materials each decompiled material (less its indices and LOD) came from...
+			Dictionary<string, List<int>> MaterialOwners = new Dictionary<string, List<int>>();
+
+			// Vertices pasm kept apart that came out the same (in a VB without lightmap UVs): their art colors differed by
+			// less than a step of 1/255 (pasm welds on the float colors, then truncates them to bytes).  Each copy after
+			// the first gets a colour a fraction of a step up, so they stay apart and come out the same...
+			Dictionary<long, float> ColorNudge = _ColorNudges( Mesh );
+
+			// Segments: each compiled segment's clusters, by material and LOD...
+			for( int s = 0; s < Mesh.Segs.Count; s++ ) {
+				XbSeg Seg = Mesh.Segs[s];
+				bool bRigid = Seg.BoneMtxCount <= 1;
+				int nSegBone = Seg.BoneMtxIndex[0] < Mesh.Bones.Count ? Seg.BoneMtxIndex[0] : -1;
+				ApeSegment Ape = new ApeSegment();
+				Ape.Name = (bRigid && nSegBone >= 0) ? Mesh.Bones[nSegBone].Name : (Seg.BoneMtxCount == 0 ? Mesh.Name : "skin" + s);
+				Ape.Skinned = (uint)(Mesh.Bones.Count > 0 ? 1 : 0);
+				Dictionary<long, int> VertMap = new Dictionary<long, int>();
+				HashSet<string> TrisSeen = new HashSet<string>();		// (the segment's drawn triangles' vertex sets)
+				Func<int, int, int> ApeVertex = ( nVB, nIdx ) => {
+					long nKey = ((long)nVB << 32) | (uint)nIdx;
+					int nVert;
+					if( !VertMap.TryGetValue( nKey, out nVert ) ) {
+						nVert = Ape.Verts.Count;
+						VertMap[nKey] = nVert;
+						ApeVert v = _Vert( Mesh, Mesh.GetVertex( nVB, nIdx ), Seg, bRigid, nSegBone );
+						float fNudge;
+						if( ColorNudge.TryGetValue( nKey, out fNudge ) ) _NudgeColor( v, fNudge );
+						Ape.Verts.Add( v );
+					}
+					return nVert;
+				};
+
+				for( int nMtl = 0; nMtl < Mesh.Materials.Count; nMtl++ ) {
+					XbMaterial Mtl = Mesh.Materials[nMtl];
+					uint nLMFlags = _LightMapFlags( Mesh, Mtl, bLightMapped ), nExtra;
+					bool bVertRad;
+					bool bStoredVertRad = false;
+					if( nLMFlags != 0 && VertRadOverride != null && VertRadOverride.TryGetValue( Mtl, out bVertRad ) ) { nLMFlags = bVertRad ? (MAT_VERT_RADIOSITY | MAT_DO_NOT_LM) : MAT_DO_NOT_LM; bStoredVertRad = true; }
+					// (the two tests: all grey off the floor, or every triangle under it: not vertex radiosity; some under it: split)
+					HashSet<string> UnderKeys = null;
+					int[] anVrFloor = null;
+					if( VrTests && VrFloor != null && !bStoredVertRad && (nLMFlags & MAT_VERT_RADIOSITY) != 0 ) {
+						bool bGrey; int nUnder, nVrTris;
+						anVrFloor = VrFloor.For( Mtl );
+						VrVerdict( Mesh, Mtl, anVrFloor, out bGrey, out nUnder, out nVrTris );
+						if( bGrey || nUnder > 0 ) nLMFlags = MAT_DO_NOT_LM;
+						if( !bGrey && nUnder > 0 && nUnder < nVrTris ) UnderKeys = new HashSet<string>();
+					}
+					if( ExtraMtlFlags != null && ExtraMtlFlags.TryGetValue( Mtl, out nExtra ) ) nLMFlags |= nExtra;
+					Dictionary<long, int> MtlColl;
+					long nMtlColl = CollByMtl.TryGetValue( nMtl, out MtlColl ) ? MtlColl.OrderByDescending( p => p.Value ).First().Key : -1;
+					foreach( int nLOD in Mtl.Clusters.Where( c => c.Seg == s ).Select( c => c.LOD ).Distinct().OrderBy( n => n ) ) {
+						// The triangles, as APE vertex indices, each with its collision settings (-1: none)...
+						List<uint[]> Tris = new List<uint[]>();
+						List<long> Colls = new List<long>();
+						List<bool> Hits = new List<bool>();		// (in collision)
+						List<uint[]> Copies = new List<uint[]>();	// (copies the stripper dropped: see CollCountByKey)
+						List<int> CopyOf = new List<int>();
+						List<bool> Flips = new List<bool>();		// (collision wound the triangle's own way: see FindColl)
+						List<long> FlipColls = new List<long>();
+						List<string> FlipKeys = new List<string>();	// (a flipped strip triangle's collision, for a GameCube master; else null)
+						foreach( XbCluster Cluster in Mtl.Clusters.Where( c => c.Seg == s && c.LOD == nLOD ) ) {
+							// Which of the VB's lightmap UV sets this material's lightmap uses (its ST index counts the
+							// base UV sets too)...
+							XbVB ClusterVB = Mesh.VBs[Cluster.VB];
+							_nLMSet = (KeepLightMaps && Mtl.LightMaps.Count > 0 && ClusterVB.LMTCCount > 0)
+								? Math.Max( 0, Math.Min( ClusterVB.LMTCCount - 1, (int)Mtl.LightMaps[0].STIndex - ClusterVB.TCCount ) ) : -1;
+							int nInCluster = 0;
+							foreach( int[] Tri in Mesh.Triangles( Cluster ) ) {
+								uint[] anTri = new uint[3];
+								for( int c = 0; c < 3; c++ ) {
+									anTri[c] = (uint)ApeVertex( Cluster.VB, Tri[c] );
+								}
+								if( UnderKeys != null && Tri.Any( i => _UnderFloor( Mesh.GetVertex( Cluster.VB, i ).ARGB, anVrFloor ) ) ) {
+									UnderKeys.Add( LmData.TriKey( Ape.Verts[(int)anTri[0]].Pos, Ape.Verts[(int)anTri[1]].Pos, Ape.Verts[(int)anTri[2]].Pos ) );
+								}
+								Tris.Add( anTri );
+								long nColl;
+								bool bHit = FindColl( Mesh.Materials[nMtl], Cluster.VB, Tri, 0 );
+								Hits.Add( bHit || bFlipped );
+								Flips.Add( bFlipped );
+								FlipColls.Add( nFlipColl );
+								FlipKeys.Add( bFlipped && Mesh.GameCube && nInCluster >= Cluster.ListTriCount ? _OrientKey( Mesh, Cluster.VB, Tri ) : null );
+								nInCluster++;
+							nColl = nFound;
+							if( !bHit ) {
+									// Not in collision.  pasm only built it for the collision LOD of segments with fewer than two
+									// bones a vertex (MLMesh_Coll.cpp), so elsewhere this says nothing: the material's usual
+									// setting, else the default (collide with everything).  In a rigid segment at the collision
+									// LOD it means the material had no collision (a mask of FCOLL_MASK_NONE)...
+									// It also left out triangles with |cross|^2 under 0.00001 (too small to collide)...
+									// (The size test is on the VB's positions, in the segment's bone space as pasm had them: a
+									// scaled bone makes model-space sizes differ: grdhshady01's arms)...
+									bool bCouldCollide = !bRigid || nLOD != nCollLOD || Mesh.CollTrees.Count == 0 || _VBCrossMag2( Mesh, Cluster.VB, Tri ) < 0.00001f || _MaybeTooSmall( Mesh, Cluster.VB, Tri );
+									long nUsual;
+									long nFallback = MtlCollUsual.TryGetValue( nMtl, out nUsual ) ? nUsual : (nMtlColl >= 0 ? nMtlColl : 0xffff0000L);
+									// A *nocoll material (FMESH_MTLFLAG_NOCOLLIDE) has no collision anywhere, so its mask is
+									// only compared when pasm merges materials; the model-space size test gave the masks that
+									// rebuilt the same as retail (gf_shield02, the skies), so it stays for these...
+									if( (Mtl.MtlFlags & 0x0001) != 0 ) {
+										bCouldCollide = !bRigid || nLOD != nCollLOD || Mesh.CollTrees.Count == 0 || _CrossMag2( Ape.Verts, anTri ) < 0.00001f;
+									}
+									nColl = bCouldCollide ? nFallback : -1;
+#if LMTOOLS
+									if( nColl == -1 && nFallback != -1 && Environment.GetEnvironmentVariable( "UNPASM_COLLDIAG" ) != null ) {
+										Vec3 q0 = Mesh.GetVertex( Cluster.VB, Tri[0] ).Pos, q1 = Mesh.GetVertex( Cluster.VB, Tri[1] ).Pos, q2 = Mesh.GetVertex( Cluster.VB, Tri[2] ).Pos;
+										Console.WriteLine( "  colldiag {0} seg {1} mtl {2}: |cross|^2 model {3:G4}; bone-space corners {4} {5} {6}", Mesh.Name, s, nMtl, _CrossMag2( Ape.Verts, anTri ), q0, q1, q2 );
+									}
+#endif
+								}
+								Colls.Add( nColl );
+								if( bHit ) {
+									string sCopyKey = _OrientKey( Mesh, Cluster.VB, Tri );
+									int nColls, nRenders;
+									if( CollCountByKey.TryGetValue( sCopyKey, out nColls ) && RenderCountByKey.TryGetValue( sCopyKey, out nRenders ) && nColls > nRenders && CopiesDone.Add( sCopyKey ) ) {
+										for( int k = nRenders; k < nColls; k++ ) {
+											Copies.Add( (uint[])anTri.Clone() );
+											CopyOf.Add( Tris.Count - 1 );
+											CopiesWritten++;
+										}
+									}
+								}
+							}
+						}
+
+						// pasm doubled the triangles of two-sided layers (a reversed copy each): fold each pair back
+						// into one triangle on a two-sided material.  Two-sidedness is part of a material's identity
+						// (KongDef.cpp), so pasm doubled all of a material or none of it, and never stripped a two-sided
+						// one (MLMaterial.cpp): only a material whose every triangle pairs, with no strips, was two-sided.
+						// Back-to-back faces the art modeled in a one-sided material stay as they are...
+						bool[] abTwoSided;
+						int[] anPartner;
+						List<int> Kept = _FoldTwoSided( Ape.Verts, Tris, out abTwoSided, out anPartner );
+						bool[] abApart = new bool[Tris.Count];		// (written in a material of their own: see _ReorderForStripper)
+						bool bStrips = Mtl.Clusters.Any( c => c.Seg == s && c.LOD == nLOD && c.StripCount > 0 );
+#if LMTOOLS
+						if( Environment.GetEnvironmentVariable( "UNPASM_FOLDDIAG" ) != null && Kept.Count < Tris.Count ) {
+							Console.WriteLine( "  fold: {0} mtl {1} ({2}) seg {3} LOD {4}: {5} tris, {6} pairs, strips {7}", Mesh.Name, nMtl, _Tex( Mtl.Layers[0] ), s, nLOD, Tris.Count, Tris.Count - Kept.Count, bStrips );
+						}
+#endif
+						bool bForceFold = ForceFold != null && ForceFold.Contains( Mtl ) && Kept.Count < Tris.Count;
+#if LMTOOLS
+						if( !bForceFold && (bStrips || !MtlTwoSided[nMtl] || Kept.Count * 2 != Tris.Count) || Environment.GetEnvironmentVariable( "UNPASM_NOFOLD" ) != null || NoFoldAll || (NoFoldLM && Mtl.LightMaps.Count > 0) || (NoFold != null && NoFold.Contains( Mtl )) ) {
+#else
+						if( !bForceFold && (bStrips || !MtlTwoSided[nMtl] || Kept.Count * 2 != Tris.Count) || NoFoldAll || (NoFoldLM && Mtl.LightMaps.Count > 0) || (NoFold != null && NoFold.Contains( Mtl )) ) {
+#endif
+							Kept = Enumerable.Range( 0, Tris.Count ).ToList();
+							abTwoSided = new bool[Tris.Count];
+
+							// Triangle order: pasm runs a display list of 12+ triangles through NvTriStrip (not a two-sided
+							// one), whose output order depends on the input's, so the art's order is lost.  For a segment's
+							// material at a LOD in one cluster, with one collision setting, an input order (and corner
+							// rotations) that NvTriStrip turns into the compiled one is searched for (StripOrder, NvStrip.cs)...
+							List<XbCluster> Group = Mtl.Clusters.Where( c => c.Seg == s && c.LOD == nLOD ).ToList();
+							// A strip triangle whose collision is wound its own way was the other way round in the art:
+							// pasm made the collision from the art's winding, and NvTriStrip, which doesn't keep a face
+							// wound against its strip neighbours, flipped what's drawn (gowk_dgate0, gohg_fuel02).  It's
+							// written as the art had it, in collision, when an order is found that flips it back; else it
+							// stays as drawn, out of collision, and its collision is written as collision-only...
+#if LMTOOLS
+							bool bOrder = Group.Count == 1 && Tris.Count >= 12 && Environment.GetEnvironmentVariable( "UNPASM_NOORDER" ) == null;
+#else
+							bool bOrder = Group.Count == 1 && Tris.Count >= 12;
+#endif
+							bool[] abFlip = Enumerable.Range( 0, Tris.Count ).Select( t => Flips[t] && Group.Count == 1 && t >= Group[0].ListTriCount ).ToArray();
+#if LMTOOLS
+							bool bAnyFlip = abFlip.Any( b => b ) && Environment.GetEnvironmentVariable( "UNPASM_NOFLIP" ) == null;
+#else
+							bool bAnyFlip = abFlip.Any( b => b );
+#endif
+							if( FlipKeys.Any( k => k != null ) ) {
+								// (the GameCube's stripper flipped them; its order is not looked for, so they go out as the art had them)
+								for( int t = 0; t < Tris.Count; t++ ) {
+									if( FlipKeys[t] == null ) continue;
+									Tris[t] = new[] { Tris[t][0], Tris[t][2], Tris[t][1] };
+									Colls[t] = FlipColls[t];
+									if( ClaimedByFlip.Add( FlipKeys[t] ) ) {
+										// (and the copies the stripper dropped, as for the others)
+										int nColls = Mesh.CollTris.Count( c => _OrientKey( Mesh, c.VB, c.Idx ) == FlipKeys[t] );
+										for( int k = FlipKeys.Count( s2 => s2 == FlipKeys[t] ); k < nColls; k++ ) {
+											Copies.Add( (uint[])Tris[t].Clone() );
+											CopyOf.Add( t );
+											CopiesWritten++;
+										}
+									}
+									FlipsWritten++;
+								}
+							} else if( bOrder && bAnyFlip && Enumerable.Range( 0, Tris.Count ).Select( t => abFlip[t] ? FlipColls[t] : Colls[t] ).Distinct().Count() == 1 ) {
+								List<int[]> VBTris = Mesh.Triangles( Group[0] );
+								if( _ReorderForStripper( Mesh, Group[0], Tris, abFlip ) ) {
+									for( int t = 0; t < abFlip.Length; t++ ) {
+										if( !abFlip[t] ) continue;
+										Colls[t] = FlipColls[t];
+										ClaimedByFlip.Add( _OrientKey( Mesh, Group[0].VB, VBTris[t] ) );
+										FlipsWritten++;
+									}
+								} else {
+									FlipsLeft += abFlip.Count( b => b );
+								}
+							} else if( bOrder && Colls.Distinct().Count() == 1 ) {
+								ApartTris.Clear();
+								_ReorderForStripper( Mesh, Group[0], Tris, null, Hits.ToArray() );
+								foreach( int t in ApartTris ) abApart[t] = true;
+								ApartTris.Clear();
+							}
+						} else if( TurnFold && KeepLightMaps && Mtl.LightMaps.Count > 0 ) {
+							// (folded, lightmapped, world: each kept back face gives its place to its front, the dropped partner,
+							// with the front's vertices; the kept triangle's collision and place stay; see TurnFold.  The corners go in the
+							// back's order with its first two swapped, as "#! apetris -turn" writes them, each the front's vertex at that
+							// place: a cut piece of a front can start at another corner than its back's, and the swap is what baked right
+							// (i3u); UNPASM_TURNFOLD_OWN=1 takes the front's own order instead...)
+							bool[] abBack = _BackBlocks( Kept, anPartner );
+#if LMTOOLS
+							bool bOwn = Environment.GetEnvironmentVariable( "UNPASM_TURNFOLD_OWN" ) == "1";
+#endif
+							int nTurned = 0;
+							for( int k = 0; k < Kept.Count; k++ ) {
+								if( !abBack[k] ) continue;
+								uint[] Back = Tris[Kept[k]], Front = Tris[anPartner[Kept[k]]];
+								Func<uint, uint> At = n => {
+									Vec3 p = Ape.Verts[(int)n].Pos;
+									foreach( uint nF in Front ) {
+										Vec3 q = Ape.Verts[(int)nF].Pos;
+										if( q.X == p.X && q.Y == p.Y && q.Z == p.Z ) return nF;
+									}
+									string sAt = _CornerKey( Ape.Verts[(int)n] );
+									foreach( uint nF in Front ) if( _CornerKey( Ape.Verts[(int)nF] ) == sAt ) return nF;
+									return n;
+								};
+#if LMTOOLS
+								Tris[Kept[k]] = bOwn ? Front : new[] { At( Back[1] ), At( Back[0] ), At( Back[2] ) };
+#else
+								Tris[Kept[k]] = new[] { At( Back[1] ), At( Back[0] ), At( Back[2] ) };
+#endif
+								nTurned++;
+							}
+							if( nTurned > 0 ) {
+								TurnFoldCount++;
+								TurnFoldTris += nTurned;
+#if LMTOOLS
+							}
+							if( Environment.GetEnvironmentVariable( "UNPASM_FOLDDIAG" ) != null ) {
+								Console.WriteLine( "  turnfold: {0} mtl {1} ({2}) seg {3} LOD {4}: {5} pairs, {6} fronts kept in their back's place", Mesh.Name, nMtl, _Tex( Mtl.Layers[0] ), s, nLOD, Kept.Count, nTurned );
+#endif
+							}
+						}
+
+						// The copies the stripper dropped, after the rest (not when folded two-sided)...
+						if( Copies.Count > 0 && Kept.Count == Tris.Count ) {
+							for( int i = 0; i < Copies.Count; i++ ) {
+								Kept.Add( Tris.Count );
+								Tris.Add( Copies[i] );
+								Colls.Add( Colls[CopyOf[i]] );
+							}
+							abTwoSided = abTwoSided.Concat( new bool[Copies.Count] ).ToArray();
+							abApart = abApart.Concat( new bool[Copies.Count] ).ToArray();
+						}
+
+						// One APE material for each two-sidedness and collision setting...
+						foreach( var Group in Enumerable.Range( 0, Kept.Count ).GroupBy( k => new { Two = abTwoSided[k], Coll = Colls[Kept[k]], Apart = abApart[Kept[k]] } ).OrderBy( g => g.Key.Two ).ThenBy( g => g.Key.Coll ).ThenBy( g => g.Key.Apart ) ) {
+							ApeMaterial m = _Material( Mesh, Mtl, nLOD );
+							m.Flags |= nLMFlags;
+							m.Commands.Flags |= (byte)nLMFlags;
+							m.Layers[0].Commands.Flags |= (byte)nLMFlags;
+							float[] afLight;
+							if( ExtraMtlLight != null && ExtraMtlLight.TryGetValue( Mtl, out afLight ) ) {
+								foreach( ApeCommands c in new[] { m.Commands, m.Layers[0].Commands } ) { c.LightR = afLight[0]; c.LightG = afLight[1]; c.LightB = afLight[2]; c.LightI = afLight[3]; }
+							}
+							if( Group.Key.Two ) {
+								for( int i = 0; i < m.LayersUsed; i++ ) {
+									m.Layers[i].TwoSided = 1;
+								}
+							}
+							_SetColl( m, Group.Key.Coll );
+							// Compiled materials that decompile the same were kept apart by something the compiled mesh
+							// doesn't hold (pasm merges equal materials: KongMatProperties_t::Equals()); a collision ID
+							// of 3+ keeps them apart and changes nothing else (only 1 and 2 do: MLSegment.cpp)...
+							string sKey = _MaterialKey( m );
+							List<int> Owners;
+							if( !MaterialOwners.TryGetValue( sKey, out Owners ) ) {
+								MaterialOwners[sKey] = Owners = new List<int>();
+							}
+							if( !Owners.Contains( nMtl ) ) {
+								Owners.Add( nMtl );
+							}
+							int nRank = Owners.IndexOf( nMtl );
+							if( nRank > 0 ) {
+								m.Commands.CollID = (byte)(2 + nRank);
+							}
+							// (faces NvTriStrip would draw the other way round: a material of their own, CollID 250)
+							if( Group.Key.Apart ) {
+								m.Commands.CollID = 250;
+							}
+							m.FirstIndex = (uint)Ape.Indices.Count;
+							foreach( int k in Group ) {
+								uint[] anTri = Tris[Kept[k]];
+								// A triangle repeating another's three vertices (retail keeps such repeats: gocff_asmbl's
+								// 5, gowj_cage_2's 96) gets its own copies of them: pasm drops a triangle that repeats one
+								// on the very same vertices, but welds identical vertices afterwards, so the art's separate
+								// copies came out on shared indices...
+								string sTriKey = string.Join( ",", anTri.OrderBy( i => i ) );
+								if( !TrisSeen.Add( sTriKey ) ) {
+									anTri = anTri.Select( i => { Ape.Verts.Add( _CopyVert( Ape.Verts[(int)i] ) ); return (uint)(Ape.Verts.Count - 1); } ).ToArray();
+								}
+								Ape.Indices.AddRange( anTri );
+							}
+							m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
+							Ape.Materials.Add( m );
+							if( UnderKeys != null && UnderKeys.Count > 0 ) VrSplits.Add( new VrSplit { Seg = Ape, Mtl = m, Under = UnderKeys, Floor = anVrFloor } );
+						}
+					}
+				}
+
+				// Collision-only triangles (no render triangle on the same corners): materials that aren't drawn
+				// (APE_MAT_FLAGS_NO_DRAW), wound back the way the art had them (collision winds the other way)...
+				_nLMSet = -1;
+				// (By collision setting and their VB's UV count: pasm picks a VB format by the material's UV count, so
+				// vertices of a VB with two UV sets need a two-UV shader: gomrestrk02's format 1 VB)
+				// (A collision triangle with only a render triangle wound its own way on its corners is collision-only
+				// too: pasm would have wound one made from it the other way.)
+				Func<XbCollTri, bool> IsCollOnly = t => {
+					if( RenderOriented.Contains( _OrientKey( Mesh, t.VB, new[] { t.Idx[0], t.Idx[2], t.Idx[1] } ) ) ) return false;
+					if( ClaimedByFlip.Contains( _OrientKey( Mesh, t.VB, t.Idx ) ) ) return false;
+					if( RenderOriented.Contains( _OrientKey( Mesh, t.VB, t.Idx ) ) ) return true;
+					return !RenderKeys.Contains( _IdxKey( t.VB, t.Idx ) ) && !RenderKeys.Contains( _TriKey( Mesh, t.VB, t.Idx ) );
+				};
+				var CollOnly = Mesh.CollTris.Where( t => t.Seg == s && IsCollOnly( t ) )
+					.GroupBy( t => new { Coll = ((long)t.Mask << 16) | (long)t.Type, TwoUV = Mesh.VBs[t.VB].TCCount >= 2 } );
+				foreach( var Group in CollOnly.OrderBy( g => g.Key.Coll ).ThenBy( g => g.Key.TwoUV ) ) {
+					ApeMaterial m = _NoDrawMaterial( nCollLOD );
+					_SetColl( m, Group.Key.Coll );
+					if( Group.Key.TwoUV ) {
+						_TwoUVShader( m );
+					}
+					m.FirstIndex = (uint)Ape.Indices.Count;
+					foreach( XbCollTri Tri in Group ) {
+						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[0] ) );
+						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[2] ) );
+						Ape.Indices.Add( (uint)ApeVertex( Tri.VB, Tri.Idx[1] ) );
+					}
+					m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
+					Ape.Materials.Add( m );
+				}
+
+				// The geometry pasm kept only as vertices (NO_DRAW, no collision)...
+				List<KeyValuePair<int, List<int>>> Runs;
+				if( OrphansBySeg.TryGetValue( s, out Runs ) ) {
+					_nLMSet = -1;
+					foreach( KeyValuePair<int, List<int>> Run in Runs ) {
+						ApeMaterial m = _NoDrawMaterial( 0 );
+						_SetColl( m, -1 );
+						m.FirstIndex = (uint)Ape.Indices.Count;
+						List<int> V = Run.Value.Select( i => ApeVertex( Run.Key, i ) ).ToList();
+						// pasm picks a VB's format by the material's UV count, so vertices from a VB with two UV sets need a
+						// two-UV shader (gomrestrk02, gowrspin01: format 1, none used)...
+						if( Mesh.VBs[Run.Key].TCCount >= 2 ) {
+							_TwoUVShader( m );
+						}
+						List<int[]> T = new List<int[]>();
+						for( int k = 0; k + 2 < V.Count; k++ ) T.Add( new[] { V[k], V[k + 1], V[k + 2] } );
+						// (The art's own triangles aren't known.  A run that is separate small triangles, three vertices each, comes
+						// out of the line above as slivers joining one to the next: gocc_dtow01's five 4-unit triangles 250 units
+						// round the tower became strips across Comm 3's yard, and pasm casts shadows with a placed object's undrawn
+						// materials (a V of shadow retail's bake doesn't have).  So take the run three by three where that makes
+						// edges under half as long; the vertices are still first used in the run's order...)
+						if( V.Count >= 6 && V.Count % 3 == 0 ) {
+							List<int[]> T3 = new List<int[]>();
+							for( int k = 0; k + 2 < V.Count; k += 3 ) T3.Add( new[] { V[k], V[k + 1], V[k + 2] } );
+							Func<List<int[]>, double> Longest = L => L.Max( t => Math.Max( _Dist2( Ape.Verts[t[0]].Pos, Ape.Verts[t[1]].Pos ), Math.Max( _Dist2( Ape.Verts[t[1]].Pos, Ape.Verts[t[2]].Pos ), _Dist2( Ape.Verts[t[2]].Pos, Ape.Verts[t[0]].Pos ) ) ) );
+							// (only where every one of them passes pasm's zero-area test: one that doesn't would have its vertices added
+							// later, by the partner triangles below, and the VB's order would change).  Four meshes change: gocc_dtow01
+							// and gom_agun00 compile to the same bytes as before; gorm_ldcrt (24 bytes) and gwdmdetholo (10 bytes) compile
+							// differently, every changed byte now retail's (their bound spheres: pasm grows them in triangle order)...
+							if( !T3.Any( t => _ZeroAreaTri( Ape.Verts, t ) ) && Longest( T3 ) < 0.25 * Longest( T ) ) T = T3;		// (squared lengths: under half as long)
+						}
+						// pasm drops a triangle with an edge under 1e-4 as it loads the APE, before adding its vertices
+						// (ApeToKongFormat.cpp IsZeroAreaTri()), so a vertex in none that passes (a run of one or two,
+						// grdmrusty00's 1602-1603 and 1605) gets one of its own: with others of the run, else vertices
+						// the segment has from that VB (they weld back into themselves)...
+						HashSet<int> Covered = new HashSet<int>( T.Where( t => !_ZeroAreaTri( Ape.Verts, t ) ).SelectMany( t => t ) );
+						List<int> Partners = V.Distinct().Concat( VertMap.Where( kv => (kv.Key >> 32) == Run.Key ).OrderBy( kv => kv.Key ).Select( kv => kv.Value ) ).Distinct().ToList();
+						foreach( int v in V.Distinct().ToList() ) {
+							if( Covered.Contains( v ) ) continue;
+							int[] tFound = null;
+							for( int a = 0; a < Partners.Count && tFound == null; a++ ) {
+								for( int b = a + 1; b < Partners.Count && tFound == null; b++ ) {
+									int[] t = { v, Partners[a], Partners[b] };
+									if( Partners[a] != v && Partners[b] != v && !_ZeroAreaTri( Ape.Verts, t ) ) tFound = t;
+								}
+							}
+							if( tFound != null ) {
+								T.Add( tFound );
+								Covered.UnionWith( tFound );
+							} else {
+								OrphansUncovered++;
+							}
+						}
+						foreach( int[] t in T ) {
+							Ape.Indices.Add( (uint)t[0] );
+							Ape.Indices.Add( (uint)t[1] );
+							Ape.Indices.Add( (uint)t[2] );
+						}
+						m.NumIndices = (uint)Ape.Indices.Count - m.FirstIndex;
+						Ape.Materials.Add( m );
+					}
+				}
+
+				if( Ape.Materials.Count > 0 ) {
+					f.Segments.Add( Ape );
+				}
+			}
+			return nCollLOD;
+		}
+
+		// pasm's bone-space transform of a rigid segment's positions (MLSegment.h TransformVerts(): CFMtx44::MultPoint
+		// in x87, the sum in double rounded to float once; checked bit for bit on rebuilt meshes: `posemu`)...
+		static Vec3 _PasmToBone( Mtx43 m, Vec3 p ) {
+			return new Vec3( (float)((double)m.Right.X * p.X + (double)m.Up.X * p.Y + (double)m.Front.X * p.Z + m.Pos.X),
+							 (float)((double)m.Right.Y * p.X + (double)m.Up.Y * p.Y + (double)m.Front.Y * p.Z + m.Pos.Y),
+							 (float)((double)m.Right.Z * p.X + (double)m.Up.Z * p.Y + (double)m.Front.Z * p.Z + m.Pos.Z) );
+		}
+
+#if LMTOOLS
+		public static float StepFloat( float f, int n ) { return _StepFloat( f, n ); }
+		public static Vec3 ExactModelPos( Mtx43 BoneToModel, Mtx43 ModelToBone, Vec3 pBone ) { return _ExactModelPos( BoneToModel, ModelToBone, pBone ); }
+
+#endif
+		static float _StepFloat( float f, int n ) {
+			if( n == 0 ) return f;
+			int i = BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 );
+			if( f == 0 ) i = 0;
+			// Ordered integer view (negatives reversed) stepped n places...
+			long o = i >= 0 ? i : (long)int.MinValue - i;
+			o += n;
+			int r = (int)(o >= 0 ? o : (long)int.MinValue - o);
+			return BitConverter.ToSingle( BitConverter.GetBytes( r ), 0 );
+		}
+
+		public static int ExactMisses, ExactWide, OrphansUncovered;
+
+		// pasm's test for a triangle it drops as it loads: any edge's squared length under 1e-8...
+		static bool _ZeroAreaTri( List<ApeVert> Verts, int[] t ) {
+			for( int k = 0; k < 3; k++ ) {
+				Vec3 p = Verts[t[k]].Pos, q = Verts[t[(k + 1) % 3]].Pos;
+				float dx = p.X - q.X, dy = p.Y - q.Y, dz = p.Z - q.Z;
+				if( dx * dx + dy * dy + dz * dz < 0.00000001f ) return true;
+			}
+			return false;
+		}
+
+		// The spacing of floats at f...
+		static double _Ulp( float f ) {
+			float a = Math.Abs( f );
+			if( a < 1e-30f ) return 1.4e-45;
+			return (double)_StepFloat( a, 1 ) - a;
+		}
+
+		// A model-space position pasm turns back into exactly the compiled bone-space one: pasm welds bone-space
+		// vertices that are bit for bit equal across segments (copies on different bones), so a float's difference
+		// splits them (gorm_gen's 588 shared vertices).  The plain transform first, then a few float steps around it...
+		// (bRounded: a GameCube master's position, rounded as it was compiled, which need not have come from any: no search)...
+		static Vec3 _ExactModelPos( Mtx43 BoneToModel, Mtx43 ModelToBone, Vec3 pBone, bool bRounded = false ) {
+			Vec3 p = _Xform( BoneToModel, pBone );
+			Func<Vec3, bool> Hit = q => { Vec3 b = _PasmToBone( ModelToBone, q ); return b.X == pBone.X && b.Y == pBone.Y && b.Z == pBone.Z; };
+			if( Hit( p ) ) return p;
+			// Correct by the bone-space error mapped back (the matrices are near inverses), a few times...
+			Vec3 pStart = p;
+			for( int nIter = 0; nIter < 4; nIter++ ) {
+				Vec3 b = _PasmToBone( ModelToBone, p );
+				double ex = (double)pBone.X - b.X, ey = (double)pBone.Y - b.Y, ez = (double)pBone.Z - b.Z;
+				p = new Vec3( (float)(p.X + BoneToModel.Right.X * ex + BoneToModel.Up.X * ey + BoneToModel.Front.X * ez),
+							  (float)(p.Y + BoneToModel.Right.Y * ex + BoneToModel.Up.Y * ey + BoneToModel.Front.Y * ez),
+							  (float)(p.Z + BoneToModel.Right.Z * ex + BoneToModel.Up.Z * ey + BoneToModel.Front.Z * ez) );
+				if( Hit( p ) ) return p;
+			}
+			Vec3 pCorrected = p;
+			p = pStart;
+			for( int nRange = 1; nRange <= 4; nRange++ ) {
+				for( int dx = -nRange; dx <= nRange; dx++ ) {
+					for( int dy = -nRange; dy <= nRange; dy++ ) {
+						for( int dz = -nRange; dz <= nRange; dz++ ) {
+							if( Math.Max( Math.Abs( dx ), Math.Max( Math.Abs( dy ), Math.Abs( dz ) ) ) != nRange ) continue;
+							Vec3 q = new Vec3( _StepFloat( p.X, dx ), _StepFloat( p.Y, dy ), _StepFloat( p.Z, dz ) );
+							if( Hit( q ) ) return q;
+						}
+					}
+				}
+			}
+			if( bRounded ) {
+				return pStart;
+			}
+			// Where a model coordinate is much smaller than the others, its float steps are finer than a bone-space
+			// step mapped back, and the art's position can be many of them away: around the corrected position, each
+			// axis as far as two bone-space steps reach on it (in its own steps), nearest first...
+			{
+				Vec3 c = pCorrected;
+				float[] afModel = { c.X, c.Y, c.Z }, afBone = { pBone.X, pBone.Y, pBone.Z };
+				double[,] B2M = { { BoneToModel.Right.X, BoneToModel.Up.X, BoneToModel.Front.X }, { BoneToModel.Right.Y, BoneToModel.Up.Y, BoneToModel.Front.Y }, { BoneToModel.Right.Z, BoneToModel.Up.Z, BoneToModel.Front.Z } };
+				int[] anRadius = new int[3];
+				for( int j = 0; j < 3; j++ ) {
+					double fReach = 0;
+					for( int i = 0; i < 3; i++ ) fReach += Math.Abs( B2M[j, i] ) * _Ulp( afBone[i] );
+					anRadius[j] = (int)Math.Min( 4096, Math.Ceiling( 2 * fReach / _Ulp( afModel[j] ) ) + 1 );
+				}
+				while( (2L * anRadius[0] + 1) * (2L * anRadius[1] + 1) * (2L * anRadius[2] + 1) > 200000 ) {
+					int j = anRadius[0] >= anRadius[1] && anRadius[0] >= anRadius[2] ? 0 : (anRadius[1] >= anRadius[2] ? 1 : 2);
+					anRadius[j] = anRadius[j] * 3 / 4;
+				}
+				List<int[]> Steps = new List<int[]>();
+				for( int dx = -anRadius[0]; dx <= anRadius[0]; dx++ ) {
+					for( int dy = -anRadius[1]; dy <= anRadius[1]; dy++ ) {
+						for( int dz = -anRadius[2]; dz <= anRadius[2]; dz++ ) Steps.Add( new[] { dx, dy, dz } );
+					}
+				}
+				foreach( int[] d in Steps.OrderBy( d => (double)d[0] * d[0] / ((double)anRadius[0] * anRadius[0]) + (double)d[1] * d[1] / ((double)anRadius[1] * anRadius[1]) + (double)d[2] * d[2] / ((double)anRadius[2] * anRadius[2]) ) ) {
+					Vec3 q = new Vec3( _StepFloat( c.X, d[0] ), _StepFloat( c.Y, d[1] ), _StepFloat( c.Z, d[2] ) );
+					if( Hit( q ) ) {
+						ExactWide++;
+						return q;
+					}
+				}
+				// Model coordinates far finer than the rest (gorrlvlone's 0.0036 and -0.0001 beside 107): along them the
+				// bone-space position moves almost continuously, so for each small step of the coarsest, the steps of the
+				// two finer ones that put all three bone coordinates on their floats (a polygon: three pairs of
+				// half-planes) are worked out, then tried...
+				Vec3 qFound;
+				if( _ExactFineSearch( ModelToBone, afModel, afBone, Hit, out qFound ) ) {
+					ExactWide++;
+					return qFound;
+				}
+			}
+			ExactMisses++;
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_EXACTDIAG" ) != null ) {
+				Vec3 b = _PasmToBone( ModelToBone, p );
+				Func<float, float, long> Ulps = ( x, y ) => { long ix = BitConverter.ToInt32( BitConverter.GetBytes( x ), 0 ), iy = BitConverter.ToInt32( BitConverter.GetBytes( y ), 0 ); if( ix < 0 ) ix = int.MinValue - ix; if( iy < 0 ) iy = int.MinValue - iy; return ix - iy; };
+				Console.WriteLine( "  exact miss: bone {0:R},{1:R},{2:R} model {3:R},{4:R},{5:R} lands {6},{7},{8} steps off; bone pos {9:R},{10:R},{11:R}",
+					pBone.X, pBone.Y, pBone.Z, p.X, p.Y, p.Z, Ulps( b.X, pBone.X ), Ulps( b.Y, pBone.Y ), Ulps( b.Z, pBone.Z ), BoneToModel.Pos.X, BoneToModel.Pos.Y, BoneToModel.Pos.Z );
+			}
+#endif
+			return p;
+		}
+
+		// Tris (APE vertex indices, in Triangles( Cluster )'s order) put in an order, with corner rotations, that NvTriStrip
+		// turns into the cluster's compiled order; left as they are when none is found...
+		// (abFlip: triangles to go in the other way round from how they're drawn, which the stripper must flip back; true
+		// when an order is found)
+		public static int FlipsWritten, FlipsLeft, FacesKeptApart, CopiesWritten;
+		// (set by _ReorderForStripper: the triangles of Tris, in its order, to write in a material of their own)
+		static List<int> ApartTris = new List<int>();
+		// (off: the triangle order as before 12/17, from the strips and the VB's numbering alone)
+		public static bool CollOrder = true;
+		static XbMesh _CollByFaceMesh;
+		static Dictionary<int, Dictionary<string, List<XbCollTri>>> _CollByFaceVB;
+		static string _RotKey( int a, int b, int c ) {
+			if( b < a && b < c ) return b + "," + c + "," + a;
+			if( c < a && c < b ) return c + "," + a + "," + b;
+			return a + "," + b + "," + c;
+		}
+		// A VB's collision triangles by the triangle each was made from (its corners 0, 2, 1: MLMesh_Coll.cpp), in stored order...
+		static Dictionary<string, List<XbCollTri>> _CollByFace( XbMesh Mesh, int nVB ) {
+			if( _CollByFaceMesh != Mesh ) {
+				_CollByFaceMesh = Mesh;
+				_CollByFaceVB = new Dictionary<int, Dictionary<string, List<XbCollTri>>>();
+				foreach( XbCollTri Tri in Mesh.CollTris ) {
+					Dictionary<string, List<XbCollTri>> D;
+					if( !_CollByFaceVB.TryGetValue( Tri.VB, out D ) ) _CollByFaceVB[Tri.VB] = D = new Dictionary<string, List<XbCollTri>>();
+					string sKey = _RotKey( Tri.Idx[0], Tri.Idx[2], Tri.Idx[1] );
+					List<XbCollTri> L;
+					if( !D.TryGetValue( sKey, out L ) ) D[sKey] = L = new List<XbCollTri>();
+					L.Add( Tri );
+				}
+			}
+			Dictionary<string, List<XbCollTri>> R;
+			return _CollByFaceVB.TryGetValue( nVB, out R ) ? R : new Dictionary<string, List<XbCollTri>>();
+		}
+
+		static bool _ReorderForStripper( XbMesh Mesh, XbCluster Cluster, List<uint[]> Tris, bool[] abFlip = null, bool[] abInColl = null ) {
+			List<int[]> VBTris = Mesh.Triangles( Cluster );
+			if( VBTris.Count != Tris.Count ) return false;
+			if( abFlip == null ) abFlip = new bool[Tris.Count];
+			List<int[]> ListFaces = VBTris.Take( Cluster.ListTriCount ).ToList(), StripFaces = VBTris.Skip( Cluster.ListTriCount ).ToList();
+			// (each face as it goes in: the art's winding)
+			List<int[]> Base = Enumerable.Range( 0, VBTris.Count ).Select( t => abFlip[t] ? new[] { VBTris[t][0], VBTris[t][2], VBTris[t][1] } : VBTris[t] ).ToList();
+			List<uint[]> ApeBase = Enumerable.Range( 0, Tris.Count ).Select( t => abFlip[t] ? new[] { Tris[t][0], Tris[t][2], Tris[t][1] } : Tris[t] ).ToList();
+			int nBudget = Math.Max( 100, Math.Min( 1500, 40000 / Tris.Count ) );
+			// (a flipped face is worth a longer search: without it the material splits; UNPASM_FLIPBUDGET overrides)
+			if( abFlip.Any( b => b ) ) {
+#if LMTOOLS
+				int nFlipBudget;
+				nBudget = int.TryParse( Environment.GetEnvironmentVariable( "UNPASM_FLIPBUDGET" ), out nFlipBudget ) ? nFlipBudget : Math.Max( nBudget, 3000 );
+#else
+				nBudget = Math.Max( nBudget, 3000 );
+#endif
+			}
+#if LMTOOLS
+			int nAlready0 = StripOrder.Already, nVB0 = StripOrder.FromVB, nFULeft0 = StripOrder.FULeft, nFUSolved0 = StripOrder.FUSolved;
+#endif
+			// (a GameCube master's strips are of a longer vertex cache and leave runs of 5 and more to a strip: no order makes
+			// the Xbox's stripper give them, so none is searched for, and the order in its buffer is not pasm's)
+			if( Mesh.GameCube && !abFlip.Any( b => b ) ) nBudget = 0;
+			StripOrder.FirstUseWanted = !KeepLightMaps && !Mesh.GameCube;
+			// (a face's collision triangle, as StripOrder wants it: its packet, its place there, its first corner; a new one for each pass over the faces)
+			bool bColl = StripOrder.FirstUseWanted && CollOrder && Mesh.CollTris.Count > 0;
+			Func<Func<int[], int[]>> MakeChain = () => {
+				Dictionary<string, List<XbCollTri>> ByFace = _CollByFace( Mesh, Cluster.VB );
+				Dictionary<string, int> Next = new Dictionary<string, int>();
+				return f => {
+					string sKey = _RotKey( f[0], f[1], f[2] );
+					List<XbCollTri> L;
+					if( !ByFace.TryGetValue( sKey, out L ) ) return null;
+					int n;
+					Next.TryGetValue( sKey, out n );
+					if( n >= L.Count ) return null;
+					Next[sKey] = n + 1;
+					return new[] { (L[n].Tree << 24) | (L[n].Node << 8) | L[n].Packet, L[n].Order, L[n].Idx[0] };
+				};
+			};
+			List<int[]> P = StripOrder.Solve( ListFaces, StripFaces, nBudget, Tris.Count * 7919 + Cluster.ListStart, abFlip.Any( b => b ) ? Base : null, bColl ? MakeChain() : null );
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_ORDERDIAG" ) != null ) {
+				Console.WriteLine( "  order: {0} cluster at {1} ({2} tris, {3} list): {4}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount,
+					(P == null ? "not solved, best " + StripOrder.LastPrefix : StripOrder.Already > nAlready0 ? "already right" : StripOrder.FromVB > nVB0 ? "the VB's order" : "searched") + (StripOrder.FULeft > nFULeft0 ? " (" + StripOrder.LastPrefix + ")" : StripOrder.FUSolved > nFUSolved0 ? " (first uses in index order)" : "") );
+			}
+			if( P == null && abFlip.Any( b => b ) && Environment.GetEnvironmentVariable( "UNPASM_FLIPDIAG" ) != null ) {
+				Console.WriteLine( "  flip: {0} cluster at {1}: {2} tris ({3} list), {4} to flip, not solved in {5}: best prefix {6}", Mesh.Name, Cluster.ListStart, Tris.Count, Cluster.ListTriCount, abFlip.Count( b => b ), nBudget, StripOrder.LastPrefix );
+			}
+#endif
+			// The art's own order and first corners where the collision data shows them (StripOrder.Refine): object meshes only...
+			if( P != null && bColl ) P = StripOrder.Refine( P, MakeChain() );
+			bool bSolved = P != null;
+			// No order found: the compiled order goes in, and pasm strips it its own way; a face a strip would draw the
+			// other way round (one wound against its neighbours) goes in reversed, if it's out of collision, so it comes
+			// out drawn as compiled (grmppreda00)...
+#if LMTOOLS
+			if( P == null && !abFlip.Any( b => b ) && abInColl != null && Environment.GetEnvironmentVariable( "UNPASM_NOWINDINGFIX" ) == null ) {
+#else
+			if( P == null && !abFlip.Any( b => b ) && abInColl != null ) {
+#endif
+				P = StripOrder.FixWinding( ListFaces, StripFaces, Base, abInColl.Select( b => !b ).ToArray() );
+				// ...and those that can't be put right so (a strip draws a face its neighbours' way round whichever
+				// way it goes in) are taken out into a material of their own (CollID 3+: kept apart, nothing else
+				// changes), whose list of under 12 isn't stripped, so they draw as written...
+				if( P == null ) {
+					List<int> Apart = StripOrder.FacesApart( ListFaces, StripFaces, Base );
+					if( Apart != null ) {
+						ApartTris.Clear();
+						ApartTris.AddRange( Apart );
+						FacesKeptApart += Apart.Count;
+					}
+				}
+			}
+			if( P == null ) return false;
+			// Each face of the order back to its triangle (the first unused one on those corners it's a rotation of, as it
+			// went in: back-to-back faces share corners) and rotation...
+			Dictionary<string, List<int>> BySet = new Dictionary<string, List<int>>();
+			for( int t = 0; t < Base.Count; t++ ) {
+				string sKey = string.Join( ",", Base[t].OrderBy( i => i ) );
+				List<int> L;
+				if( !BySet.TryGetValue( sKey, out L ) ) BySet[sKey] = L = new List<int>();
+				L.Add( t );
+			}
+			bool[] abUsed = new bool[Base.Count];
+			List<uint[]> New = new List<uint[]>();
+			foreach( int[] f in P ) {
+				List<int> L;
+				if( !BySet.TryGetValue( string.Join( ",", f.OrderBy( i => i ) ), out L ) ) return false;
+				int t = -1, r = -1;
+				bool bReversed = false;
+				// (a rotation of the face as it went in; else, after a winding fix, of it reversed)
+				for( int nPass = 0; nPass < 2 && t < 0; nPass++ ) {
+					foreach( int k in L ) {
+						if( abUsed[k] ) continue;
+						int[] v = nPass == 0 ? Base[k] : new[] { Base[k][0], Base[k][2], Base[k][1] };
+						r = (v[0] == f[0] && v[1] == f[1]) ? 0 : (v[1] == f[0] && v[2] == f[1]) ? 1 : (v[2] == f[0] && v[0] == f[1]) ? 2 : -1;
+						if( r >= 0 ) { t = k; bReversed = nPass == 1; break; }
+					}
+				}
+				if( t < 0 || (bReversed && bSolved) ) return false;
+				abUsed[t] = true;
+				uint[] a = bReversed ? new[] { ApeBase[t][0], ApeBase[t][2], ApeBase[t][1] } : ApeBase[t];
+				New.Add( new[] { a[r], a[(r + 1) % 3], a[(r + 2) % 3] } );
+			}
+			Tris.Clear();
+			Tris.AddRange( New );
+			return bSolved;
+		}
+
+		// Whether segment s's vertex at bone-space p has an exact model-space position (true for a segment that isn't
+		// rigid: nothing to tell)...
+		static bool _ExactFor( XbMesh Mesh, int s, Vec3 p ) {
+			XbSeg Seg = Mesh.Segs[s];
+			if( Mesh.GameCube || Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return true;
+			XbBone b = Mesh.Bones[Seg.BoneMtxIndex[0]];
+			int nMisses = ExactMisses, nWide = ExactWide;
+			_ExactModelPos( b.BoneToModel, b.ModelToBone, p );
+			bool bHit = ExactMisses == nMisses;
+			ExactMisses = nMisses;
+			ExactWide = nWide;
+			return bHit;
+		}
+
+		static bool _ExactFineSearch( Mtx43 ModelToBone, float[] afModel, float[] afBone, Func<Vec3, bool> Hit, out Vec3 qFound ) {
+			qFound = new Vec3( 0, 0, 0 );
+			double[,] M2B = { { ModelToBone.Right.X, ModelToBone.Up.X, ModelToBone.Front.X }, { ModelToBone.Right.Y, ModelToBone.Up.Y, ModelToBone.Front.Y }, { ModelToBone.Right.Z, ModelToBone.Up.Z, ModelToBone.Front.Z } };
+			int nCoarse = 0;
+			for( int j = 1; j < 3; j++ ) if( _Ulp( afModel[j] ) > _Ulp( afModel[nCoarse] ) ) nCoarse = j;
+			int n1 = (nCoarse + 1) % 3, n2 = (nCoarse + 2) % 3;
+			double fUlp1 = _Ulp( afModel[n1] ), fUlp2 = _Ulp( afModel[n2] );
+			int nTried = 0;
+			for( int nR = 0; nR <= 4; nR++ ) {
+				for( int dc = -nR; dc <= nR; dc += (nR == 0 ? 1 : 2 * nR) ) {
+					float[] q0 = (float[])afModel.Clone();
+					q0[nCoarse] = _StepFloat( afModel[nCoarse], dc );
+					Vec3 b0 = _PasmToBone( ModelToBone, new Vec3( q0[0], q0[1], q0[2] ) );
+					double[] afB0 = { b0.X, b0.Y, b0.Z };
+					// Constraints lo_i <= g1_i k1 + g2_i k2 <= hi_i (two float steps of slack, the check is exact)...
+					double[] g1 = new double[3], g2 = new double[3], lo = new double[3], hi = new double[3];
+					for( int i = 0; i < 3; i++ ) {
+						g1[i] = M2B[i, n1] * fUlp1;
+						g2[i] = M2B[i, n2] * fUlp2;
+						double fSlack = _Ulp( afBone[i] ) * 1.5;
+						lo[i] = afBone[i] - afB0[i] - fSlack;
+						hi[i] = afBone[i] - afB0[i] + fSlack;
+					}
+					// The polygon's corners: every pair of the six lines, kept when inside all...
+					List<double[]> Corners = new List<double[]>();
+					for( int a = 0; a < 6; a++ ) {
+						for( int b = a + 1; b < 6; b++ ) {
+							int ia = a / 2, ib = b / 2;
+							if( ia == ib ) continue;
+							double ra = (a % 2 == 0) ? lo[ia] : hi[ia], rb = (b % 2 == 0) ? lo[ib] : hi[ib];
+							double fDet = g1[ia] * g2[ib] - g2[ia] * g1[ib];
+							if( Math.Abs( fDet ) < 1e-300 ) continue;
+							double k1 = (ra * g2[ib] - g2[ia] * rb) / fDet, k2 = (g1[ia] * rb - ra * g1[ib]) / fDet;
+							bool bIn = true;
+							for( int i = 0; i < 3 && bIn; i++ ) {
+								double v = g1[i] * k1 + g2[i] * k2, fTol = (hi[i] - lo[i]) * 1e-6;
+								if( v < lo[i] - fTol || v > hi[i] + fTol ) bIn = false;
+							}
+							if( bIn ) Corners.Add( new[] { k1, k2 } );
+						}
+					}
+					if( Corners.Count == 0 ) continue;
+					long k1Lo = (long)Math.Floor( Corners.Min( c => c[0] ) ), k1Hi = (long)Math.Ceiling( Corners.Max( c => c[0] ) );
+					if( k1Hi - k1Lo > 400000 || Math.Abs( k1Lo ) > 1e8 ) continue;
+					for( long k1 = k1Lo; k1 <= k1Hi; k1++ ) {
+						// k2's interval at this k1...
+						double k2Lo = double.MinValue, k2Hi = double.MaxValue;
+						for( int i = 0; i < 3; i++ ) {
+							if( Math.Abs( g2[i] ) < 1e-300 ) continue;
+							double e1 = (lo[i] - g1[i] * k1) / g2[i], e2 = (hi[i] - g1[i] * k1) / g2[i];
+							k2Lo = Math.Max( k2Lo, Math.Min( e1, e2 ) );
+							k2Hi = Math.Min( k2Hi, Math.Max( e1, e2 ) );
+						}
+						if( k2Lo > k2Hi || Math.Abs( k2Lo ) > 1e8 ) continue;
+						for( long k2 = (long)Math.Floor( k2Lo ); k2 <= (long)Math.Ceiling( k2Hi ) && k2 - (long)Math.Floor( k2Lo ) < 64; k2++ ) {
+							float[] q1 = (float[])q0.Clone();
+							q1[n1] = _StepFloat( afModel[n1], (int)k1 );
+							q1[n2] = _StepFloat( afModel[n2], (int)k2 );
+							Vec3 q = new Vec3( q1[0], q1[1], q1[2] );
+							if( ++nTried > 2000000 ) return false;
+							if( Hit( q ) ) {
+								qFound = q;
+								return true;
+							}
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		// A stand-in NO_DRAW material with two UV sets (two layers, both "black")...
+		static void _TwoUVShader( ApeMaterial m ) {
+			m.LayersUsed = 2;
+			m.Commands.ShaderNum = APE_oBASE_LERP_tLAYER;
+			for( int k = 0; k < 2; k++ ) {
+				m.Layers[k].Commands.ShaderNum = APE_oBASE_LERP_tLAYER;
+				m.Layers[k].Commands.Flags = m.Layers[0].Commands.Flags;
+				m.Layers[k].Textured = 1;
+				m.Layers[k].Texnames[ApeLayer.TEXTURE_DIFFUSE] = "black";
+			}
+		}
+
+		// Each VB vertex (key vb << 32 | index) that repeats an earlier one of its VB exactly, in a VB without lightmap
+		// UVs: the fraction of a colour step its copy gets (k / (copies + 1) for the k-th copy)...
+		public static int ColorNudges;
+		static Dictionary<long, float> _ColorNudges( XbMesh Mesh ) {
+			Dictionary<long, float> Nudges = new Dictionary<long, float>();
+			for( int nVB = 0; nVB < Mesh.VBs.Count; nVB++ ) {
+				if( Mesh.VBs[nVB].LMTCCount > 0 ) continue;
+				Dictionary<string, List<int>> Seen = new Dictionary<string, List<int>>();
+				for( int i = 0; i < Mesh.VBs[nVB].VtxCount; i++ ) {
+					XbMesh.Vertex x = Mesh.GetVertex( nVB, i );
+					System.Text.StringBuilder sb = new System.Text.StringBuilder();
+					foreach( float f in new[] { x.Pos.X, x.Pos.Y, x.Pos.Z, x.Norm.X, x.Norm.Y, x.Norm.Z } ) sb.Append( BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 ) ).Append( ',' );
+					sb.Append( x.ARGB );
+					for( int t = 0; t < x.U.Length; t++ ) sb.Append( ',' ).Append( BitConverter.ToInt32( BitConverter.GetBytes( x.U[t] ), 0 ) ).Append( ',' ).Append( BitConverter.ToInt32( BitConverter.GetBytes( x.V[t] ), 0 ) );
+					List<int> L;
+					if( !Seen.TryGetValue( sb.ToString(), out L ) ) Seen[sb.ToString()] = L = new List<int>();
+					L.Add( i );
+				}
+				foreach( List<int> L in Seen.Values.Where( l => l.Count > 1 ) ) {
+					for( int k = 1; k < L.Count; k++ ) {
+						Nudges[((long)nVB << 32) | (uint)L[k]] = (float)k / L.Count;
+						ColorNudges++;
+					}
+				}
+			}
+			return Nudges;
+		}
+
+		// A fraction of a 1/255 step up on the first channel under 255 (blue, green, red, alpha), which pasm's
+		// (u8)(f * 255) truncates back to the same byte; all four at 255, blue goes just past 1...
+		static void _NudgeColor( ApeVert v, float fFraction ) {
+			Func<float, float> Up = f => (float)((Math.Round( f * 255.0 ) + fFraction) / 255.0);
+			if( Math.Round( v.B * 255.0 ) < 255 ) v.B = Up( v.B );
+			else if( Math.Round( v.G * 255.0 ) < 255 ) v.G = Up( v.G );
+			else if( Math.Round( v.R * 255.0 ) < 255 ) v.R = Up( v.R );
+			else if( Math.Round( v.A * 255.0 ) < 255 ) v.A = Up( v.A );
+			else v.B = Up( v.B );
+		}
+
+		static ApeVert _CopyVert( ApeVert x ) {
+			ApeVert v = new ApeVert();
+			v.Pos = x.Pos; v.Norm = x.Norm; v.R = x.R; v.G = x.G; v.B = x.B; v.A = x.A;
+			v.U = (float[])x.U.Clone(); v.V = (float[])x.V.Clone();
+			v.NumWeights = x.NumWeights;
+			v.BoneIndex = (float[])x.BoneIndex.Clone(); v.Weight = (float[])x.Weight.Clone();
+			return v;
+		}
+
+		// An APE material as pasm would compare it: everything but its indices and LOD...
+		static string _MaterialKey( ApeMaterial m ) {
+			// (Automatic layer IDs, 128+, too: pasm numbers them after merging, so they don't keep materials apart)
+			uint nFirst = m.FirstIndex, nCount = m.NumIndices;
+			ushort nLOD = m.LODIndex;
+			byte[] anIDs = m.Layers.Select( l => l.Commands.ID ).ToArray();
+			m.FirstIndex = 0; m.NumIndices = 0; m.LODIndex = 0;
+			foreach( ApeLayer l in m.Layers ) {
+				if( l.Commands.ID != 255 && l.Commands.ID >= 128 ) l.Commands.ID = 128;
+			}
+			BinWriter W = new BinWriter();
+			m.Write( W );
+			m.FirstIndex = nFirst; m.NumIndices = nCount; m.LODIndex = nLOD;
+			for( int i = 0; i < anIDs.Length; i++ ) m.Layers[i].Commands.ID = anIDs[i];
+			return Convert.ToBase64String( W.ToArray() );
+		}
+
+		// Might this triangle have been too small to collide, as far as a GameCube master's rounded positions tell?  (Corners up
+		// to half a step off each way, so edges up to a step...)
+		static bool _MaybeTooSmall( XbMesh Mesh, int nVB, int[] anTri ) {
+			float fStep = Mesh.GameCube ? Mesh.VBs[nVB].PosStep : 0;
+			if( fStep == 0 ) {
+				return false;
+			}
+			Vec3 a = Mesh.GetVertex( nVB, anTri[0] ).Pos, b = Mesh.GetVertex( nVB, anTri[1] ).Pos, c = Mesh.GetVertex( nVB, anTri[2] ).Pos;
+			double fAB = Math.Sqrt( Math.Pow( a.X - b.X, 2 ) + Math.Pow( a.Y - b.Y, 2 ) + Math.Pow( a.Z - b.Z, 2 ) );
+			double fAC = Math.Sqrt( Math.Pow( a.X - c.X, 2 ) + Math.Pow( a.Y - c.Y, 2 ) + Math.Pow( a.Z - c.Z, 2 ) );
+			return Math.Sqrt( _VBCrossMag2( Mesh, nVB, anTri ) ) - Math.Sqrt( 3 ) * fStep * (fAB + fAC) < Math.Sqrt( 0.00001 );
+		}
+
+		// |cross|^2 of a triangle on its VB positions (pasm's collision size test, MLMesh_Coll.cpp)...
+		static float _VBCrossMag2( XbMesh Mesh, int nVB, int[] anIdx ) {
+			Vec3 p0 = Mesh.GetVertex( nVB, anIdx[0] ).Pos, p1 = Mesh.GetVertex( nVB, anIdx[1] ).Pos, p2 = Mesh.GetVertex( nVB, anIdx[2] ).Pos;
+			float ax = p0.X - p1.X, ay = p0.Y - p1.Y, az = p0.Z - p1.Z, bx = p0.X - p2.X, by = p0.Y - p2.Y, bz = p0.Z - p2.Z;
+			float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+			return cx * cx + cy * cy + cz * cz;
+		}
+
+		static double _Dist2( Vec3 p, Vec3 q ) {
+			double x = p.X - q.X, y = p.Y - q.Y, z = p.Z - q.Z;
+			return x * x + y * y + z * z;
+		}
+
+		// Runs of VB vertices that no drawn or collision triangle uses, by the segment each belongs in (VB, indices):
+		// the segment whose bound sphere holds the run, its vertices taken into model space as that segment's would
+		// be (a rigid segment's are in its bone's space); one segment, that one...
+		static Dictionary<int, List<KeyValuePair<int, List<int>>>> _OrphanRuns( XbMesh Mesh ) {
+			Dictionary<int, List<KeyValuePair<int, List<int>>>> Out = new Dictionary<int, List<KeyValuePair<int, List<int>>>>();
+			Dictionary<int, HashSet<int>> Used = new Dictionary<int, HashSet<int>>();
+			HashSet<int> SegsUsed = new HashSet<int>( Mesh.Materials.SelectMany( m => m.Clusters ).Select( c => c.Seg ).Concat( Mesh.CollTris.Select( t => t.Seg ) ) );
+			Action<int, int> Use = ( nVB, i ) => {
+				HashSet<int> u;
+				if( !Used.TryGetValue( nVB, out u ) ) Used[nVB] = u = new HashSet<int>();
+				u.Add( i );
+			};
+			foreach( XbMaterial m in Mesh.Materials ) {
+				foreach( XbCluster c in m.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) foreach( int i in t ) Use( c.VB, i );
+				}
+			}
+			foreach( XbCollTri t in Mesh.CollTris ) foreach( int i in t.Idx ) Use( t.VB, i );
+			// The segments using each VB vertex: pasm numbers a VB's vertices as its segments' triangle containers add
+			// them, so the vertices next to an orphan run are its own segment's...
+			Dictionary<long, HashSet<int>> VertSegs = new Dictionary<long, HashSet<int>>();
+			Action<int, int, int> UseBy = ( nVB, i, s ) => {
+				HashSet<int> h;
+				long nKey = ((long)nVB << 32) | (uint)i;
+				if( !VertSegs.TryGetValue( nKey, out h ) ) VertSegs[nKey] = h = new HashSet<int>();
+				h.Add( s );
+			};
+			foreach( XbMaterial m in Mesh.Materials ) {
+				foreach( XbCluster c in m.Clusters ) {
+					foreach( int[] t in Mesh.Triangles( c ) ) foreach( int i in t ) UseBy( c.VB, i, c.Seg );
+				}
+			}
+			foreach( XbCollTri t in Mesh.CollTris ) foreach( int i in t.Idx ) UseBy( t.VB, i, t.Seg );
+#if LMTOOLS
+			bool bDiag = Environment.GetEnvironmentVariable( "UNPASM_ORPHANDIAG" ) != null;
+#endif
+			for( int nVB = 0; nVB < Mesh.VBs.Count; nVB++ ) {
+				HashSet<int> u;
+				Used.TryGetValue( nVB, out u );
+				List<int> Orphans = Enumerable.Range( 0, Mesh.VBs[nVB].VtxCount ).Where( i => u == null || !u.Contains( i ) ).ToList();
+				// Contiguous runs...
+				List<List<int>> Runs = new List<List<int>>();
+				foreach( int i in Orphans ) {
+					if( Runs.Count == 0 || Runs[Runs.Count - 1].Last() != i - 1 ) Runs.Add( new List<int>() );
+					Runs[Runs.Count - 1].Add( i );
+				}
+				foreach( List<int> Run in Runs ) {
+					// Each vertex to a segment: the one it's least outside of (to 1 mm), then one with no triangles (it
+					// exists for this geometry), then the smallest sphere; consecutive vertices of one segment a run...
+					int nRunSeg = -1;
+					List<int> Piece = null;
+					HashSet<int> Neighbours = new HashSet<int>(), h;
+					if( VertSegs.TryGetValue( ((long)nVB << 32) | (uint)(Run.First() - 1), out h ) ) Neighbours.UnionWith( h );
+					if( VertSegs.TryGetValue( ((long)nVB << 32) | (uint)(Run.Last() + 1), out h ) ) Neighbours.UnionWith( h );
+					foreach( int i in Run ) {
+						int nBest = 0;
+						double fBestOut = double.MaxValue;
+						// (a neighbour's segment, when the vertex is as far inside its sphere as any: rounded to 1 mm, 0 inside)
+						int nNear = -1;
+						double fNearOut = double.MaxValue;
+						for( int s = 0; s < Mesh.Segs.Count; s++ ) {
+							XbSeg Seg = Mesh.Segs[s];
+							bool bRigid = Seg.BoneMtxCount <= 1;
+							int nSegBone = Seg.BoneMtxIndex[0] < Mesh.Bones.Count ? Seg.BoneMtxIndex[0] : -1;
+							Vec3 p = Mesh.GetVertex( nVB, i ).Pos;
+							if( bRigid && nSegBone >= 0 ) p = _Xform( Mesh.Bones[nSegBone].BoneToModel, p );
+							double dx = p.X - Seg.Sphere.Pos.X, dy = p.Y - Seg.Sphere.Pos.Y, dz = p.Z - Seg.Sphere.Pos.Z;
+							double fOut = Math.Round( Math.Max( 0, Math.Sqrt( dx * dx + dy * dy + dz * dz ) - Seg.Sphere.Radius ), 3 );
+							bool bBetter = fOut < fBestOut
+								|| (fOut == fBestOut && SegsUsed.Contains( nBest ) && !SegsUsed.Contains( s ))
+								|| (fOut == fBestOut && SegsUsed.Contains( nBest ) == SegsUsed.Contains( s ) && Seg.Sphere.Radius < Mesh.Segs[nBest].Sphere.Radius);
+							if( bBetter ) {
+								fBestOut = fOut;
+								nBest = s;
+							}
+							if( Neighbours.Contains( s ) && fOut < fNearOut ) {
+								fNearOut = fOut;
+								nNear = s;
+							}
+						}
+						// (Neither this nor the exactness below overrides a segment with no triangles, which exists for this
+						// geometry: gom_agun00's copies on Box01-03 are split among them below.)
+						bool bChosenEmpty = !SegsUsed.Contains( nBest );
+						if( !bChosenEmpty && nNear >= 0 && fNearOut <= fBestOut && nNear != nBest ) {
+#if LMTOOLS
+							if( bDiag ) Console.WriteLine( "  orphan {0}/{1}: neighbours' segment {2} rather than {3}", nVB, i, nNear, nBest );
+#endif
+							nBest = nNear;
+						}
+						// A rigid segment's bone that can't give the vertex an exact model-space position isn't the one pasm
+						// put it in (that tells for positions near the bone's origin, where few bones can): then the first
+						// neighbour's segment, or segment whose sphere holds it, that can...
+						if( !bChosenEmpty && !_ExactFor( Mesh, nBest, Mesh.GetVertex( nVB, i ).Pos ) ) {
+							Vec3 pVB = Mesh.GetVertex( nVB, i ).Pos;
+							Func<int, bool> Inside = s => {
+								XbSeg Seg = Mesh.Segs[s];
+								if( Seg.BoneMtxCount > 1 || Seg.BoneMtxIndex[0] >= Mesh.Bones.Count ) return false;
+								Vec3 p = _Xform( Mesh.Bones[Seg.BoneMtxIndex[0]].BoneToModel, pVB );
+								double dx = p.X - Seg.Sphere.Pos.X, dy = p.Y - Seg.Sphere.Pos.Y, dz = p.Z - Seg.Sphere.Pos.Z;
+								return Math.Sqrt( dx * dx + dy * dy + dz * dz ) <= Seg.Sphere.Radius + 0.001;
+							};
+							foreach( int s in Neighbours.OrderBy( s => s ).Concat( Enumerable.Range( 0, Mesh.Segs.Count ).Where( Inside ) ) ) {
+								if( s != nBest && _ExactFor( Mesh, s, pVB ) ) {
+#if LMTOOLS
+									if( bDiag ) Console.WriteLine( "  orphan {0}/{1}: segment {2}, whose bone places it exactly, rather than {3}", nVB, i, s, nBest );
+#endif
+									nBest = s;
+									break;
+								}
+							}
+						}
+						if( nBest != nRunSeg ) {
+							nRunSeg = nBest;
+							Piece = new List<int>();
+							List<KeyValuePair<int, List<int>>> List;
+							if( !Out.TryGetValue( nBest, out List ) ) Out[nBest] = List = new List<KeyValuePair<int, List<int>>>();
+							List.Add( new KeyValuePair<int, List<int>>( nVB, Piece ) );
+						}
+						Piece.Add( i );
+					}
+					// Copies of one object on bones in one place (gom_agun00's Box01-03): segments with no triangles and
+					// the same sphere as the run's.  pasm wrote them segment by segment, so a run that is that many
+					// identical blocks gives one block to each, in segment order...
+#if LMTOOLS
+					if( bDiag ) {
+						Console.WriteLine( "  orphan positions: " + string.Join( " ", Run.Take( 24 ).Select( i => { Vec3 p = Mesh.GetVertex( nVB, i ).Pos; return string.Format( "({0:F3},{1:F3},{2:F3})", p.X, p.Y, p.Z ); } ) ) );
+						foreach( int s in Enumerable.Range( 0, Mesh.Segs.Count ).Where( s => !SegsUsed.Contains( s ) ) ) {
+							Console.WriteLine( "  empty seg {0}: sphere {1:F4} at {2:F4},{3:F4},{4:F4}", s, Mesh.Segs[s].Sphere.Radius, Mesh.Segs[s].Sphere.Pos.X, Mesh.Segs[s].Sphere.Pos.Y, Mesh.Segs[s].Sphere.Pos.Z );
+						}
+					}
+#endif
+					if( Piece != null && Piece.Count == Run.Count && !SegsUsed.Contains( nRunSeg ) ) {
+						XbSeg First = Mesh.Segs[nRunSeg];
+						List<int> Twins = Enumerable.Range( 0, Mesh.Segs.Count ).Where( s => !SegsUsed.Contains( s )
+							&& Math.Abs( Mesh.Segs[s].Sphere.Radius - First.Sphere.Radius ) < 0.0001f
+							&& Math.Sqrt( _Dist2( Mesh.Segs[s].Sphere.Pos, First.Sphere.Pos ) ) < 0.01 * First.Sphere.Radius ).ToList();
+						int nBlock = Twins.Count > 1 && Run.Count % Twins.Count == 0 ? Run.Count / Twins.Count : 0;
+						bool bCopies = nBlock > 0 && Enumerable.Range( 1, Twins.Count - 1 ).All( b => Enumerable.Range( 0, nBlock ).All( k =>
+							_Dist2( Mesh.GetVertex( nVB, Run[k] ).Pos, Mesh.GetVertex( nVB, Run[b * nBlock + k] ).Pos ) < 1e-8 ) );
+						if( bCopies ) {
+							Out[nRunSeg].RemoveAll( p => p.Value == Piece );
+							if( Out[nRunSeg].Count == 0 ) Out.Remove( nRunSeg );
+							for( int b = 0; b < Twins.Count; b++ ) {
+								List<KeyValuePair<int, List<int>>> List;
+								if( !Out.TryGetValue( Twins[b], out List ) ) Out[Twins[b]] = List = new List<KeyValuePair<int, List<int>>>();
+								List.Add( new KeyValuePair<int, List<int>>( nVB, Run.GetRange( b * nBlock, nBlock ) ) );
+							}
+						}
+					}
+#if LMTOOLS
+					if( bDiag ) Console.WriteLine( "  orphans {0} VB {1} {2}-{3}: segs {4}", Mesh.Name, nVB, Run.First(), Run.Last(),
+						string.Join( " ", Out.Where( p => p.Value.Any( k => k.Key == nVB && k.Value.Count > 0 && k.Value[0] >= Run.First() && k.Value[0] <= Run.Last() ) ).Select( p => p.Key + "(" + p.Value.Where( k => k.Key == nVB && k.Value[0] >= Run.First() && k.Value[0] <= Run.Last() ).Sum( k => k.Value.Count ) + ")" ) ) );
+#endif
+				}
+			}
+			return Out;
+		}
+
+		// The mesh's .aid: LOD switches, shadow LOD bias, collision LOD, part lists...
+		static string _MeshAid( XbMesh Mesh, int nCollLOD ) {
+			StringBuilder Aid = new StringBuilder();
+			if( Mesh.LODCount > 1 ) {
+				// Without switch_LOD pasm sets LOD i at d + 2*i*i*d, d being 1.8 times the bound radius
+				// (MLMesh::CalculateMeshLODSwitches()); those need no line.  Anything else came from the .aid, whose
+				// values can't hold a '.' (CAidFile::DoesStringContainInvalidChars()), so whole numbers...
+				float fDiameter = Mesh.BoundSphere.Radius * 1.8f;
+				bool bDefault = true;
+				for( int i = 1; i < Mesh.LODCount; i++ ) {
+					float fAuto = fDiameter + (2.0f * i * i * fDiameter);
+					if( Math.Abs( Mesh.LODDistance[i] - fAuto ) > Math.Max( 0.001f, fAuto * 0.0001f ) ) {
+						bDefault = false;
+					}
+				}
+				if( !bDefault ) {
+					List<string> Switches = new List<string>();
+					bool bRounded = false;
+					for( int i = 1; i < Mesh.LODCount; i++ ) {
+						double fRound = Math.Round( Mesh.LODDistance[i] );
+						bRounded |= Math.Abs( Mesh.LODDistance[i] - fRound ) > 0.001;
+						Switches.Add( ((long)fRound).ToString( CultureInfo.InvariantCulture ) );
+					}
+					if( bRounded ) {
+						Aid.AppendLine( "# unpasm: switch distances rounded (an .aid can't hold fractions); compiled: " +
+							string.Join( " ", Enumerable.Range( 1, Mesh.LODCount - 1 ).Select( i => Mesh.LODDistance[i].ToString( "R", CultureInfo.InvariantCulture ) ) ) );
+					}
+					Aid.AppendLine( "switch_LOD=" + string.Join( ",", Switches ) );
+				}
+			}
+			if( Mesh.ShadowLODBias != 0 ) {
+				Aid.AppendLine( "shadow_LOD_bias=" + Mesh.ShadowLODBias );
+			}
+			if( nCollLOD != 0 ) {
+				Aid.AppendLine( "collision_LOD=" + nCollLOD );
+			}
+			foreach( int nPart in Mesh.Bones.Select( b => b.PartID ).Where( p => p != 0 ).Distinct().OrderBy( p => p ) ) {
+				Aid.AppendLine( "partlist" + nPart + "=" + string.Join( ",", Mesh.Bones.Where( b => b.PartID == nPart ).Select( b => b.Name ) ) );
+			}
+			return Aid.ToString();
+		}
+
+		static string _CornerKey( ApeVert v ) {
+			return string.Format( "{0},{1},{2},{3},{4}", Math.Round( v.Pos.X * 1000 ), Math.Round( v.Pos.Y * 1000 ), Math.Round( v.Pos.Z * 1000 ),
+				Math.Round( v.U[0] * 4096 ), Math.Round( v.V[0] * 4096 ) );
+		}
+
+		static float _CrossMag2( List<ApeVert> Verts, uint[] anTri ) {
+			Vec3 p0 = Verts[(int)anTri[0]].Pos, p1 = Verts[(int)anTri[1]].Pos, p2 = Verts[(int)anTri[2]].Pos;
+			float ax = p0.X - p1.X, ay = p0.Y - p1.Y, az = p0.Z - p1.Z, bx = p0.X - p2.X, by = p0.Y - p2.Y, bz = p0.Z - p2.Z;
+			float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+			return cx * cx + cy * cy + cz * cz;
+		}
+
+		// A triangle as its VB indices (sorted)...
+		static string _IdxKey( int nVB, int[] anIdx ) {
+			int a = anIdx[0], b = anIdx[1], c = anIdx[2], t;
+			if( a > b ) { t = a; a = b; b = t; }
+			if( b > c ) { t = b; b = c; c = t; }
+			if( a > b ) { t = a; a = b; b = t; }
+			return "i" + nVB + ":" + a + "," + b + "," + c;
+		}
+
+		// A triangle as its three corner positions (exact, sorted) in its VB: pasm's collision triangles name each
+		// corner by a position index (MLMesh_Coll.cpp GetAbstrPosIdx()), which can be another vertex at the same
+		// spot than the render triangle uses (one with another normal or UV), so corners match by position...
+		static string _TriKey( XbMesh Mesh, int nVB, int[] anIdx ) {
+			string[] a = new string[3];
+			for( int k = 0; k < 3; k++ ) {
+				Vec3 p = Mesh.GetVertex( nVB, anIdx[k] ).Pos;
+				a[k] = BitConverter.ToInt32( BitConverter.GetBytes( p.X ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Y ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Z ), 0 ).ToString( "x8" );
+			}
+			Array.Sort( a, StringComparer.Ordinal );
+			return Mesh.BufferOf( nVB ) + ":" + a[0] + "," + a[1] + "," + a[2];
+		}
+
+		// A triangle as its corner positions (exact) in order, from the least: the same for each rotation, not the
+		// reverse...
+		static string _OrientKey( XbMesh Mesh, int nVB, int[] anIdx ) {
+			string[] a = new string[3];
+			for( int k = 0; k < 3; k++ ) {
+				Vec3 p = Mesh.GetVertex( nVB, anIdx[k] ).Pos;
+				a[k] = BitConverter.ToInt32( BitConverter.GetBytes( p.X ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Y ), 0 ).ToString( "x8" ) + BitConverter.ToInt32( BitConverter.GetBytes( p.Z ), 0 ).ToString( "x8" );
+			}
+			int n0 = 0;
+			for( int k = 1; k < 3; k++ ) if( string.CompareOrdinal( a[k], a[n0] ) < 0 ) n0 = k;
+			return "o" + Mesh.BufferOf( nVB ) + ":" + a[n0] + "," + a[(n0 + 1) % 3] + "," + a[(n0 + 2) % 3];
+		}
+
+		// A material's collision settings: -1 none (FCOLL_MASK_NONE, left out of collision), else nCollMask << 16 |
+		// nCollType ((surface type << 3) + react type)...
+		static void _SetColl( ApeMaterial m, long nColl ) {
+			ushort nMask = (ushort)(nColl < 0 ? 0 : nColl >> 16);
+			ushort nSurface = (ushort)(nColl < 0 ? 0 : (nColl & 0xffff) >> 3), nReact = (ushort)(nColl < 0 ? 0 : nColl & 7);
+			m.Commands.CollMask = nMask;
+			m.Commands.SurfaceType = nSurface;
+			m.Commands.ReactType = nReact;
+			m.Layers[0].Commands.CollMask = nMask;
+			m.Layers[0].Commands.SurfaceType = nSurface;
+			m.Layers[0].Commands.ReactType = nReact;
+		}
+
+		// A material for collision-only triangles: not drawn, textured "black" as the art's were...
+		static ApeMaterial _NoDrawMaterial( int nLOD ) {
+			ApeMaterial m = new ApeMaterial();
+			for( int i = 0; i < 4; i++ ) {
+				m.Layers.Add( new ApeLayer() );
+			}
+			m.LayersUsed = 1;
+			m.LODIndex = (ushort)nLOD;
+			m.Flags = 0x01;					// APE_MAT_FLAGS_NO_DRAW
+			m.Commands.Flags = 0x01;
+			m.Commands.ShaderNum = APE_oBASE;
+			m.Layers[0].Textured = 1;
+			m.Layers[0].Texnames[ApeLayer.TEXTURE_DIFFUSE] = "black";
+			m.Layers[0].Commands.ShaderNum = APE_oBASE;
+			m.Layers[0].Commands.Flags = 0x01;
+			return m;
+		}
+
+		// Each triangle whose reverse (the same corners, positions and UVs, the other way round) came before it is
+		// dropped, and that earlier triangle marked two-sided.  Returns the kept triangles' indices in Tris.  pasm made
+		// each back face with the front's normals negated: when a pair found by positions and UVs isn't that exactly
+		// (bExact), every exact reverse is paired first, over all the triangles, then the rest by positions and UVs,
+		// and that's taken if it pairs more exactly.  Two coincident two-sided triangles with slightly different
+		// normals (godm_crys2d) otherwise paired front with front...
+		static List<int> _FoldTwoSided( List<ApeVert> Verts, List<uint[]> Tris, out bool[] abTwoSided, bool bExact = true ) {
+			int[] anPartner;
+			return _FoldTwoSided( Verts, Tris, out abTwoSided, out anPartner, bExact );
+		}
+
+		// (anPartner: for each kept triangle that was folded, the index in Tris of the later one dropped for it, else -1)
+		static List<int> _FoldTwoSided( List<ApeVert> Verts, List<uint[]> Tris, out bool[] abTwoSided, out int[] anPartner, bool bExact = true ) {
+			int nInexact;
+			List<int> Kept = _FoldTwoSided( Verts, Tris, out abTwoSided, false, out nInexact, out anPartner );
+			if( bExact && nInexact > 0 ) {
+				bool[] abTwo2;
+				int nInexact2;
+				int[] anPartner2;
+				List<int> Kept2 = _FoldTwoSided( Verts, Tris, out abTwo2, true, out nInexact2, out anPartner2 );
+				if( Kept2.Count == Kept.Count && nInexact2 < nInexact ) {
+					abTwoSided = abTwo2;
+					anPartner = anPartner2;
+					return Kept2;
+				}
+			}
+			return Kept;
+		}
+
+		static List<int> _FoldTwoSided( List<ApeVert> Verts, List<uint[]> Tris, out bool[] abTwoSided, bool bExactFirst, out int nInexact, out int[] anPartner ) {
+			bool[] abDropped = new bool[Tris.Count], abTwo = new bool[Tris.Count];
+			int[] anPair = Enumerable.Repeat( -1, Tris.Count ).ToArray();
+			nInexact = 0;
+			// Exact reverses...
+			Dictionary<string, Queue<int>> OpenExact = new Dictionary<string, Queue<int>>();
+			for( int nTri = 0; bExactFirst && nTri < Tris.Count; nTri++ ) {
+				uint[] Tri = Tris[nTri];
+				string[] e = new string[3], r = new string[3];
+				for( int k = 0; k < 3; k++ ) {
+					string sCorner = _CornerKey( Verts[(int)Tri[k]] );
+					e[k] = sCorner + _NormKey( Verts[(int)Tri[k]], 1 );
+					r[k] = sCorner + _NormKey( Verts[(int)Tri[k]], -1 );
+				}
+				Queue<int> Q;
+				if( OpenExact.TryGetValue( _RotKey( r[0], r[2], r[1] ), out Q ) && Q.Count > 0 ) {
+					int nEarlier = Q.Dequeue();
+					abTwo[nEarlier] = true;
+					anPair[nEarlier] = nTri;
+					abDropped[nTri] = true;
+					continue;
+				}
+				string sExact = _RotKey( e[0], e[1], e[2] );
+				if( !OpenExact.TryGetValue( sExact, out Q ) ) OpenExact[sExact] = Q = new Queue<int>();
+				Q.Enqueue( nTri );
+			}
+			// The rest by positions and UVs...
+			Dictionary<string, int> Open = new Dictionary<string, int>();
+			for( int nTri = 0; nTri < Tris.Count; nTri++ ) {
+				if( abDropped[nTri] || abTwo[nTri] ) continue;
+				uint[] Tri = Tris[nTri];
+				string[] a = { _CornerKey( Verts[(int)Tri[0]] ), _CornerKey( Verts[(int)Tri[1]] ), _CornerKey( Verts[(int)Tri[2]] ) };
+				string sKey = _RotKey( a[0], a[1], a[2] ), sReverse = _RotKey( a[0], a[2], a[1] );
+				int nEarlier;
+				if( Open.TryGetValue( sReverse, out nEarlier ) ) {
+					// Its pair: the earlier one stands for both...
+					abTwo[nEarlier] = true;
+					anPair[nEarlier] = nTri;
+					abDropped[nTri] = true;
+					Open.Remove( sReverse );
+					if( !_ExactReverse( Verts, Tris[nEarlier], Tri ) ) nInexact++;
+					continue;
+				}
+				if( !Open.ContainsKey( sKey ) ) {
+					Open[sKey] = nTri;
+				}
+			}
+			List<int> Kept = Enumerable.Range( 0, Tris.Count ).Where( n => !abDropped[n] ).ToList();
+			abTwoSided = Kept.Select( n => abTwo[n] ).ToArray();
+			anPartner = anPair;
+			return Kept;
+		}
+
+		// Which kept triangles are back faces (see TurnFold): the pairs' later halves, ranked by place, run in blocks of one rank
+		// after another; a world volume material is, for each of pasm's materials merged in it, fronts facing the light (their
+		// backs in the second container's tail) then backs facing the light (their fronts in its head).  So a block whose
+		// partners end just before the previous block's partners begin is that previous block's material's backs.  Where all
+		// of a material's fronts face one way the order can't tell fronts from backs, and they stay as kept...
+		static bool[] _BackBlocks( List<int> Kept, int[] anPartner ) {
+			bool[] abBack = new bool[Kept.Count];
+			List<int> Later = Kept.Select( k => anPartner[k] ).Where( p => p >= 0 ).OrderBy( p => p ).ToList();
+			Dictionary<int, int> Rank = new Dictionary<int, int>();
+			for( int i = 0; i < Later.Count; i++ ) Rank[Later[i]] = i;
+			// (blocks: runs of kept triangles whose partners' ranks go up one at a time)
+			List<int[]> Blocks = new List<int[]>();		// (first kept place, last kept place, first rank, last rank)
+			for( int k = 0; k < Kept.Count; k++ ) {
+				int p = anPartner[Kept[k]];
+				if( p < 0 ) continue;
+				int r = Rank[p];
+				int[] b = Blocks.Count > 0 ? Blocks[Blocks.Count - 1] : null;
+				if( b != null && b[1] == k - 1 && b[3] == r - 1 ) {
+					b[1] = k;
+					b[3] = r;
+				} else {
+					Blocks.Add( new[] { k, k, r, r } );
+				}
+			}
+			for( int i = 1; i < Blocks.Count; i++ ) {
+				if( Blocks[i][3] + 1 != Blocks[i - 1][2] ) continue;
+				for( int k = Blocks[i][0]; k <= Blocks[i][1]; k++ ) abBack[k] = true;
+			}
+			return abBack;
+		}
+
+		// Whether triangle b is a's reverse with every corner's normal exactly a's negated...
+		static bool _ExactReverse( List<ApeVert> Verts, uint[] a, uint[] b ) {
+			string[] e = new string[3], r = new string[3];
+			for( int k = 0; k < 3; k++ ) {
+				e[k] = _CornerKey( Verts[(int)a[k]] ) + _NormKey( Verts[(int)a[k]], 1 );
+				r[k] = _CornerKey( Verts[(int)b[k]] ) + _NormKey( Verts[(int)b[k]], -1 );
+			}
+			return _RotKey( e[0], e[1], e[2] ) == _RotKey( r[0], r[2], r[1] );
+		}
+
+		// A corner's normal to the bit, times fSign (zeros as +0, so -0 and 0 match)...
+		static string _NormKey( ApeVert v, float fSign ) {
+			Func<float, int> Bits = f => { f *= fSign; return f == 0 ? 0 : BitConverter.ToInt32( BitConverter.GetBytes( f ), 0 ); };
+			return "|" + Bits( v.Norm.X ) + "," + Bits( v.Norm.Y ) + "," + Bits( v.Norm.Z );
+		}
+
+		// A triangle's corners as one key, the same for each rotation of them (not for the reverse order)...
+		static string _RotKey( string a, string b, string c ) {
+			string s0 = a + "|" + b + "|" + c, s1 = b + "|" + c + "|" + a, s2 = c + "|" + a + "|" + b;
+			string sMin = string.CompareOrdinal( s1, s0 ) < 0 ? s1 : s0;
+			return string.CompareOrdinal( s2, sMin ) < 0 ? s2 : sMin;
+		}
+
+		// (off: the normals as before 12/18, the plain rotation)
+		public static bool ExactNormals = true;
+		static XbMesh _NormRowsMesh;
+		static int _nNormRowsBone;
+		static float[][] _aNormRows;
+
+		static ApeVert _Vert( XbMesh Mesh, XbMesh.Vertex x, XbSeg Seg, bool bRigid, int nSegBone ) {
+			ApeVert v = new ApeVert();
+			if( bRigid && nSegBone >= 0 ) {
+				Mtx43 m = Mesh.Bones[nSegBone].BoneToModel;
+				v.Pos = _ExactModelPos( m, Mesh.Bones[nSegBone].ModelToBone, x.Pos, Mesh.GameCube );
+				v.Norm = _Rotate( m, x.Norm );
+				// Unit again: the Max exporter normalized every normal (DoExport.cpp FNormalize), and a bone matrix with a
+				// little scale in it lengthens it here, which pasm keeps (gocff_asmbl's 1.000122: vertices it then
+				// welded, triangles it then dropped).  Only when measurably off, so exact ones stay bit for bit...
+				double fLen = Math.Sqrt( v.Norm.X * v.Norm.X + v.Norm.Y * v.Norm.Y + v.Norm.Z * v.Norm.Z );
+				if( fLen > 0 && Math.Abs( fLen - 1.0 ) > 1e-5 ) {
+					v.Norm = new Vec3( (float)(v.Norm.X / fLen), (float)(v.Norm.Y / fLen), (float)(v.Norm.Z / fLen) );
+				}
+				// ...and the one pasm brings back to exactly the compiled normal, where there is one (PasmNormal.cs: its
+				// rsqrtss steps sit right where a unit normal lands, so the last bit decides 1.00000 or 1.00024 long)...
+				if( ExactNormals && !Mesh.GameCube && fLen > 0 ) {
+					if( _NormRowsMesh != Mesh || _nNormRowsBone != nSegBone ) {
+						_NormRowsMesh = Mesh; _nNormRowsBone = nSegBone;
+						_aNormRows = PasmNormal.Rows( m );
+					}
+					bool bFound;
+					v.Norm = PasmNormal.ModelNormal( _aNormRows, x.Norm, v.Norm, out bFound );
+				}
+			} else {
+				v.Pos = x.Pos;
+				v.Norm = x.Norm;
+			}
+			v.A = (x.ARGB >> 24) / 255.0f;
+			v.R = ((x.ARGB >> 16) & 0xff) / 255.0f;
+			v.G = ((x.ARGB >> 8) & 0xff) / 255.0f;
+			v.B = (x.ARGB & 0xff) / 255.0f;
+			for( int t = 0; t < 4; t++ ) {
+				v.U[t] = x.U[t];
+				v.V[t] = x.V[t];
+			}
+			if( _nLMSet >= 0 && _nLMSet < x.LMU.Length ) {
+				v.U[LIGHTMAP_UV_SET] = x.LMU[_nLMSet];
+				v.V[LIGHTMAP_UV_SET] = x.LMV[_nLMSet];
+			}
+
+			// Weights: rigid, one bone; skinned, the segment's bones with the last weight 1 - the rest...
+			if( Mesh.Bones.Count > 0 ) {
+				if( bRigid ) {
+					v.NumWeights = 1;
+					v.BoneIndex[0] = Math.Max( 0, nSegBone );
+					v.Weight[0] = 1;
+				} else {
+					int nCount = Seg.BoneMtxCount;
+					float fSum = 0;
+					int n = 0;
+					for( int w = 0; w < nCount; w++ ) {
+						float fW = w < nCount - 1 ? (w < x.Weights.Length ? x.Weights[w] : 0) : 1.0f - fSum;
+						if( w < nCount - 1 ) {
+							fSum += fW;
+						}
+						if( fW > 0.0001f ) {
+							v.BoneIndex[n] = Seg.BoneMtxIndex[w];
+							v.Weight[n] = fW;
+							n++;
+						}
+					}
+					v.NumWeights = n;
+				}
+			}
+			return v;
+		}
+	}
+}

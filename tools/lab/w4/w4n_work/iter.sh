@@ -1,0 +1,6 @@
+# iter.sh <folder> <world> <kind> <out folder> <rounds of it> [walkjoin options]: the kind's wrong lists solved each alone from the order now (lmjoint -units), put in, mended against all the others; the best kept and gone on from
+cd /d/unpasm-source/Output/meshwork/w4n; D=$1; w=$2; k=$3; O=$4; N=$5; shift 5; R=../../../Original_Sources/retailxbox.mst; T=it_$w.$k; mkdir -p x/$T $O; cp $D/$w.wld $D/$w.aid x/$T/; b=9999
+for i in $(seq 1 $N); do mkdir -p x/$T/wl; ./${BLD:-z3}/lmtools.exe walklists $R x/$T x/$T/wl $w -wld > /dev/null 2>&1; cp x/$T/$w.aid x/$T/wl/; rm -f x/$T/u.txt
+timeout 100 ./b2/lmtools.exe lmjoint $R x/$T/wl $w -units x/$T/u.txt par2/$w.tsv -max 2500 -runs 40 > x/$T/u.log 2>&1
+./${BLD:-z3}/lmtools.exe walkjoin $R x/$T data x/wj $w $k -links -all -put x/$T/u.txt -seed $i -order x/$T/o.$i "$@" > x/$T/log 2>&1; c=$(grep "^  cost" x/$T/log | tail -1 | sed 's/  cost \([0-9]*\).*/\1/'); echo "$i: $(grep '^  with\|^  cost' x/$T/log | cut -c1-130 | tr '\n' '|')"
+[ -n "$c" ] || { tail -3 x/$T/log; break; }; if [ $c -le $b ]; then b=$c; cp x/$T/o.$i x/$T/best.$c; py -I py/putord.py x/$T $w $k x/$T/o.$i x/$T/n >/dev/null; cp x/$T/n/$w.wld x/$T/; cp x/$T/$w.wld x/$T/$w.aid $O/; fi; [ $c = 0 ] && break; done

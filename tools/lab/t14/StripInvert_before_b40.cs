@@ -1,0 +1,1023 @@
+// StripInvert.cs - the order pasm's NvTriStrip was given, worked back from what it made of it.  NvTriStrip reads its
+// input's order in few places: which faces sit where FindGoodResetPoint looks (ten places a round, tenths of the way
+// through the list, the first face not yet in a strip from there on), the order of a reset face's three edges, the
+// first face of the most open edges, and the order edges were first met in around a vertex (FindTraversal).  So an
+// order is judged a round at a time (StripSim): a round is right when the experiment it commits leaves only strips the
+// compiled list has, whole, and faces the compiled list left unstripped.  At the first round that is wrong, every
+// face not yet in a strip is given the six experiments a reset point would try on it; the moves of one face that keep
+// the order valid (first uses in the VB's index order, each collision packet's triangles in the packet's order, each
+// from its collision triangle's first corner) are judged by the reset faces they would give that round and the rounds
+// before it, and the best is checked by a real run...
+//
+// Modification History:
+// 12/18/26 Claude      Created.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Unpasm {
+
+	class StripInvert {
+		public static int Tried, Found, NoOrder, SumFound, DragBad;
+		public static bool Diag, Diag2;
+		public static int MaxMs = 20000, WalkTries = 6000;
+		public static int[] LastOrd, LastRot;
+
+		int N, NList, Lo, MaxV;
+		// (the corners the stripper saw, where they were others: DupOwn)
+		int[][] FS;
+		int MaxVS;
+		// A list face on the three vertices of a face before it: pasm drops a triangle that repeats another on the very same
+		// vertices, so the art had it on vertices of its own, welded after the stripper ran (Decompile writes it so).  On: the
+		// stripper is run with them apart...
+		public static bool DupOwn;
+		int[][] F0;				// (a face's corners as compiled: a list face as it went in, a strip face as drawn)
+		int[][] Info;			// (its collision triangle: packet, place in the packet, first corner; or null)
+		int[] RotFix;			// (the turn it must go in with, or -1)
+		HashSet<ulong> TargetSet = new HashSet<ulong>();
+		List<int[]> TStrips;
+		int[] Bnd;				// (edges with no other face)
+		StripSim Sim = new StripSim();
+		Random Rng;
+
+		static ulong _Hash( int[] a ) {
+			ulong h = 1469598103934665603UL;
+			foreach( int v in a ) { h ^= (ulong)(uint)v; h *= 1099511628211UL; }
+			return h ^ (ulong)a.Length * 0x9E3779B97F4A7C15UL;
+		}
+
+		int[] _FV( int[] Ord, int[] Rot ) {
+			int[] a = new int[N * 3];
+			for( int i = 0; i < N; i++ ) {
+				int[] f = FS[Ord[i]];
+				int r = Rot[Ord[i]];
+				a[i * 3] = f[r]; a[i * 3 + 1] = f[(r + 1) % 3]; a[i * 3 + 2] = f[(r + 2) % 3];
+			}
+			return a;
+		}
+
+		// A valid order: the vertices from Lo up first used in index order, and the collision packets' orders kept.  A face
+		// free to turn that brings in two or three is turned so that they come in order...
+		int[] _Seen;
+		int _nSeen;
+		Dictionary<int, int> _Last = new Dictionary<int, int>();
+		bool _Valid( int[] Ord, int[] Rot ) {
+			_nSeen++;
+			int nNext = Lo;
+			_Last.Clear();
+			for( int i = 0; i < N; i++ ) {
+				int id = Ord[i];
+				int[] f = F0[id];
+				int[] Inf = Info[id];
+				if( Inf != null ) {
+					int nLast;
+					if( _Last.TryGetValue( Inf[0], out nLast ) && Inf[1] < nLast ) return false;
+					_Last[Inf[0]] = Inf[1];
+				}
+				int nNew = 0;
+				for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && _Seen[f[k]] != _nSeen ) nNew++;
+				if( nNew == 0 ) continue;
+				int r = Rot[id];
+				bool bOK = false;
+				for( int nTurn = 0; nTurn < 3 && !bOK; nTurn++ ) {
+					int n = nNext;
+					bOK = true;
+					for( int k = 0; k < 3; k++ ) {
+						int v = f[(r + k) % 3];
+						if( v >= Lo && _Seen[v] != _nSeen ) { if( v != n ) { bOK = false; break; } n++; }
+					}
+					if( bOK ) break;
+					if( RotFix[id] >= 0 ) return false;
+					r = (r + 1) % 3;
+				}
+				if( !bOK ) return false;
+				Rot[id] = r;
+				for( int k = 0; k < 3; k++ ) if( f[k] >= Lo ) _Seen[f[k]] = _nSeen;
+				nNext += nNew;
+			}
+			return true;
+		}
+
+		// A first valid order: the face to bring each vertex in, after the faces its packet has before it (which must
+		// bring none in themselves), then the rest in their packets' orders...
+		int[] _FirstOrder( int[] Rot, bool bColl ) {
+			Dictionary<int, List<int>> Packets = new Dictionary<int, List<int>>();
+			for( int id = 0; id < N; id++ ) {
+				if( !bColl || Info[id] == null ) continue;
+				List<int> L;
+				if( !Packets.TryGetValue( Info[id][0], out L ) ) Packets[Info[id][0]] = L = new List<int>();
+				L.Add( id );
+			}
+			int[] anPrev = Enumerable.Repeat( -1, N ).ToArray();
+			foreach( List<int> L in Packets.Values ) {
+				List<int> S = L.OrderBy( id => Info[id][1] ).ToList();
+				for( int i = 1; i < S.Count; i++ ) anPrev[S[i]] = S[i - 1];
+			}
+			List<int>[] ByVert = new List<int>[MaxV + 1];
+			for( int id = 0; id < N; id++ ) foreach( int v in F0[id] ) { if( ByVert[v] == null ) ByVert[v] = new List<int>(); ByVert[v].Add( id ); }
+			bool[] abPlaced = new bool[N];
+			List<int> Out = new List<int>();
+			int nNext = Lo;
+			Action<int> Place = null;
+			Place = id => {
+				if( abPlaced[id] ) return;
+				if( anPrev[id] >= 0 ) Place( anPrev[id] );
+				abPlaced[id] = true;
+				Out.Add( id );
+			};
+			while( nNext <= MaxV ) {
+				bool bDone = false;
+				foreach( int c in ByVert[nNext] ) {
+					if( abPlaced[c] ) continue;
+					// (the faces before it in its packet bring nothing in)
+					bool bOK = true;
+					for( int p = anPrev[c]; p >= 0 && !abPlaced[p] && bOK; p = anPrev[p] ) if( F0[p].Any( v => v >= nNext ) ) bOK = false;
+					if( !bOK ) continue;
+					int[] f = F0[c];
+					int nTurn = -1, nNew = f.Count( v => v >= nNext );
+					for( int t = 0; t < 3 && nTurn < 0; t++ ) {
+						int r = RotFix[c] >= 0 ? RotFix[c] : (Rot[c] + t) % 3;
+						int n = nNext;
+						bool b = true;
+						for( int k = 0; k < 3; k++ ) { int v = f[(r + k) % 3]; if( v >= nNext ) { if( v != n ) { b = false; break; } n++; } }
+						if( b ) nTurn = r;
+						if( RotFix[c] >= 0 ) break;
+					}
+					if( nTurn < 0 ) continue;
+					Rot[c] = nTurn;
+					Place( c );
+					nNext += nNew;
+					bDone = true;
+					break;
+				}
+				if( !bDone ) return null;
+			}
+			for( int id = 0; id < N; id++ ) Place( id );
+			return Out.ToArray();
+		}
+
+		// A first order by runs: the collision packets' faces in their packets' orders, a packet gone on with as long as its
+		// next face brings in the next vertex or none; then, by nPolicy, 1: a face that brings none in before one that brings
+		// the next vertex in, 2: the other way round, 3: whichever lies first in the collision data; 0: the packets one after
+		// the other as the collision data has them, where that is a valid order...
+		int[] _RunOrder( int[] Rot, int nPolicy ) {
+			List<List<int>> Chains = new List<List<int>>();
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			Func<int, int> Key = id => Info[id] == null ? 0x40000000 + id : Info[id][1];
+			Chains = Chains.OrderBy( c => Key( c[0] ) ).ToList();
+			int[] At = new int[Chains.Count];
+			List<int> Out = new List<int>();
+			int nNext = Lo, nCur = -1;
+			int[] anTurn = new int[Chains.Count];
+			// (0: its head can't go now; 1: brings no vertex in; 2: brings the next in, turned anTurn)
+			Func<int, int> Allowed = c => {
+				if( At[c] >= Chains[c].Count ) return 0;
+				int id = Chains[c][At[c]];
+				int[] f = F0[id];
+				int nNew = 0;
+				for( int k = 0; k < 3; k++ ) if( f[k] >= nNext ) nNew++;
+				if( nNew == 0 ) { anTurn[c] = Rot[id]; return 1; }
+				for( int t = 0; t < 3; t++ ) {
+					int r = RotFix[id] >= 0 ? RotFix[id] : (Rot[id] + t) % 3;
+					int n = nNext;
+					bool b = true;
+					for( int k = 0; k < 3; k++ ) { int v = f[(r + k) % 3]; if( v >= nNext ) { if( v != n ) { b = false; break; } n++; } }
+					if( b ) { anTurn[c] = r; return 2; }
+					if( RotFix[id] >= 0 ) break;
+				}
+				return 0;
+			};
+			while( Out.Count < N ) {
+				int nPick = -1;
+				if( nPolicy == 0 ) {
+					nPick = nCur >= 0 && At[nCur] < Chains[nCur].Count ? nCur : Enumerable.Range( 0, Chains.Count ).FirstOrDefault( c => At[c] < Chains[c].Count );
+					if( Allowed( nPick ) == 0 ) return null;
+				} else if( nCur >= 0 && Allowed( nCur ) != 0 ) {
+					nPick = nCur;
+				} else {
+					int nBestKind = 0;
+					for( int c = 0; c < Chains.Count; c++ ) {
+						int k = Allowed( c );
+						if( k == 0 ) continue;
+						int nKind = nPolicy == 1 ? (k == 1 ? 2 : 1) : nPolicy == 2 ? k : 1;
+						if( nKind > nBestKind ) { nBestKind = nKind; nPick = c; }		// (the chains are in the collision data's order)
+					}
+					if( nPick < 0 ) return null;
+				}
+				int nKindP = Allowed( nPick );
+				int idP = Chains[nPick][At[nPick]++];
+				Rot[idP] = anTurn[nPick];
+				if( nKindP == 2 ) nNext += F0[idP].Count( v => v >= nNext );
+				Out.Add( idP );
+				nCur = nPick;
+			}
+			return Out.ToArray();
+		}
+
+		// Whether an experiment leaves only what the compiled list has: its strips, cut as SplitUpStripsAndOptimize cuts
+		// them, each a compiled strip or, under 12 faces, made of faces the compiled list left unstripped...
+		List<List<int>> _Pieces = new List<List<int>>();
+		List<int> _Added = new List<int>();
+		// (InTemp: the list faces committed so far; bApply: add this experiment's to them)
+		bool _Cons( List<SStrip> L, int[] Ord, bool[] InTemp, bool bApply ) {
+			_Added.Clear();
+			bool bOK = true;
+			foreach( SStrip s in L ) {
+				_Pieces.Clear();
+				StripSim.Split( s.F, _Pieces );
+				foreach( List<int> p in _Pieces ) {
+					if( (p.Count >> 2) < StripSim.MinStrip ) {
+						for( int i = 0; i < p.Count && bOK; i += 4 ) {
+							if( p[i] < 0 ) continue;
+							int id = Ord[p[i]];
+							if( id >= NList ) { bOK = false; break; }
+							// (the faces RemoveSmallStrips must meet before this one, for the list to come out in its order)
+							foreach( int q in ListPred[id] ) if( !InTemp[q] ) { bOK = false; break; }
+							if( bOK ) { InTemp[id] = true; _Added.Add( id ); }
+						}
+					} else {
+						int j;
+						if( !TIdx.TryGetValue( _Hash( StripSim.Indices( p ) ), out j ) ) bOK = false;
+						else if( StripPred != null ) {
+							// (the strips that must be committed before this one, for the strips to come out in their order)
+							foreach( int q in StripPred[j] ) if( !InTemp[N + q] ) { bOK = false; break; }
+							if( bOK ) { InTemp[N + j] = true; _Added.Add( N + j ); }
+						}
+					}
+					if( !bOK ) break;
+				}
+				if( !bOK ) break;
+			}
+			if( !bOK || !bApply ) foreach( int id in _Added ) InTemp[id] = false;
+			return bOK;
+		}
+
+		// RemoveSmallStrips takes, each time, the first face of the most vertex-cache hits: so the compiled list's order says,
+		// of each of its faces, which others must have come before it among the small strips' faces (those it tied with when
+		// they were taken)...
+		Dictionary<ulong, int> TIdx = new Dictionary<ulong, int>();
+		List<int>[] StripPred;
+		// The strips' order: from a run whose every round was right but whose strips came out in another order than the compiled
+		// one, which of them must be committed before which (StripSim.OrderConstraints).  False when no order of commits can do it...
+		bool _StripOrder( int[] Ord, int[] Rot ) {
+			Sim.Init( _FV( Ord, Rot ), N, MaxVS );
+			while( Sim.Round() ) { }
+			Sim.Finish();
+			if( Sim.BigPieces.Count != TStrips.Count ) return false;
+			int[] anAt = Enumerable.Repeat( -1, TStrips.Count ).ToArray();		// (a compiled strip's place in BigPieces)
+			int[] anIs = new int[TStrips.Count];
+			for( int i = 0; i < Sim.BigPieces.Count; i++ ) {
+				int j;
+				if( !TIdx.TryGetValue( _Hash( StripSim.Indices( Sim.BigPieces[i] ) ), out j ) || anAt[j] >= 0 ) return false;
+				anAt[j] = i;
+				anIs[i] = j;
+			}
+			List<int[]> Pairs = Sim.OrderConstraints( anAt );
+			if( Pairs == null ) return false;
+			List<int>[] P = new List<int>[TStrips.Count];
+			for( int j = 0; j < P.Length; j++ ) P[j] = new List<int>();
+			bool bNew = false;
+			foreach( int[] pr in Pairs ) {
+				P[anIs[pr[1]]].Add( anIs[pr[0]] );
+				if( pr[0] > pr[1] ) bNew = true;		// (this run had them the other way round)
+			}
+			StripPred = P;
+			return bNew;
+		}
+		int[][] ListPred;
+		int ListOdd;
+		void _ListOrder() {
+			ListPred = new int[NList][];
+			List<int>[] P = new List<int>[NList];
+			for( int i = 0; i < NList; i++ ) P[i] = new List<int>();
+			int[] Cache = Enumerable.Repeat( -1, StripSim.CacheSize ).ToArray();
+			Func<int, int> Hits = id => { int n = 0; foreach( int v in FS[id] ) if( Array.IndexOf( Cache, v ) >= 0 ) n++; return n; };
+			for( int i = 0; i < NList; i++ ) {
+				int h = Hits( i );
+				for( int g = i + 1; g < NList; g++ ) {
+					int hg = Hits( g );
+					if( hg == h ) P[g].Add( i );
+					else if( hg > h ) ListOdd++;
+				}
+				foreach( int v in FS[i] ) {
+					if( Array.IndexOf( Cache, v ) >= 0 ) continue;
+					for( int k = StripSim.CacheSize - 2; k >= 0; k-- ) Cache[k + 1] = Cache[k];
+					Cache[0] = v;
+				}
+			}
+			for( int i = 0; i < NList; i++ ) ListPred[i] = P[i].ToArray();
+		}
+
+		// One order run: the first round that commits something the compiled list hasn't (Bad), or, every round right, how
+		// far the output agrees (Bad = rounds + 1, Sub = places right), or Solved...
+		class Res {
+			public bool Solved;
+			public int Bad, Sub, Rounds;
+			public int[] StrRound;				// (by face: the round that put it in a strip)
+			public List<int[]> Samples = new List<int[]>();		// (by round: the reset faces, in order)
+			public List<int> WinFace = new List<int>(), WinExp = new List<int>();
+			public bool Better( Res o ) { return Solved && !o.Solved || (!o.Solved && (Bad > o.Bad || (Bad == o.Bad && Sub > o.Sub))); }
+		}
+		Res _Eval( int[] Ord, int[] Rot, bool bRecord ) {
+			Res R = new Res();
+			int[] anFV = _FV( Ord, Rot );
+			Sim.Init( anFV, N, MaxVS );
+			if( bRecord ) R.StrRound = Enumerable.Repeat( int.MaxValue, N ).ToArray();
+			bool[] InTemp = new bool[N + TStrips.Count];
+			int nRound = 0;
+			while( true ) {
+				bool bMore = Sim.Round();
+				if( Sim.RoundBest >= 0 ) {
+					List<SStrip> W = Sim.RoundExps[Sim.RoundBest];
+					if( bRecord ) {
+						R.Samples.Add( Sim.RoundFaces.Where( f => f >= 0 ).Select( f => Ord[f] ).ToArray() );
+						int k = Sim.RoundBest / 6;
+						R.WinFace.Add( R.Samples[nRound][k] );
+						R.WinExp.Add( Sim.RoundBest % 6 );
+						foreach( SStrip s in W ) for( int i = 0; i < s.F.Count; i += 4 ) if( s.F[i] >= 0 ) R.StrRound[Ord[s.F[i]]] = nRound;
+					}
+					if( !_Cons( W, Ord, InTemp, true ) ) { R.Bad = nRound; R.Rounds = nRound + 1; return R; }
+					nRound++;
+				}
+				if( !bMore ) break;
+			}
+			R.Rounds = nRound;
+			Sim.Finish();
+			// (the output against the compiled list: strips in order, then the list's faces in order)
+			int nRight = 0;
+			bool bAll = Sim.OutStrips.Count == TStrips.Count && Sim.OutList.Count == NList;
+			for( int i = 0; i < Sim.OutStrips.Count && i < TStrips.Count; i++ ) {
+				if( Sim.OutStrips[i].SequenceEqual( TStrips[i] ) ) nRight++; else bAll = false;
+			}
+			for( int i = 0; i < Sim.OutList.Count && i < NList; i++ ) {
+				int p = Sim.OutList[i];
+				if( anFV[p * 3] == FS[i][0] && anFV[p * 3 + 1] == FS[i][1] && anFV[p * 3 + 2] == FS[i][2] ) nRight++; else bAll = false;
+			}
+			R.Solved = bAll;
+			R.Bad = nRound + 1;
+			R.Sub = nRight;
+			return R;
+		}
+
+		// What every face not yet in a strip would give as a reset point, at each round up to nUpTo...
+		class Tab {
+			public int[] Starts;
+			public float[] BestVal;			// (by face; -1 for one in a strip)
+			public bool[] BestCons;
+			public int[] BestExp;
+		}
+		List<Tab> _Tables( int[] Ord, int[] Rot, int nUpTo ) {
+			List<Tab> T = new List<Tab>();
+			int[] anFV = _FV( Ord, Rot );
+			Sim.Init( anFV, N, MaxVS );
+			float[] afVal = new float[6];
+			bool[] InTemp = new bool[N + TStrips.Count];
+			for( int nRound = 0; nRound <= nUpTo; nRound++ ) {
+				Tab t = new Tab { Starts = Sim.PeekStarts(), BestVal = new float[N], BestCons = new bool[N], BestExp = new int[N] };
+				for( int p = 0; p < N; p++ ) {
+					int id = Ord[p];
+					if( Sim.StripId[p] >= 0 ) { t.BestVal[id] = -1; continue; }
+					List<SStrip>[] E = Sim.FaceExperiments( p, afVal );
+					int nBest = 0;
+					double fBest = 0;
+					for( int j = 0; j < 6; j++ ) if( afVal[j] > fBest ) { fBest = afVal[j]; nBest = j; }
+					t.BestVal[id] = afVal[nBest];
+					t.BestExp[id] = nBest;
+					t.BestCons[id] = _Cons( E[nBest], Ord, InTemp, false );
+				}
+				T.Add( t );
+				bool bMore = Sim.Round();
+				if( Sim.RoundBest >= 0 ) _Cons( Sim.RoundExps[Sim.RoundBest], Ord, InTemp, true );
+				if( !bMore && nRound < nUpTo ) break;
+			}
+			return T;
+		}
+
+		// The reset faces a round would get from an order, by the rounds its faces went into strips in...
+		List<int> _Smp = new List<int>();
+		List<int> _SamplesOf( int[] Ord, int[] StrRound, int nRound, int[] Starts ) {
+			_Smp.Clear();
+			for( int k = 0; k < Starts.Length; k++ ) {
+				int nStart = Starts[k];
+				if( nRound == 0 && k == 0 ) {
+					// (FindStartPoint: the first face of the most open edges)
+					int nBestCtr = -1, nBest = -1;
+					for( int i = 0; i < N; i++ ) if( Bnd[Ord[i]] > nBestCtr ) { nBestCtr = Bnd[Ord[i]]; nBest = i; }
+					nStart = nBestCtr == 0 ? 0 : nBest;
+				}
+				int n = nStart, nFound = -1;
+				do {
+					if( StrRound[Ord[n]] >= nRound ) { nFound = Ord[n]; break; }
+					if( ++n >= N ) n = 0;
+				} while( n != nStart );
+				if( nFound < 0 ) break;
+				if( !_Smp.Contains( nFound ) ) _Smp.Add( nFound );
+			}
+			return _Smp;
+		}
+
+		// (the winner of a round's reset faces by a table: its face, and how many faces stand in a right one's way)
+		int _Winner( List<int> Smp, Tab t, out bool bCons, out int nOff ) {
+			double fBest = 0;
+			int nWin = -1;
+			float fCons = -1;
+			foreach( int id in Smp ) {
+				if( t.BestVal[id] > fBest ) { fBest = t.BestVal[id]; nWin = id; }
+				if( t.BestCons[id] && t.BestVal[id] > fCons ) fCons = t.BestVal[id];
+			}
+			bCons = nWin >= 0 && t.BestCons[nWin];
+			nOff = 0;
+			if( !bCons ) {
+				// (in the way of the best right one: wrong ones worth more, or as much and tried before it)
+				bool bPast = false;
+				foreach( int id in Smp ) {
+					if( t.BestCons[id] && t.BestVal[id] == fCons ) bPast = true;
+					if( !t.BestCons[id] && (t.BestVal[id] > fCons || (t.BestVal[id] == fCons && !bPast)) ) nOff++;
+				}
+				if( fCons < 0 ) nOff += 1000;
+			}
+			return nWin;
+		}
+
+		List<int[]> _Out( int[] Ord, int[] Rot ) {
+			int[] a = _FV( Ord, Rot );
+			List<int[]> L = new List<int[]>();
+			for( int i = 0; i < N; i++ ) L.Add( new[] { a[i * 3], a[i * 3 + 1], a[i * 3 + 2] } );
+			return L;
+		}
+
+		static int[] _Move( int[] Ord, int a, int b ) {
+			int[] New = (int[])Ord.Clone();
+			int x = Ord[a];
+			if( a < b ) Array.Copy( Ord, a + 1, New, a, b - a ); else Array.Copy( Ord, b, New, b + 1, a - b );
+			New[b] = x;
+			return New;
+		}
+
+		void _Dump( int[] Ord, int[] Rot, Res R ) {
+			Console.WriteLine( "    inv: order: {0}", string.Join( " ", Ord.Select( id => id + "r" + Rot[id] ) ) );
+			for( int q = 0; q < R.Samples.Count; q++ ) Console.WriteLine( "    inv:   round {0}: reset faces {1}, committed from {2} exp {3}: {4}{5}", q, string.Join( ",", R.Samples[q] ), R.WinFace[q], R.WinExp[q], string.Join( ",", Enumerable.Range( 0, N ).Where( id => R.StrRound[id] == q ) ), q == R.Bad ? "  WRONG" : "" );
+		}
+
+		// A face moved to another place with the faces it can't pass: going earlier, those in between that must stay before
+		// it (earlier in its packet, or bringing in a vertex it has, or bringing in a vertex before one it brings in), and
+		// those the same holds for in turn; going later, those that must stay after it.  The order stays valid...
+		int[] _IntroLo, _IntroN;		// (by face, for the order _Intro last saw: the first vertex it brings in, and how many)
+		void _Intro( int[] Ord ) {
+			if( _IntroLo == null ) { _IntroLo = new int[N]; _IntroN = new int[N]; }
+			_nSeen++;
+			for( int i = 0; i < N; i++ ) {
+				int id = Ord[i];
+				int nLow = int.MaxValue, n = 0;
+				foreach( int v in F0[id] ) if( v >= Lo && _Seen[v] != _nSeen ) { _Seen[v] = _nSeen; n++; if( v < nLow ) nLow = v; }
+				_IntroLo[id] = n > 0 ? nLow : -1;
+				_IntroN[id] = n;
+			}
+		}
+		// (off as built: on the 58 meshes wrong only in a sum, t13\sums.txt, 27 lists were gone through, 11 with one order that gives
+		// the list and none that gives the sum too; lmtools meshes --exhaust <faces> turns it on)
+		public static int ExhMaxFaces = 0, ExhMaxLeaves = 150000, ExhMaxMs = 6000, Exhausted;
+		// Every order that keeps each packet's order and brings the vertices in in index order, each run through the stripper;
+		// those that give the compiled strips and list go to SolO / SolR (64 at most).  bWhole: none left untried...
+		void _Exhaust( List<int[]> SolO, List<int[]> SolR, out bool bWhole, out long nLeavesOut ) {
+			List<List<int>> Chains = new List<List<int>>();
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			int[] At = new int[Chains.Count], O = new int[N];
+			bool[] abSeen = new bool[MaxV + 2];
+			long nLeaves = 0, nNodes = 0;
+			bool bCut = false;
+			System.Diagnostics.Stopwatch W = System.Diagnostics.Stopwatch.StartNew();
+			Action<int, int> Rec = null;
+			Rec = ( n, nNext ) => {
+				if( bCut ) return;
+				if( n == N ) {
+					nLeaves++;
+					int[] R2 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+					if( !_Valid( O, R2 ) ) return;
+					if( _Eval( O, R2, false ).Solved ) { SolO.Add( (int[])O.Clone() ); SolR.Add( R2 ); if( SolO.Count >= 64 ) bCut = true; }
+					if( nLeaves >= ExhMaxLeaves || W.ElapsedMilliseconds > ExhMaxMs ) bCut = true;
+					return;
+				}
+				if( ++nNodes > ExhMaxLeaves * 20L ) { bCut = true; return; }
+				for( int c = 0; c < Chains.Count && !bCut; c++ ) {
+					if( At[c] >= Chains[c].Count ) continue;
+					int id = Chains[c][At[c]];
+					int[] f = F0[id];
+					// (the vertices it would bring in must be the next ones)
+					int nNew = 0, nLow = int.MaxValue, nHigh = -1;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { nNew++; if( f[k] < nLow ) nLow = f[k]; if( f[k] > nHigh ) nHigh = f[k]; }
+					if( nNew > 0 && (nLow != nNext || nHigh != nNext + nNew - 1) ) continue;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { abSeen[f[k]] = true; }
+					O[n] = id;
+					At[c]++;
+					Rec( n + 1, nNext + nNew );
+					At[c]--;
+					for( int k = 0; k < 3; k++ ) if( f[k] >= nNext && f[k] >= Lo ) abSeen[f[k]] = false;
+				}
+			};
+			Rec( 0, Lo );
+			bWhole = !bCut;
+			nLeavesOut = nLeaves;
+		}
+
+		// A face to another place: alone when the order stays valid so (two faces that bring vertices in may change places when
+		// the later one has the earlier one's too), else with the faces it cannot pass.  RotOut gets the turns; null when neither does...
+		int[] _Shift( int[] Ord, int a, int b, int[] Rot, int[] RotOut ) {
+			int[] New = _Move( Ord, a, b );
+			Array.Copy( Rot, RotOut, N );
+			if( _Valid( New, RotOut ) ) return New;
+			New = _Drag( Ord, a, b );
+			if( New == null ) return null;
+			Array.Copy( Rot, RotOut, N );
+			if( !_Valid( New, RotOut ) ) { DragBad++; return null; }
+			return New;
+		}
+		HashSet<int> _DragPackets = new HashSet<int>();
+		bool[] _DragIn;
+		int[] _Drag( int[] Ord, int a, int b ) {
+			if( _DragIn == null ) _DragIn = new bool[N];
+			_DragPackets.Clear();
+			_nSeen++;
+			bool bIntro = false;
+			int nLoAt = Math.Min( a, b ), nHiAt = Math.Max( a, b ), nIn = 0;
+			for( int i = nLoAt; i <= nHiAt; i++ ) _DragIn[i] = false;
+			Action<int> Take = i => {
+				int id = Ord[i];
+				_DragIn[i] = true;
+				nIn++;
+				if( Info[id] != null ) _DragPackets.Add( Info[id][0] );
+				if( _IntroN[id] > 0 ) bIntro = true;
+				if( b < a ) { foreach( int v in F0[id] ) if( v >= Lo ) _Seen[v] = _nSeen; }
+				else { for( int k = 0; k < _IntroN[id]; k++ ) _Seen[_IntroLo[id] + k] = _nSeen; }
+			};
+			Take( a );
+			if( b < a ) {
+				for( int i = a - 1; i >= b; i-- ) {
+					int id = Ord[i];
+					bool bIn = (Info[id] != null && _DragPackets.Contains( Info[id][0] )) || (_IntroN[id] > 0 && bIntro);
+					for( int k = 0; k < _IntroN[id] && !bIn; k++ ) if( _Seen[_IntroLo[id] + k] == _nSeen ) bIn = true;
+					if( bIn ) Take( i );
+				}
+			} else {
+				for( int i = a + 1; i <= b; i++ ) {
+					int id = Ord[i];
+					bool bIn = (Info[id] != null && _DragPackets.Contains( Info[id][0] )) || (_IntroN[id] > 0 && bIntro);
+					if( !bIn ) foreach( int v in F0[id] ) if( v >= Lo && _Seen[v] == _nSeen ) { bIn = true; break; }
+					if( bIn ) Take( i );
+				}
+			}
+			if( nIn == nHiAt - nLoAt + 1 ) return null;		// (everything between goes with it: nothing changes)
+			int[] New = (int[])Ord.Clone();
+			int n = nLoAt;
+			if( b < a ) {
+				for( int i = nLoAt; i <= nHiAt; i++ ) if( _DragIn[i] ) New[n++] = Ord[i];
+				for( int i = nLoAt; i <= nHiAt; i++ ) if( !_DragIn[i] ) New[n++] = Ord[i];
+			} else {
+				for( int i = nLoAt; i <= nHiAt; i++ ) if( !_DragIn[i] ) New[n++] = Ord[i];
+				for( int i = nLoAt; i <= nHiAt; i++ ) if( _DragIn[i] ) New[n++] = Ord[i];
+			}
+			return New;
+		}
+
+		public string Note = "", First = "";
+
+		// ListFaces, StripFaces: the compiled list (strip faces as drawn); TargetStrips: the compiled strips' indices; nLo: the
+		// first vertex of the VB the list brought in; aInfo: each face's collision triangle or null (ListFaces, then StripFaces).
+		// Good: a further check on a solved order (the average position), looked for among the orders that give the same
+		// reset faces.  Returns the faces in order, each turned as it goes in, or null...
+		public static List<int[]> Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood, out string sNote ) {
+			StripInvert s = new StripInvert();
+			Tried++;
+			List<int[]> R = s._Solve( ListFaces, StripFaces, TargetStrips, nLo, aInfo, nBudget, nSeed, Good, out bGood );
+			sNote = s.Note;
+			if( R != null ) Found++;
+			if( R != null && bGood && Good != null ) SumFound++;
+			return R;
+		}
+
+		List<int[]> _Solve( List<int[]> ListFaces, List<int[]> StripFaces, List<int[]> TargetStrips, int nLo, int[][] aInfo, int nBudget, int nSeed, Func<List<int[]>, bool> Good, out bool bGood ) {
+			bGood = false;
+			F0 = ListFaces.Concat( StripFaces ).ToArray();
+			N = F0.Length;
+			NList = ListFaces.Count;
+			Lo = nLo;
+			MaxV = F0.Max( f => f.Max() );
+			FS = F0;
+			MaxVS = MaxV;
+			if( DupOwn ) {
+				FS = (int[][])F0.Clone();
+				HashSet<long> SeenF = new HashSet<long>();
+				Func<int[], long> KeyF = f => { int[] q = (int[])f.Clone(); Array.Sort( q ); return ((long)q[0] << 42) | ((long)q[1] << 21) | (long)q[2]; };
+				for( int id = NList; id < N; id++ ) SeenF.Add( KeyF( F0[id] ) );
+				for( int id = 0; id < NList; id++ ) {
+					if( SeenF.Add( KeyF( F0[id] ) ) ) continue;
+					FS[id] = new[] { MaxVS + 1, MaxVS + 2, MaxVS + 3 };
+					MaxVS += 3;
+				}
+			}
+			Info = aInfo ?? new int[N][];
+			TStrips = TargetStrips;
+			Rng = new Random( nSeed );
+			for( int j = 0; j < TargetStrips.Count; j++ ) { TargetSet.Add( _Hash( TargetStrips[j] ) ); TIdx[_Hash( TargetStrips[j] )] = j; }
+			_Seen = new int[MaxV + 1];
+			RotFix = new int[N];
+			int nCornerClash = 0;
+			for( int id = 0; id < N; id++ ) {
+				RotFix[id] = -1;
+				if( Info[id] != null ) RotFix[id] = Array.IndexOf( F0[id], Info[id][2] );
+				if( id < NList ) { if( RotFix[id] > 0 ) nCornerClash++; RotFix[id] = 0; }
+			}
+			int[] Rot = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+			_ListOrder();
+			// (the edges with one face: from a run in any order)
+			if( !Sim.Init( _FV( Enumerable.Range( 0, N ).ToArray(), Rot ), N, MaxVS ) ) { Note = "a degenerate face"; return null; }
+			Bnd = new int[N];
+			{
+				Dictionary<long, int> Count = new Dictionary<long, int>();
+				Func<int, int, long> Key = ( a, b ) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+				foreach( int[] f in F0 ) for( int k = 0; k < 3; k++ ) { long key = Key( f[k], f[(k + 1) % 3] ); int n; Count.TryGetValue( key, out n ); Count[key] = n + 1; }
+				for( int id = 0; id < N; id++ ) for( int k = 0; k < 3; k++ ) if( Count[Key( F0[id][k], F0[id][(k + 1) % 3] )] == 1 ) Bnd[id]++;
+			}
+			// The first orders: by runs of the collision packets, four ways, and the one that puts off every face that brings no
+			// vertex in; the search goes on from the one that goes furthest...
+			int[] Ord = null;
+			Res Cur = null;
+			string sFirst = "";
+			for( int nPolicy = 0; nPolicy <= 4; nPolicy++ ) {
+				int[] RotP = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				int[] OrdP = nPolicy == 4 ? _FirstOrder( RotP, true ) : _RunOrder( RotP, nPolicy );
+				if( OrdP == null || !_Valid( OrdP, RotP ) ) { sFirst += " -"; continue; }
+				Res RP = _Eval( OrdP, RotP, true );
+				sFirst += " " + (RP.Solved ? "ok" : RP.Bad + "/" + RP.Rounds);
+				if( RP.Solved && Good != null && Good( _Out( OrdP, RotP ) ) ) { Cur = RP; Ord = OrdP; Rot = RotP; sFirst += "+"; break; }
+				if( Cur == null || RP.Better( Cur ) ) { Cur = RP; Ord = OrdP; Rot = RotP; }
+				if( aInfo == null && nPolicy == 0 ) nPolicy = 3;		// (no packets: one way by runs, the compiled order's)
+			}
+			// A small list: every order that keeps the packets' orders and the first uses, run.  Few of them give the compiled
+			// list (gorranibits' lists of 22 to 24: 1 or 2 of up to 735,471), so the one that does, and gives the sum where one is
+			// asked, is the art's with little doubt...
+			if( aInfo != null && N <= ExhMaxFaces && !(Cur != null && Cur.Solved && sFirst.EndsWith( "+" )) ) {
+				bool bWhole;
+				long nLeaves;
+				List<int[]> SolO = new List<int[]>(), SolR = new List<int[]>();
+				_Exhaust( SolO, SolR, out bWhole, out nLeaves );
+				int nPick = -1;
+				if( Good != null ) { for( int k = 0; k < SolO.Count && nPick < 0; k++ ) if( Good( _Out( SolO[k], SolR[k] ) ) ) nPick = k; }
+				else if( SolO.Count > 0 && (Cur == null || !Cur.Solved || (bWhole && SolO.Count == 1)) ) nPick = 0;
+				sFirst += string.Format( " [all {0}{1} orders: {2} give the list{3}]", nLeaves, bWhole ? "" : "+", SolO.Count, nPick >= 0 ? (Good != null ? ", one the sum" : ", taken") : "" );
+				if( nPick >= 0 ) {
+					Ord = SolO[nPick]; Rot = SolR[nPick];
+					Cur = _Eval( Ord, Rot, true );
+					if( Good != null ) sFirst += "+";
+					Exhausted++;
+				}
+			}
+			First = sFirst;
+			if( Ord == null ) {
+				NoOrder++;
+				Note = string.Format( "no order keeps the first uses and the collision order ({0} list faces against their collision corner)", nCornerClash );
+				return null;
+			}
+			if( Diag ) {
+				Console.WriteLine( "    inv: {0} faces ({1} list), own vertices from {2}; compiled: {3}", N, NList, Lo, string.Join( " ", Enumerable.Range( 0, N ).Select( id => id + ":" + string.Join( ",", F0[id] ) + (Info[id] == null ? "" : "[" + (Info[id][0] & 0xffff).ToString( "x" ) + ":" + Info[id][1] + ":" + Info[id][2] + "]") ) ) );
+				Console.WriteLine( "    inv: list faces to come before: {0}", string.Join( " ", Enumerable.Range( 0, NList ).Where( id => ListPred[id].Length > 0 ).Select( id => id + "<" + string.Join( ",", ListPred[id] ) ) ) );
+				_Dump( Ord, Rot, Cur );
+			}
+#if LMTOOLS
+			if( Environment.GetEnvironmentVariable( "UNPASM_INVEXH" ) != null && aInfo != null && N <= 30 ) {
+				// (every order that keeps the packets' orders and the first uses: how many give the compiled list)
+				List<List<int>> Chains = new List<List<int>>();
+				foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+				long nOrders = 0, nHits = 0, nBestBad = -1;
+				int[] At = new int[Chains.Count], O = new int[N];
+				int[] RotX = (int[])Rot.Clone();
+				Action<int> Rec = null;
+				Rec = n => {
+					if( nOrders > 3000000 ) return;
+					if( n == N ) {
+						int[] R2 = (int[])RotX.Clone();
+						if( !_Valid( O, R2 ) ) return;
+						nOrders++;
+						Res X = _Eval( O, R2, false );
+						if( X.Solved ) { nHits++; if( nHits == 1 ) Console.WriteLine( "    inv: exh: first hit: {0}", string.Join( " ", O ) ); }
+						else if( X.Bad > nBestBad ) nBestBad = X.Bad;
+						return;
+					}
+					for( int c = 0; c < Chains.Count; c++ ) {
+						if( At[c] >= Chains[c].Count ) continue;
+						O[n] = Chains[c][At[c]];
+						// (a quick cut: the face must not bring in a vertex past the next one)
+						At[c]++;
+						Rec( n + 1 );
+						At[c]--;
+					}
+				};
+				if( Chains.Count <= 4 ) Rec( 0 );
+				Console.WriteLine( "    inv: exh: {0} packets ({1}), {2} valid orders, {3} give the compiled list, best wrong round {4}", Chains.Count, string.Join( "+", Chains.Select( c => c.Count ) ), nOrders, nHits, nBestBad );
+			}
+#endif
+			int nEvals = 1, nIter = 0, nStuck = 0, nPlateau = 0;
+			HashSet<ulong> Seen = new HashSet<ulong>();
+			Seen.Add( _Hash( Ord ) ^ _Hash( Rot ) );
+			System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+			List<Tab> T = null;
+			// Twice from the first order: the strict way (a move is kept when the round comes right or fewer faces are in its
+			// way), then the loose way (any move the tables like that loses no round).  Each solves lists the other does not...
+			int[] Ord0 = Ord, Rot0 = Rot;
+			Res Cur0 = Cur;
+			int nBudgetAll = nBudget;
+			for( int nMode = 0; nMode < 2 && !Cur.Solved; nMode++ ) {
+			if( nMode == 1 ) { Ord = Ord0; Rot = Rot0; Cur = Cur0; T = null; nStuck = 0; nPlateau = 0; }
+			nBudget = nBudgetAll * (nMode + 1) / 2;
+			long nMaxMs = (long)MaxMs * (nMode + 1) / 2;
+			while( !Cur.Solved && nEvals < nBudget && Watch.ElapsedMilliseconds < nMaxMs ) {
+				nIter++;
+				if( Cur.Bad > Cur.Rounds ) {
+					// (every round right, the strips' order not: what order of commits would give it, and on from the round that breaks it)
+					if( !_StripOrder( Ord, Rot ) ) break;
+					Cur = _Eval( Ord, Rot, true );
+					nEvals++;
+					T = null;
+					if( Cur.Solved || Cur.Bad > Cur.Rounds ) break;
+				}
+				int r = Cur.Bad;
+				if( T == null ) T = _Tables( Ord, Rot, r );
+				if( T.Count <= r ) break;
+				bool bCons0;
+				int nOff0;
+				_Winner( _SamplesOf( Ord, Cur.StrRound, r, T[r].Starts ), T[r], out bCons0, out nOff0 );
+				if( Diag ) Console.WriteLine( "    inv: iter {0}: round {1} of {2} wrong, {3} reset faces in the way{4}; evals {5}", nIter, r, Cur.Rounds, nOff0 % 1000, nOff0 >= 1000 ? ", none right" : "", nEvals );
+				// (the places a move to or over changes that round's reset faces)
+				int[] anPos = new int[N];
+				for( int i = 0; i < N; i++ ) anPos[Ord[i]] = i;
+				if( Diag2 ) {
+					Console.WriteLine( "    inv:   starts {0}; reset faces {1}", string.Join( ",", T[r].Starts ), string.Join( " ", _SamplesOf( Ord, Cur.StrRound, r, T[r].Starts ).Select( id => id + "@" + anPos[id] + ":" + T[r].BestVal[id].ToString( "0.##" ) + (T[r].BestCons[id] ? "ok" : "x") ) ) );
+					Console.WriteLine( "    inv:   faces that would do: {0}", string.Join( " ", Enumerable.Range( 0, N ).Where( i => T[r].BestVal[Ord[i]] > 0 && T[r].BestCons[Ord[i]] ).Select( i => Ord[i] + "@" + i + ":" + T[r].BestVal[Ord[i]].ToString( "0.##" ) ) ) );
+					Console.WriteLine( "    inv:   by place: {0}", string.Join( " ", Enumerable.Range( 0, N ).Select( i => Ord[i] + (Cur.StrRound[Ord[i]] < r ? "-" : ":" + T[r].BestVal[Ord[i]].ToString( "0.##" ) + (T[r].BestCons[Ord[i]] ? "ok" : "")) ) ) );
+				}
+				HashSet<int> To = new HashSet<int>();
+				for( int k = 0; k < T[r].Starts.Length; k++ ) {
+					int p = T[r].Starts[k];
+					for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, p + d ) ) );
+				}
+				List<int> Smp0 = _SamplesOf( Ord, Cur.StrRound, r, T[r].Starts ).ToList();
+				foreach( int id in Smp0 ) for( int d = -1; d <= 1; d++ ) To.Add( Math.Max( 0, Math.Min( N - 1, anPos[id] + d ) ) );
+				{
+					int nBestCtr = Bnd.Max();
+					if( r == 0 && nBestCtr > 0 ) { int p = Enumerable.Range( 0, N ).First( i => Bnd[Ord[i]] == nBestCtr ); To.Add( p ); if( p > 0 ) To.Add( p - 1 ); To.Add( 0 ); }
+				}
+				// Each move by what the tables say of it: 0 the round comes right; 1+n: n faces left in the way, fewer than now; then
+				// the same number, but other reset faces; then those that change a round before to another right experiment...
+				List<KeyValuePair<long, int[]>> Cands = new List<KeyValuePair<long, int[]>>();
+				int[] RotTry = new int[N];
+				_Intro( Ord );
+				for( int a = 0; a < N; a++ ) {
+					foreach( int b in To ) {
+						if( a == b ) continue;
+						int[] New = _Shift( Ord, a, b, Rot, RotTry );
+						if( New == null ) continue;
+						bool bSame = true, bOther = false;
+						for( int q = 0; q < r && bSame; q++ ) {
+							List<int> S = _SamplesOf( New, Cur.StrRound, q, T[q].Starts );
+							bool bC;
+							int nO;
+							if( _Winner( S, T[q], out bC, out nO ) != Cur.WinFace[q] ) { bSame = false; bOther = bC; }
+						}
+						long nKey;
+						if( !bSame ) {
+							if( !bOther ) continue;
+							nKey = 3000;
+						} else {
+							bool bCons;
+							int nOff;
+							List<int> S = _SamplesOf( New, Cur.StrRound, r, T[r].Starts );
+							_Winner( S, T[r], out bCons, out nOff );
+							if( !bCons && nOff > nOff0 ) continue;
+							if( !bCons && nOff == nOff0 ) { if( S.SequenceEqual( Smp0 ) ) continue; nKey = 2500; }
+							else nKey = bCons ? 0 : 1 + nOff;
+						}
+						Cands.Add( new KeyValuePair<long, int[]>( nKey * 100000L + Math.Abs( a - b ), new[] { a, b } ) );
+					}
+				}
+				bool bMoved = false;
+				int[] PlOrd = null, PlRot = null;
+				Res PlRes = null;
+				List<Tab> PlT = null;
+				int nTried = 0;
+				foreach( var kv in Cands.OrderBy( c => c.Key ) ) {
+					if( nTried >= (nMode == 1 ? 40 : 60) || nEvals >= nBudget ) break;
+					if( nMode == 1 && kv.Key >= 2500 * 100000L ) break;
+					int[] NewRot = new int[N];
+					int[] New = _Shift( Ord, kv.Value[0], kv.Value[1], Rot, NewRot );
+					if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+					Res Rn = _Eval( New, NewRot, true );
+					nEvals++;
+					nTried++;
+					if( Diag2 && nIter <= 2 ) Console.WriteLine( "    inv:     move {0}@{1} to {2} (key {3}): wrong round {4} of {5}{6}", Ord[kv.Value[0]], kv.Value[0], kv.Value[1], kv.Key / 100000, Rn.Bad, Rn.Rounds, Rn.Solved ? " solved" : "" );
+					if( Rn.Solved || Rn.Bad > Cur.Bad ) {
+						Ord = New; Rot = NewRot; Cur = Rn; T = null;
+						bMoved = true;
+						nPlateau = 0;
+						break;
+					}
+					if( Rn.Bad < Cur.Bad ) continue;
+					if( nMode == 1 ) {
+						// (the loose way: the same round with fewer faces in the way as the tables said, not looked at again)
+						if( kv.Key / 100000 < 1 + nOff0 ) {
+							Ord = New; Rot = NewRot; Cur = Rn; T = null;
+							bMoved = true;
+							break;
+						}
+						continue;
+					}
+					// (the same round: fewer faces in the way by its own tables; or as many, kept in case nothing better turns up)
+					List<Tab> Tn = _Tables( New, NewRot, r );
+					if( Tn.Count <= r ) continue;
+					bool bC;
+					int nOffN;
+					_Winner( _SamplesOf( New, Rn.StrRound, r, Tn[r].Starts ), Tn[r], out bC, out nOffN );
+					if( nOffN < nOff0 ) {
+						Ord = New; Rot = NewRot; Cur = Rn; T = Tn;
+						bMoved = true;
+						break;
+					}
+					if( nOffN == nOff0 && PlOrd == null ) { PlOrd = New; PlRot = NewRot; PlRes = Rn; PlT = Tn; }
+				}
+				if( !bMoved && PlOrd != null && nPlateau < 40 ) {
+					Ord = PlOrd; Rot = PlRot; Cur = PlRes; T = PlT;
+					nPlateau++;
+					bMoved = true;
+				}
+				if( !bMoved ) {
+					// (nothing the tables like holds: a random valid move that loses nothing)
+					nStuck++;
+					bool bAny = false;
+					for( int nTry = 0; nTry < 200 && !bAny; nTry++ ) {
+						int a = Rng.Next( N ), b = Rng.Next( N );
+						if( a == b ) continue;
+						int[] NewRot = new int[N];
+						int[] New = _Shift( Ord, a, b, Rot, NewRot );
+						if( New == null ) continue;
+						if( !Seen.Add( _Hash( New ) ^ _Hash( NewRot ) ) ) continue;
+						Res Rn = _Eval( New, NewRot, true );
+						nEvals++;
+						if( Rn.Solved || Rn.Bad >= Cur.Bad ) { Ord = New; Rot = NewRot; Cur = Rn; T = null; bAny = true; }
+					}
+					if( !bAny || nStuck > 60 ) break;
+				}
+			}
+			}
+			nBudget = nBudgetAll;
+			Note = string.Format( "{0} after {1} runs (first orders{3}): {2}", Cur.Solved ? "solved" : "left", nEvals, Cur.Solved ? "" : Cur.Bad > Cur.Rounds ? "every round right, " + Cur.Sub + " of the output's " + (TStrips.Count + NList) + " places" : "round " + Cur.Bad + " of " + Cur.Rounds + " wrong", First )
+				+ (ListOdd > 0 ? " (" + ListOdd + " list faces of more cache hits than the one taken)" : "") + (nCornerClash > 0 ? " (" + nCornerClash + " list faces not from their collision corner)" : "");
+			if( !Cur.Solved ) return null;
+			LastOrd = Ord; LastRot = Rot;
+			List<int[]> Out = _Out( Ord, Rot );
+			int[] OrdF = Ord, RotF = Rot;
+			if( Good == null ) { bGood = true; return Out; }
+			if( Good( Out ) ) { bGood = true; return Out; }
+			// The average position too: on among the orders a move gives that run the same...
+			for( int nTry = 0; nTry < Math.Min( nBudget * 4, WalkTries ) && Watch.ElapsedMilliseconds < MaxMs * 2; nTry++ ) {
+				int a = Rng.Next( N ), b = Rng.Next( N );
+				if( a == b ) continue;
+				_Intro( Ord );
+				int[] NewRot = new int[N];
+				int[] New = _Shift( Ord, a, b, Rot, NewRot );
+				if( New == null ) continue;
+				if( !_Eval( New, NewRot, false ).Solved ) continue;
+				Ord = New; Rot = NewRot;
+				List<int[]> O2 = _Out( Ord, Rot );
+				if( Good( O2 ) ) { bGood = true; return O2; }
+			}
+			// ...and nearer by: of the order that is right so far, each one move away (a face to another place, or turned where
+			// nothing says from which corner it went in), tried on the sum first and only then run; a step on among the orders
+			// that run the same, and again...
+			// (the draws below are the sampler's own, from where the walk above left the generator: what the near search
+			// draws must not change what the sampler finds.  godm_tank01's segment 0 was lost that way)
+			Random RngSample = _CloneRng( Rng );
+			if( QuickSum != null && NearTries > 0 ) {
+				int nRuns = 0;
+				for( int nStep = 0; nStep < NearSteps && nRuns < NearRuns && Watch.ElapsedMilliseconds < MaxMs * 3; nStep++ ) {
+					_Intro( Ord );
+					for( int nTry = 0; nTry < NearTries && nRuns < NearRuns; nTry++ ) {
+						int[] NewRot = new int[N];
+						int[] New;
+						int a = Rng.Next( N ), b = Rng.Next( N );
+						if( (nTry & 3) == 3 ) {
+							// (a turn: a strip face with no collision corner that brings no vertex in)
+							int id = Ord[a];
+							if( RotFix[id] >= 0 || id < NList ) continue;
+							New = Ord; NewRot = (int[])Rot.Clone();
+							NewRot[id] = (Rot[id] + 1 + (b & 1)) % 3;
+							if( !_Valid( New, NewRot ) ) continue;
+						} else {
+							if( a == b ) continue;
+							New = _Shift( Ord, a, b, Rot, NewRot );
+							if( New == null ) continue;
+						}
+						List<int[]> O2 = _Out( New, NewRot );
+						if( !QuickSum( O2 ) ) continue;
+						nRuns++;
+						if( !_Eval( New, NewRot, false ).Solved ) continue;
+						if( !Good( O2 ) ) continue;
+						NearFound++;
+						bGood = true;
+						LastOrd = New; LastRot = NewRot;
+						return O2;
+					}
+					// (a step on)
+					for( int nTry = 0; nTry < 40; nTry++ ) {
+						int a = Rng.Next( N ), b = Rng.Next( N );
+						if( a == b ) continue;
+						int[] NewRot = new int[N];
+						int[] New = _Shift( Ord, a, b, Rot, NewRot );
+						if( New == null || !_Eval( New, NewRot, false ).Solved ) continue;
+						Ord = New; Rot = NewRot;
+						break;
+					}
+				}
+				LastOrd = Ord; LastRot = Rot;
+			}
+			// Still not: orders drawn at random among those that keep the packets' orders and the first uses, each tried on the
+			// sum first (QuickSum: a few additions) and only one that gives it run through the stripper...
+			if( QuickSum != null && SampleTries > 0 ) {
+				int[] OrdS, RotS;
+				if( _SampleSum( RngSample, Good, out OrdS, out RotS ) ) {
+					SampleFound++;
+					bGood = true;
+					LastOrd = OrdS; LastRot = RotS;
+					return _Out( OrdS, RotS );
+				}
+			}
+			// (FirstOnFail: nothing gives the sum, and then the first order found stands, not the one the walks ended on)
+			if( FirstOnFail ) { LastOrd = OrdF; LastRot = RotF; return _Out( OrdF, RotF ); }
+			return _Out( Ord, Rot );
+		}
+
+		public static bool FirstOnFail;
+		static Random _CloneRng( Random Rng ) {
+			using( System.IO.MemoryStream Ms = new System.IO.MemoryStream() ) {
+				System.Runtime.Serialization.Formatters.Binary.BinaryFormatter Fmt = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
+				Fmt.Serialize( Ms, Rng );
+				Ms.Position = 0;
+				return (Random)Fmt.Deserialize( Ms );
+			}
+		}
+		public static Func<List<int[]>, bool> QuickSum;
+		public static int SampleTries = 60000, SampleRuns = 400, SampleFound;
+		public static long SampleWork = 400000000;
+		public static int NearTries = 3000, NearSteps = 30, NearRuns = 600, NearFound;
+		bool _SampleSum( Random Rng, Func<List<int[]>, bool> Good, out int[] OrdOut, out int[] RotOut ) {
+			OrdOut = null; RotOut = null;
+			List<List<int>> Chains = new List<List<int>>();
+			foreach( var g in Enumerable.Range( 0, N ).GroupBy( id => Info[id] == null ? -1 - id : Info[id][0] ) ) Chains.Add( g.OrderBy( id => Info[id] == null ? 0 : Info[id][1] ).ToList() );
+			int nC = Chains.Count;
+			int[] At = new int[nC], O = new int[N], Allowed = new int[nC];
+			bool[] abSeen = new bool[MaxV + 2];
+			int nRuns = 0;
+			// (a draw costs the faces times the packets: no more than SampleWork of that in all.  gormpzzle, three lists of some
+			// 1400 faces in a segment whose sum nothing gives, was still drawing after two hours in o16)
+			long nPer = Math.Max( 1L, (long)N * Math.Max( 1, nC ) );
+			int nMaxTries = (int)Math.Min( (long)SampleTries, Math.Max( 200L, SampleWork / nPer ) );
+			for( int nTry = 0; nTry < nMaxTries && nRuns < SampleRuns; nTry++ ) {
+				Array.Clear( At, 0, nC );
+				Array.Clear( abSeen, 0, abSeen.Length );
+				int nNext = Lo, nLast = -1;
+				// (how far it keeps to the chain it is on: all the ways from run after run to face by face)
+				double fStay = (nTry % 5) * 0.24;
+				bool bDead = false;
+				for( int n = 0; n < N && !bDead; n++ ) {
+					int nAllowed = 0;
+					bool bLastOK = false;
+					for( int c = 0; c < nC; c++ ) {
+						if( At[c] >= Chains[c].Count ) continue;
+						int[] f = F0[Chains[c][At[c]]];
+						int nNew = 0, nLow = int.MaxValue, nHigh = -1;
+						for( int k = 0; k < 3; k++ ) if( f[k] >= Lo && !abSeen[f[k]] ) { nNew++; if( f[k] < nLow ) nLow = f[k]; if( f[k] > nHigh ) nHigh = f[k]; }
+						if( nNew > 0 && (nLow != nNext || nHigh != nNext + nNew - 1) ) continue;
+						Allowed[nAllowed++] = c;
+						if( c == nLast ) bLastOK = true;
+					}
+					if( nAllowed == 0 ) { bDead = true; break; }
+					int nPick = bLastOK && Rng.NextDouble() < fStay ? nLast : Allowed[Rng.Next( nAllowed )];
+					int id = Chains[nPick][At[nPick]++];
+					O[n] = id;
+					nLast = nPick;
+					for( int k = 0; k < 3; k++ ) if( F0[id][k] >= Lo && !abSeen[F0[id][k]] ) { abSeen[F0[id][k]] = true; nNext++; }
+				}
+				if( bDead ) continue;
+				int[] R2 = RotFix.Select( r => Math.Max( r, 0 ) ).ToArray();
+				if( !_Valid( O, R2 ) ) continue;
+				List<int[]> Out = _Out( O, R2 );
+				if( !QuickSum( Out ) ) continue;
+				nRuns++;
+				if( !_Eval( O, R2, false ).Solved ) continue;
+				if( Good != null && !Good( Out ) ) continue;
+				OrdOut = (int[])O.Clone(); RotOut = R2;
+				return true;
+			}
+			return false;
+		}
+	}
+}

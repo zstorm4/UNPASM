@@ -1,0 +1,2 @@
+# parts.sh <folder> <world> <kind>: what is not right in each list
+cd /d/unpasm-source/Output/meshwork/w3m; ./y36/lmtools.exe walkjoin D:/unpasm-source/Original_Sources/retailxbox.mst $1 data x/wj $2 $3 -all -links -charts -show x/parts.txt -order x/_t2 | grep "cost" | head -1 | cut -c60-300; awk -F'\t' '$1=="L"&&$4>0{print $2,$4; p=1} $1=="L"&&$4==0{p=0} $1=="pt"&&p{print "   ",$2}' x/parts.txt | cut -c1-300

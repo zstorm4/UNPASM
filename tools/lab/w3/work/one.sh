@@ -1,0 +1,3 @@
+# one.sh <world> <siblings>: all kinds by the sibling (env KINDS CHAINS OBJ), then lists, charts, averages
+cd /d/unpasm-source/Output/meshwork/w3m; D=${D:-t2}; mkdir -p $D wl/$D; cp wh_t/$1.aid $D; cp wh_t/$1.aid wl/$D; R=/d/unpasm-source/Original_Sources/retailxbox.mst
+py -I py/sibput3.py ${B:-wh_t}/$1.wld "$2" - - $D/$1.wld ${FAR:-60} | tail -1; ../w1/i11/lmtools.exe walklists $R $D wl/$D $1 -wld | grep "lists:" | cut -c1-90; awk -F'\t' '$7==0{printf "%s:%s_%s(%s) ", $2,$3,$4,$5}' wl/$D/$1.tsv;echo; ../w1/i11/lmtools.exe lmpack wl/$D/$1.wld -check $R $1 | grep "vol" | sed 's/, page.*master:/;/' | cut -c1-140 ; ./b1/lmtools.exe lmjoint $R wl/$D $1 -offs | grep -v segments | cut -c1-60

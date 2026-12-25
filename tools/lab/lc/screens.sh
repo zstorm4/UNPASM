@@ -1,0 +1,5 @@
+# screens.sh <world> : after full.sh's first half: per object not blocking, per light / sky scaled, on the texels near the blocks unlike retail
+w=$1; cd /d/unpasm-source/Output/meshwork/LC; S=$w/ctl/sim; A=$(tr -d '\r\n' < $S/amb.txt); NA=$(wc -l < ret/$w/pages.txt); OFF=$(tail -n +2 $S/kx.csv | cut -d, -f1 | sort -un | head -1); py near.py tmp/b_$w.txt $NA $OFF > $S/only.txt; wc -l < $S/only.txt; export ONLY=only.txt
+SOLO=solo.csv bash sim1.sh $S walkx.csv so.csv d.txt objp.csv; ./rt.exe $S/kx.csv ret/$w $A -solo $S/solo.csv | grep "^solo" > tmp/s_$w.txt; ./rt.exe $S/kx.csv ret/$w $A -solo $S/solo.csv -mesh | grep "^solo" > tmp/sm_$w.txt
+LCON=lcon.csv bash sim1.sh $S walkx.csv lc.csv d.txt objp.csv; ./rt.exe $S/kx.csv ret/$w $A -solo $S/lcon.csv -scale -1,-0.1,-0.02,0.02,0.1,1 | grep "^solo" > tmp/l_$w.txt
+for f in s sm l; do echo "-- $f"; grep -v "fixed 0" tmp/${f}_$w.txt | sed 's/^solo \(.*\) blocks touched \([0-9]*\), fixed \([0-9]*\), broken \([0-9]*\)/\3 \4 \1 touched \2/' | sort -k1,1rn -k2,2n | head -${2:-10} | cut -c1-230; done

@@ -1,0 +1,3 @@
+# sim1.sh <sim dir> <walk.csv> <raw out> [lights file] [obj file] [aid] : one exact run
+while [ -e /d/unpasm-source/Output/meshwork/LC/PAUSE_${AFF:-3} ]; do touch /d/unpasm-source/Output/meshwork/LC/PAUSED_${AFF:-3}; sleep 5; done; rm -f /d/unpasm-source/Output/meshwork/LC/PAUSED_${AFF:-3}
+cd $1; C=/d/unpasm-source/Work5/t3/cs; A=$(tr -d '\r\n' < amb.txt); L=${4:-d.txt}; FREE=$(grep -v "^#" $L | awk 'NF>=13 && $2!=3 {print $1; exit}'); DUMPRAW=$3 ${SIM:-/d/unpasm-source/Output/meshwork/LC/sim11k_m.exe} $2 w.lmv lights.txt ${6:-src.aid} $C/Hemisphere.h z_$3 -1e5 -1e5 -1e5 1e5 1e5 1e5 -lights $L -amb $A -bounce 500 -free $FREE -iters 0 -objtris ${5:-objx.csv} -masks mg.csv > $3.log 2>&1; rm -f z_$3_tex.csv

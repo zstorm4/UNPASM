@@ -1,0 +1,278 @@
+diff --git a/src/core/DecompileWorld.cs b/src/core/DecompileWorld.cs
+index 1686aae..ad1dda8 100644
+--- a/src/core/DecompileWorld.cs
++++ b/src/core/DecompileWorld.cs
+@@ -59,7 +59,29 @@ namespace Unpasm {
+ 			public ApeFile Ape;
+ 			public string InstanceLighting;
+ 			public List<string> Warnings = new List<string>();
+-			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved;
++			public int ManualPortals, AutoPortals, Cells, CellsMerged, CellsMoved, ShapesSolved, ShapesNotSolved, PortalFaces, PortalFaceClashes, PortalsAuto4;
++		}
++
++		// The exact extraction rules of 12/23, each with its switch (lmtools worlds --no...: as before)...
++		// CullNone (--nocullnone): an object's FMATH_MAX_FLOAT (1e30, "no cull distance") written as none, a real one as the float pasm squares back to it.
++		public static bool CullNone = true;
++		// ShapePre (--noshapepre): a box / sphere / cylinder / point's matrix and sizes from before pasm unitized them (PasmShape.cs).
++		public static bool ShapePre = true;
++		// PortalOrder (--noportalorder): the corners and first edge of the cell faces pasm makes its own portals of, from the compiled portals (_PortalFaces).
++		// FacePoints (--nofacepoints): a cell face's point (ApeVisFaces_t Centroid, which pasm keeps as the plane's point: PortalData.cpp 45) the compiled plane's.
++		public static bool PortalOrder = true, FacePoints = true;
++
++		// pasm: m_fCullDist2 = fCullDistance * fCullDistance where the distance is 1 or more, else FMATH_MAX_FLOAT
++		// (KongToWorldInitFile.cpp 543): the float whose square rounds to the compiled value, where there is one...
++		static float _CullDistance( float fDist2 ) {
++			float f0 = (float)Math.Sqrt( fDist2 );
++			foreach( int d in new[] { 0, 1, -1, 2, -2 } ) {
++				float f = FBits.To( FBits.Of( f0 ) + d );
++				if( f >= 1.0f && (float)((double)f * f) == fDist2 ) {
++					return f;
++				}
++			}
++			return f0;
+ 		}
+ 
+ 		static double _Dot( Vec3 a, Vec3 b ) { return (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z; }
+@@ -151,7 +173,7 @@ namespace Unpasm {
+ 					o.Flags = _ObjectFlags( s.MeshInstFlags );
+ 					if( NoLMUse != null && NoLMUse.Contains( i ) ) o.Flags |= 0x8000;		// left out of the bake (LightBlock)
+ 					if( NoBlock != null && NoBlock.Contains( i ) ) o.Flags |= 0x10000;		// lit, but its triangles never block (pasm bRayTest)
+-					o.CullDistance = s.CullDist2 >= 3.0e38f || s.CullDist2 <= 0 ? 0 : (float)Math.Sqrt( s.CullDist2 );
++					o.CullDistance = s.CullDist2 >= (CullNone ? 1.0e30f : 3.0e38f) || s.CullDist2 <= 0 ? 0 : CullNone ? _CullDistance( s.CullDist2 ) : (float)Math.Sqrt( s.CullDist2 );
+ 					o.Tint = (o.Flags & 0x4000) != 0 ? s.Tint : new Vec3( 0, 0, 0 );
+ 					o.UserData = aUser;
+ 					int nIndex = f.Objects.Count;
+@@ -183,22 +205,40 @@ namespace Unpasm {
+ 				Shape.Orientation = s.Mtx;
+ 				Shape.ParentIndex = nParent;
+ 				Shape.UserData = aUser;
++				// (ShapePre: the matrix and sizes that pasm's own arithmetic turns into the compiled floats, PasmShape.cs; a
++				// compiled matrix written back is unitized a second time.  Where none is found, as before)...
++				float[] afSizes = s.Type == XbWorld.SHAPE_SPHERE ? new[] { s.Radius } : s.Type == XbWorld.SHAPE_CYLINDER ? new[] { s.Radius, s.DimY }
++					: s.Type == XbWorld.SHAPE_BOX ? new[] { s.DimX, s.DimY, s.DimZ } : new float[0];
++				float[] afSource = null;
++				if( ShapePre && s.Type != XbWorld.SHAPE_SPLINE && s.Type != XbWorld.SHAPE_LINE ) {
++					float[] afMtx = { s.Mtx.Right.X, s.Mtx.Right.Y, s.Mtx.Right.Z, s.Mtx.Up.X, s.Mtx.Up.Y, s.Mtx.Up.Z, s.Mtx.Front.X, s.Mtx.Front.Y, s.Mtx.Front.Z }, afMtxOut = new float[9];
++					afSource = new float[afSizes.Length];
++					if( PasmShape.Solve( afMtx, afSizes, new[] { PasmShape.ROW_RIGHT, PasmShape.ROW_UP, PasmShape.ROW_FRONT }, afMtxOut, afSource ) ) {
++						Shape.Orientation.Right = new Vec3( afMtxOut[0], afMtxOut[1], afMtxOut[2] );
++						Shape.Orientation.Up = new Vec3( afMtxOut[3], afMtxOut[4], afMtxOut[5] );
++						Shape.Orientation.Front = new Vec3( afMtxOut[6], afMtxOut[7], afMtxOut[8] );
++						r.ShapesSolved++;
++					} else {
++						afSource = null;
++						r.ShapesNotSolved++;
++					}
++				}
+ 				switch( s.Type ) {
+ 				case XbWorld.SHAPE_SPHERE:
+ 					Shape.Type = APE_SPHERE;
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
+ 					break;
+ 				case XbWorld.SHAPE_CYLINDER:
+ 					Shape.Type = APE_CYLINDER;
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 4, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.Radius, s.Mtx.Right ) ), 0, Shape.TypeData, 0, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[1] : _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 4, 4 );
+ 					break;
+ 				case XbWorld.SHAPE_BOX:
+ 					// ApeBoxShape_t: 4 unused bytes, then length (z), width (x), height (y)...
+ 					Shape.Type = APE_BOX;
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimZ, s.Mtx.Front ) ), 0, Shape.TypeData, 4, 4 );
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimX, s.Mtx.Right ) ), 0, Shape.TypeData, 8, 4 );
+-					Array.Copy( BitConverter.GetBytes( _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 12, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[2] : _Unscale( s.DimZ, s.Mtx.Front ) ), 0, Shape.TypeData, 4, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[0] : _Unscale( s.DimX, s.Mtx.Right ) ), 0, Shape.TypeData, 8, 4 );
++					Array.Copy( BitConverter.GetBytes( afSource != null ? afSource[1] : _Unscale( s.DimY, s.Mtx.Up ) ), 0, Shape.TypeData, 12, 4 );
+ 					break;
+ 				case XbWorld.SHAPE_SPLINE:
+ 				case XbWorld.SHAPE_LINE:
+@@ -230,11 +270,15 @@ namespace Unpasm {
+ 				f.Shapes.Add( Shape );
+ 			}
+ 			r.InstanceLighting = Lighting.ToString();
++			if( r.ShapesNotSolved > 0 ) {
++				r.Warnings.Add( string.Format( "{0} of {1} shapes' matrices written as compiled (no source matrix found that pasm unitizes to it)", r.ShapesNotSolved, r.ShapesSolved + r.ShapesNotSolved ) );
++			}
+ 
+ 			// Vis volumes (not pasm's slop volume 0) and the portals pasm didn't make...
++			List<XbVisCell>[] aCells = new List<XbVisCell>[w.Volumes.Count];
++			List<CellGeom>[] aGeoms = new List<CellGeom>[w.Volumes.Count];
+ 			for( int v = 1; v < w.Volumes.Count; v++ ) {
+ 				XbVisVolume Volume = w.Volumes[v];
+-				BinWriter W = new BinWriter();
+ 				// (cells pasm cut in two where they crossed another volume's cell, put back together: written as two,
+ 				// pasm auto-portals the face between them and finds both sides in this volume.  _MergeSplitCells)
+ 				int nMerged;
+@@ -242,7 +286,18 @@ namespace Unpasm {
+ 				List<XbVisCell> Cells = _MergeSplitCells( w.Cells.Skip( Volume.CellFirst ).Take( Volume.CellCount ).ToList(), Others, out nMerged );
+ 				r.CellsMerged += nMerged;
+ 				// (every pair as pasm tests them on load: one it refuses is moved a few thousandths, _SettleCells)...
+-				List<CellGeom> Geoms = _SettleCells( Cells, v, r );
++				aCells[v] = Cells;
++				aGeoms[v] = _SettleCells( Cells, v, r );
++			}
++			// (the faces pasm makes its own portals of: their corners and edge order from the compiled portals, _PortalFaces)
++			if( PortalOrder ) {
++				_PortalFaces( w, aGeoms, r );
++			}
++			for( int v = 1; v < w.Volumes.Count; v++ ) {
++				XbVisVolume Volume = w.Volumes[v];
++				BinWriter W = new BinWriter();
++				List<XbVisCell> Cells = aCells[v];
++				List<CellGeom> Geoms = aGeoms[v];
+ 				int nCells = Math.Min( MAX_CELLS, Cells.Count );
+ 				if( Cells.Count > MAX_CELLS ) {
+ 					r.Warnings.Add( string.Format( "volume {0}: {1} cells, the APE holds {2}", v, Cells.Count, MAX_CELLS ) );
+@@ -579,6 +634,94 @@ namespace Unpasm {
+ #endif
+ 		}
+ 
++		// The faces pasm makes its own portals of.  A portal pasm made between two volumes (FVIS_PORTAL_FLAG_AUTOPORTAL) is a
++		// face of one of their cells (PortalData.cpp CPortalData_Portal::Create( face ), from ClipOverlappingVols): a face
++		// of four corners gives them as its edges first name them (CPortalData_Face::GetPtList: the first edge's two points
++		// in the edge's own order, then each later edge's new point; the last two exchanged where that order does not go
++		// round), the normal from the first three.  1,796 of retail's 1,800 are that: their normals are the cross product
++		// of their own corners, float for float.  So a compiled portal holds four of a cell's corners as the source had
++		// them, and which edge of the face came first and which way it ran (3ds Max's MNMesh edge: the exporter wrote
++		// v1, v2 as Max had them, ProcessNode.cpp 968).  Here each such portal is laid on the four-cornered faces of its
++		// two volumes' cells that it covers: the face's corners take the portal's floats (the cell rebuilt from its planes
++		// has them a few float steps off), its edges start at the portal's first two corners, in the portal's order...
++		static void _PortalFaces( XbWorld w, List<CellGeom>[] aGeoms, Result r ) {
++			const double EPS = 0.02;
++			int nAuto = 0, nClash = 0;
++			HashSet<XbVisPortal> Placed = new HashSet<XbVisPortal>();
++			// (first on the faces of each portal's lower volume, whose face pasm takes where both volumes' cover it; then the
++			// portals left, on the other volume's: the smaller face, which is not the whole of the lower one's)
++			HashSet<long> Set = new HashSet<long>();
++			for( int nPass = 0; nPass < 2; nPass++ ) {
++				foreach( XbVisPortal Portal in w.Portals ) {
++					if( !_IsAutoPortal( w, Portal ) || Portal.VertCount != 4 || Placed.Contains( Portal ) ) {
++						continue;			// (on a face of its lower volume: that is the face pasm makes it of, ClipOverlappingVols asks rVol1's first)
++					}
++					if( nPass == 0 ) nAuto++;
++					bool bAny = false;
++					int nLow = Math.Min( Portal.Volume[0], Portal.Volume[1] );
++					foreach( int v in Portal.Volume.Distinct() ) {
++						if( v < 1 || v >= aGeoms.Length || aGeoms[v] == null || (v == nLow) != (nPass == 0) ) {
++							continue;
++						}
++						for( int c = 0; c < aGeoms[v].Count; c++ ) {
++							CellGeom g = aGeoms[v][c];
++							for( int f = 0; f < g.Faces.Count; f++ ) {
++								int[] anFace = g.Faces[f];
++								if( anFace.Length != 4 ) {
++									continue;
++								}
++								// (each portal corner on its own corner of the face)
++								int[] anAt = new int[4];
++								bool bAll = true;
++								for( int i = 0; i < 4 && bAll; i++ ) {
++									anAt[i] = -1;
++									for( int k = 0; k < 4; k++ ) {
++										if( _Len( _Sub( g.Pts[anFace[k]], Portal.Verts[i] ) ) < EPS && !anAt.Take( i ).Contains( k ) ) {
++											anAt[i] = k;
++											break;
++										}
++									}
++									bAll = anAt[i] >= 0;
++								}
++								// (and going round it, either way: the four in the face's order or against it)
++								if( !bAll || !((anAt[1] - anAt[0] + 4) % 4 == 1 ? (anAt[2] - anAt[1] + 4) % 4 == 1 && (anAt[3] - anAt[2] + 4) % 4 == 1
++										: (anAt[1] - anAt[0] + 4) % 4 == 3 && (anAt[2] - anAt[1] + 4) % 4 == 3 && (anAt[3] - anAt[2] + 4) % 4 == 3) ) {
++									continue;
++								}
++								bAny = true;
++								long nCell = (long)v << 40 | (long)c << 20;
++								for( int i = 0; i < 4; i++ ) {
++									if( Set.Add( nCell | (uint)anFace[anAt[i]] ) ) {
++										g.Pts[anFace[anAt[i]]] = Portal.Verts[i];
++									}
++								}
++								// (the face's edges from the one between the portal's first two corners on, the way the face
++								// goes round; that edge's own two points in the portal's order)
++								bool bWith = (anAt[1] - anAt[0] + 4) % 4 == 1;
++								int nFirst = bWith ? anAt[0] : anAt[1];
++								int[] anEdges = g.FaceEdges[f], anNewFace = new int[4], anNewEdges = new int[4];
++								for( int i = 0; i < 4; i++ ) {
++									anNewFace[i] = anFace[(nFirst + i) % 4];
++									anNewEdges[i] = anEdges[(nFirst + i) % 4];
++								}
++								g.Faces[f] = anNewFace;
++								g.FaceEdges[f] = anNewEdges;
++								int[] anEdge = g.Edges[anNewEdges[0]];
++								int a = anFace[anAt[0]], b = anFace[anAt[1]];
++								if( !Set.Add( nCell | 1L << 19 | (uint)anNewEdges[0] ) && (anEdge[0] != a || anEdge[1] != b) ) {
++									nClash++;			// (already the first edge of another portal's face, the other way)
++								} else {
++									anEdge[0] = a; anEdge[1] = b;
++								}
++							}
++						}
++					}
++					if( bAny ) Placed.Add( Portal );
++				}
++			}
++			r.PortalFaces = Placed.Count; r.PortalFaceClashes = nClash; r.PortalsAuto4 = nAuto;
++		}
++
+ 		// ApeVisPortal_t (124 bytes)...
+ 		static ApeRaw _PortalBytes( XbVisPortal Portal, string sName ) {
+ 			BinWriter W = new BinWriter();
+@@ -872,7 +1015,7 @@ namespace Unpasm {
+ 				}
+ 				Faces.Add( On.ToArray() );
+ 				g.Normals.Add( Out );
+-				g.Centroids.Add( new Vec3( (float)On.Average( x => Points[x].X ), (float)On.Average( x => Points[x].Y ), (float)On.Average( x => Points[x].Z ) ) );
++				g.Centroids.Add( FacePoints ? Plane.Point : new Vec3( (float)On.Average( x => Points[x].X ), (float)On.Average( x => Points[x].Y ), (float)On.Average( x => Points[x].Z ) ) );
+ 			}
+ 
+ 			List<int[]> Edges = g.Edges;			// a, b, face count, face 0, face 1
+diff --git a/src/lmtools/Program.cs b/src/lmtools/Program.cs
+index eb5d074..c15755a 100644
+--- a/src/lmtools/Program.cs
++++ b/src/lmtools/Program.cs
+@@ -4683,6 +4683,11 @@ namespace Unpasm {
+ 			bool bRecover = Wanted.Remove( "--recover" );
+ 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
+ 			bool bRefit = Wanted.Remove( "--refit" );
++			// (the exact extraction rules of 12/23, each as before with its switch: DecompileWorld.cs)
++			if( Wanted.Remove( "--nocullnone" ) ) DecompileWorld.CullNone = false;			// (an object's cull distance of 1e30 written as its square root)
++			if( Wanted.Remove( "--noshapepre" ) ) DecompileWorld.ShapePre = false;			// (a shape's compiled matrix written back as it is, its sizes over the rows' lengths)
++			if( Wanted.Remove( "--noportalorder" ) ) DecompileWorld.PortalOrder = false;	// (a cell's faces and edges in unpasm's own order, whichever way pasm's portals then face)
++			if( Wanted.Remove( "--nofacepoints" ) ) DecompileWorld.FacePoints = false;		// (a cell face's point the average of its rebuilt corners, not the compiled plane's)
+ 			using( Mst Master = new Mst( asArgs[1] ) ) {
+ 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
+ 				foreach( MstEntry Entry in Master.Entries.Where( e => e.Ext == "wld" && (Wanted.Count == 0 || Wanted.Contains( e.Base )) ) ) {
+@@ -4822,9 +4827,10 @@ namespace Unpasm {
+ 							LightsFile.Write( Path.Combine( sDir, sWorld + "_lights.txt" ), sWorld, Rec.Floor, Rec.SkyH ?? new double[3], Rec.SkyZ ?? new double[3], Rec.Lights.Where( l => l.Type != 3 ).ToList() );
+ 						}
+ 						File.WriteAllText( Path.Combine( sDir, sWorld + "_instlight.txt" ), r.InstanceLighting );
+-						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{9}",
++						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
+ 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
+-							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved );
++							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
++							DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "" );
+ 						nWritten++;
+ 					} catch( Exception e ) {
+ 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );
+diff --git a/src/unpasm/Worlds.cs b/src/unpasm/Worlds.cs
+index 2f1ed50..86664db 100644
+--- a/src/unpasm/Worlds.cs
++++ b/src/unpasm/Worlds.cs
+@@ -200,9 +200,10 @@ namespace Unpasm {
+ 							LightsFile.Write( Path.Combine( sDir, sWorld + "_lights.txt" ), sWorld, Rec.Floor, Rec.SkyH ?? new double[3], Rec.SkyZ ?? new double[3], Rec.Lights.Where( l => l.Type != 3 ).ToList() );
+ 						}
+ 						File.WriteAllText( Path.Combine( sDir, sWorld + "_instlight.txt" ), r.InstanceLighting );
+-						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{9}",
++						Console.WriteLine( "{0,-14} {1,3} segments, {2,4} objects, {3,4} shapes, {4,3} lights, {5,2} vis volumes ({6} cells, {10} split ones merged, {11} moved for pasm), portals {7} kept / {8} left to pasm{12}{9}",
+ 							sWorld, r.Ape.Segments.Count, r.Ape.Objects.Count, r.Ape.Shapes.Count, r.Ape.Lights.Count, r.Ape.VisVolumes.Count, r.Cells, r.ManualPortals, r.AutoPortals,
+-							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved );
++							r.Warnings.Count > 0 ? "; " + r.Warnings.Count + " warnings: " + string.Join( "; ", r.Warnings.Take( 3 ) ) : "", r.CellsMerged, r.CellsMoved,
++							DecompileWorld.PortalOrder ? string.Format( " ({0} of them laid on their cell faces{1})", r.PortalFaces, r.PortalFaceClashes > 0 ? ", " + r.PortalFaceClashes + " first edges asked both ways" : "" ) : "" );
+ 						nWritten++;
+ 					} catch( Exception e ) {
+ 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );

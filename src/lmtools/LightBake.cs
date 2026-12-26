@@ -25,7 +25,7 @@
 //
 // lmbake <retail mst> <world> <lights file> [-rebuilt <mst> <copy>] [-source <wld>] [-bounce [-shots n]
 //   [-mul f]] [-samples n] [-dump <csv>] [-why x y z] [-masks] [-nomasks] [-noedgerule] [-keepadd] [-castnodraw] [-maskbottomleft]
-//   [-masktint] [-compiledcasters] [-keepdups]
+//   [-masktint] [-compiledcasters] [-keepdups] [-masterorder] [-masteredges] [-orderdump <file>]
 // Measured (11/13, the lights pasm baked in the snapshot): this bake against pasm's own, mean RMS of R/G/B:
 // Corrosion's real lights 12.6 (ordinary texels where pasm agrees with retail 3.2; tiny triangles, which
 // pasm fills from neighbouring texels, 28), Journey 6.6 (2.7), Night Sneak 1 4.4 (1.7), we03 3.0 (2.7).
@@ -50,6 +50,8 @@
 // 12/03/26 Claude      Duplicate lights dropped; -masktint, -compiledcasters, -keepdups (the old rules).
 // 12/11/26 Claude      Lights files read and written by core\Recovery.cs (LightsFile), shared with unpasm.
 // 12/20/26 Claude      -dump: the sample's index (k), to join a dump with -ldump rows.
+// 12/24/26 Claude      -source with PASMRASTER=1 also gives pasm's triangle order (texel owners, edge links); -masterorder,
+//                      -masteredges, -orderdump.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -114,7 +116,10 @@ namespace Unpasm {
 					double F = -(ux * Sh.NX + uy * Sh.NY + uz * Sh.NZ) * (ux * s.NX + uy * s.NY + uz * s.NZ) / (Math.PI * r2) * fMul;
 					if( F <= 0 ) return;
 					if( F > 1 ) F = 1;
-					double tr = S.Through( s, vx, vy, vz, 0.001, 0.999 );
+					// (pasm's EmitHighestEnergy traces from the shooter to the receiver with the shooter's triangle as the
+					// origin (m_pOrigTri = m_BrightestElem->pTri): its edge links, its plane for the coplanar and 0.1 rules,
+					// u from 0.001 to 0.99 (_bIndirect))...
+					double tr = S.Bvh.Transmit( Sh.X, Sh.Y, Sh.Z, -vx, -vy, -vz, 0.001, 0.99, Sh.Plane, S.TriOf( Sh ) );
 					if( tr <= 0 ) return;
 					F *= tr;
 					double[] I = Illum[j], R = Rad[j];
@@ -294,6 +299,7 @@ namespace Unpasm {
 			bool bTexelsOnly = asArgs.Contains( "-texelsonly" );
 			LmBvh.NoMasks = asArgs.Contains( "-nomasks" );
 			LmBvh.NoEdgeRule = asArgs.Contains( "-noedgerule" );
+			LmBvh.SimpleEdges = asArgs.Contains( "-simpleedges" );
 			LmScene.KeepAddCasters = asArgs.Contains( "-keepadd" );
 			LmScene.CastNoDraw = asArgs.Contains( "-castnodraw" );
 			LmBvh.MaskBottomLeft = asArgs.Contains( "-maskbottomleft" );
@@ -307,10 +313,21 @@ namespace Unpasm {
 				XbWorld w = XbWorld.Read( R, R.Entries.First( x => x.Ext == "wld" && string.Equals( x.Base, asArgs[2], StringComparison.OrdinalIgnoreCase ) ) );
 				var Objects = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 				DateTime t0 = DateTime.Now;
+				// (-source with PASMRASTER=1: texels owned and edges linked in the source's triangle order, as pasm's; -masterorder:
+				// the master's compiled order, as before 12/24; -masteredges: only the edge links in it)
+				ApeFile Src = Opt( "-source" ) != null ? ApeFile.Read( File.ReadAllBytes( Opt( "-source" ) ) ) : null;
+				LmScene.OrderSource = LmScene.PasmRaster && !asArgs.Contains( "-masterorder" ) ? Src : null;
+				LmScene.MasterEdges = asArgs.Contains( "-masteredges" );
 				LmScene S = LmScene.Build( R, w, Objects, nSamples );
+				if( S.SourceOrderStats != null ) Console.WriteLine( "  " + S.SourceOrderStats );
+				// (-orderdump <file>: each lightmapped triangle in the order its texels were taken, its lightmap, source index and corners)
+				if( Opt( "-orderdump" ) != null ) {
+					File.WriteAllLines( Opt( "-orderdump" ), Enumerable.Range( 0, S.TriData.Count ).Select( t => { int r; return string.Format( IC, "{0}\t{1}\t{2}\t{3}", t, S.TriTex[t].Name,
+						S.TriRank.TryGetValue( t, out r ) ? r : -1, string.Join( ",", S.TriData[t].Take( 9 ).Select( x => x.ToString( "R", IC ) ) ) ); } ) );
+				}
 				// -source <wld>: the source's *nolmblock / *nolmuse occluders out of the shadows, as pasm had them...
-				if( Opt( "-source" ) != null ) {
-					S.Bvh.Off = LightBlock.SourceOff( S, w, ApeFile.Read( File.ReadAllBytes( Opt( "-source" ) ) ) );
+				if( Src != null ) {
+					S.Bvh.Off = LightBlock.SourceOff( S, w, Src );
 					Console.WriteLine( "  {0} occluders not blocking (the source's): {1}", S.Bvh.Off.Count, string.Join( ", ", S.Bvh.Off.Select( g => S.GroupNames[g] ) ) );
 				}
 				if( asArgs.Contains( "-masks" ) ) {
@@ -426,6 +443,32 @@ namespace Unpasm {
 				int nDone = nShots > 0 ? Bounce( S, Illum, nShots, fMul ) : 0;
 				double fBounce = (DateTime.Now - t0).TotalSeconds;
 				int N = S.Samples.Count;
+				// (-ldump <file>: every sample's map, texel, retail colour and each light's own direct contribution (shadowed,
+				// unfiltered, x255, where over 0.5), then the indirect light as one more "light" named bounce, for refits
+				// against pasm's .lmv)...
+				if( Opt( "-ldump" ) != null ) {
+					string[] Lines = new string[N];
+					Parallel.For( 0, N, k => {
+						LmSample s = S.Samples[k];
+						var sb = new System.Text.StringBuilder();
+						sb.Append( string.Format( IC, "{0} {1} {2} {3} {4} {5}", S.TexNames[s.Tex], s.U, s.V, s.R, s.G, s.B ) );
+						for( int j = 0; j < Lights.Count; j++ ) {
+							double[] rgb = new double[3];
+							S.Direct( s, Lights[j], rgb, true );
+							if( rgb.Max() * 255 > 0.5 ) sb.Append( string.Format( IC, " {0}:{1:0.#}/{2:0.#}/{3:0.#}", j, rgb[0] * 255, rgb[1] * 255, rgb[2] * 255 ) );
+						}
+						if( SkyH != null ) {
+							double[] rgb = new double[3];
+							S.Sky( s, SkyH, SkyZ, 1.0, rgb, true );
+							if( rgb.Max() * 255 > 0.5 ) sb.Append( string.Format( IC, " sky:{0:0.#}/{1:0.#}/{2:0.#}", rgb[0] * 255, rgb[1] * 255, rgb[2] * 255 ) );
+						}
+						double[] ind = { (Illum[k][0] - Direct0[k][0]) * 255, (Illum[k][1] - Direct0[k][1]) * 255, (Illum[k][2] - Direct0[k][2]) * 255 };
+						if( ind.Max() > 0.5 ) sb.Append( string.Format( IC, " {0}:{1:0.#}/{2:0.#}/{3:0.#}", Lights.Count, ind[0], ind[1], ind[2] ) );
+						Lines[k] = sb.ToString();
+					} );
+					File.WriteAllLines( Opt( "-ldump" ), new[] { "# lights: " + string.Join( " ", Lights.Select( l => l.Name ?? "-" ) ) + " bounce" }.Concat( Lines ) );
+				}
+				if( asArgs.Contains( "-ldumponly" ) ) return 0;
 				t0 = DateTime.Now;
 				var Variants = new List<Tuple<string, int[][]>> {
 					Tuple.Create( "direct, unfiltered", Texels( S, Direct0, Direct0, Lights, SkyH, SkyZ, 1.0, Floor, false ) ),

@@ -1,0 +1,78 @@
+# w05.py: write states into a copy of the we05 data file: "#! order" tokens of each changed material (fronts take the
+# material's first token positions in the new order, one twin each, then the other twins), and "#! backs" lines.
+import sys,os,collections
+CT='/home/user/work/we04/swarm/agentE/ct_retail.txt'
+def _exp(tok):
+    a=tok.split('+'); v,m,c,i=a[0].split('.'); n=int(a[1]) if len(a)>1 else 1
+    return ['%s.%s.%s.%d'%(v,m,c,int(i)+k) for k in range(n)]
+def _compress(toks):
+    out=[]
+    for t in toks:
+        v,m,c,i=t.split('.')
+        if out:
+            pv,pn=out[-1]; a=pv.split('.')
+            if a[:3]==[v,m,c] and int(a[3])+pn==int(i): out[-1]=(pv,pn+1); continue
+        out.append((t,1))
+    return ['%s+%d'%(t,n) if n>1 else t for t,n in out]
+_ct=None
+def ctgeo():
+    global _ct
+    if _ct is None:
+        _ct={}
+        for l in open(CT):
+            if l.startswith('CT '):
+                a=l.split(); _ct[a[1]]=[tuple(int(c) for c in p.split(',')) for p in a[2].split('|')]
+    return _ct
+def cmat(v,m): return '%d.%d'%(v,int(m)-2)
+def match(P,g):
+    pts=[tuple(round(x*1000) for x in P[3*c:3*c+3]) for c in range(3)]
+    return all(any(all(abs(p[q]-h[q])<=3 for q in range(3)) for h in g) for p in pts) and all(any(all(abs(p[q]-h[q])<=3 for q in range(3)) for p in pts) for h in g)
+def twins(base,v,m,L):
+    """front id -> list of token strings (its twins); and the material's token positions"""
+    pre=cmat(v,m)+'.'; toks=[]; ct=ctgeo()
+    for k,l in enumerate(L):
+        if l.startswith('#! order'):
+            for t in l.split()[2:]:
+                if t.startswith(pre): toks+=_exp(t)
+    F0=base.state[(v,m)]['F']; tw={}
+    for t in F0:
+        P=base.front[(v,m,t)]['P']
+        tw[t]=[x for x in toks if match(P,ct[x])]
+    return toks,tw
+def check(base,v,m,L):
+    toks,tw=twins(base,v,m,L); pos={x:p for p,x in enumerate(toks)}
+    F0=base.state[(v,m)]['F']
+    bad=[t for t in F0 if not tw[t]]
+    ordr=sorted(F0,key=lambda t:min(pos[x] for x in tw[t]) if tw[t] else 1e9)
+    return bad,ordr==list(F0),collections.Counter(len(x) for x in tw.values()),len(toks)
+def write(base,state,path,log=print):
+    L=list(base.src)
+    for (v,m),st in sorted(state.items()):
+        b0=base.state[(v,m)]
+        if st is b0 or (st['F']==b0['F'] and st['B']==b0['B'] and not st.get('form')): continue
+        assert not st.get('form'), 'forms not supported here'
+        if st['F']!=b0['F']:
+            toks,tw=twins(base,v,m,L)
+            assert all(len(tw[t])>=1 for t in st['F']) and sum(len(tw[t]) for t in st['F'])==len(toks),(v,m)
+            n=len(st['F']); first=[tw[t][0] for t in st['F']]; rest=[x for t in st['F'] for x in tw[t][1:]]
+            new=first+rest; it=iter(new); pre=cmat(v,m)+'.'
+            for k,l in enumerate(L):
+                if not l.startswith('#! order'): continue
+                parts=l.split(); out=parts[:2]; buf=[]; ch=False
+                for t in parts[2:]:
+                    if t.startswith(pre):
+                        for _ in _exp(t): buf.append(next(it)); ch=True
+                    else:
+                        out.extend(_compress(buf)); buf=[]; out.append(t)
+                out.extend(_compress(buf))
+                if ch: L[k]=' '.join(out)
+            log('order %d.%s: %d fronts reordered'%(v,m,sum(1 for a,c in zip(st['F'],b0['F']) if a!=c)))
+        seg='vol%02d'%v; nb='%s %s'%(seg,m)
+        L=[l for l in L if not l.startswith('#! backs '+nb+' ')]
+        dflt=[(t,0) for t in st['F']]
+        if st['B'] and (st['exp'] or st['B']!=dflt):
+            idx={t:p for p,t in enumerate(st['F'])}
+            j=L.index('#! turnfold')
+            L.insert(j+1,'#! backs %s %s'%(nb,','.join('%d.%d'%(idx[t],r) if r else '%d'%idx[t] for t,r in st['B'])))
+            log('backs %s written'%nb)
+    os.makedirs(os.path.dirname(path),exist_ok=True); open(path,'w').write('\n'.join(L))

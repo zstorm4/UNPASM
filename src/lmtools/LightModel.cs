@@ -29,6 +29,8 @@
 //                      objects cast with their .ape's NO_DRAW materials; duplicate lights dropped (FindLight);
 //                      the 0.01 start (BaseTexel); the ambient minimum from lightmap lights only (AmbientFloor).
 // 12/20/26 Claude      PASMRASTER=1: samples at pasm's own texels (every texel a triangle touches, centre on its plane, first triangle owns it).
+// 12/24/26 Claude      With lmbake -source (PASMRASTER=1): the first triangle in the SOURCE's order owns a shared texel, and edge links
+//                      follow that order too (LmSourceOrder), so "#! order" swaps can be forecast.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -172,7 +174,7 @@ namespace Unpasm {
 					if( Off != null && Off.Contains( Grp[t] ) ) continue;
 					double u;
 					if( !_HitAt( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op, out u ) ) continue;
-					if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+					if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 					if( MaskOf[t] < 0 || NoMasks ) { fR = fG = fB = 0; return 0; }
 					int nM = MaskOf[t];
 					fThrough *= MaskThrough[nM];
@@ -181,6 +183,66 @@ namespace Unpasm {
 				}
 			}
 			return fThrough;
+		}
+
+		// pasm's edge links (LightingSolution.cpp BuildConnectivityData, the !LMCONNECTIVITY_FAST loop, and EdgeMatch in
+		// LightingSolution.h): one link an edge (pEdgeTri[0..2]), the triangles taken in list order, each later triangle
+		// that shares two corners (within LS_VE_EPS 0.01 on each axis) overwriting the edge's link on both, and a triangle
+		// collecting no more once it has three matches. RayTrace skips a triangle only when one of ITS links is the origin
+		// triangle, so where three or more triangles meet on an edge (a glass panel on a floor rib's top edge, we02's
+		// tunnel) most of them still block: the any-shared-edge rule (_SharesEdge) let we02's tecf_glas01 pass whole to
+		// the ribs' end faces (twice pasm's light there). The list order here is the master's (volumes, materials,
+		// clusters), pasm's is its Kong meshes' (the source's), so on such an edge the link that survives can differ...
+		public int[] Slot;										// 3 a triangle: its edges' linked triangle, -1 none
+		public Dictionary<double[], int> OrigIdx;				// a sample's triangle (LmScene.TriData) -> its index here
+		public static bool SimpleEdges;							// (test: any triangle sharing an edge, as before 12/23)
+		public void PasmEdges( long[] Order = null ) {
+			// (Order: each triangle's place in pasm's list, ties by index; null: the index alone. Pos is its rank, At the inverse)
+			int[] At = Enumerable.Range( 0, Count ).ToArray();
+			if( Order != null ) At = At.OrderBy( t => Order[t] ).ThenBy( t => t ).ToArray();
+			int[] Pos = new int[Count];
+			for( int r = 0; r < Count; r++ ) Pos[At[r]] = r;
+			Slot = Enumerable.Repeat( -1, Count * 3 ).ToArray();
+			int[] nM = new int[Count];
+			const double EPS = 0.01;
+			var Cells = new Dictionary<long, List<int>>();
+			Func<double, long> Q = f => (long)Math.Floor( f / EPS );
+			Func<long, long, long, long> Key = ( x, y, z ) => ((x & 0x1fffff) << 42) | ((y & 0x1fffff) << 21) | (z & 0x1fffff);
+			for( int t = 0; t < Count; t++ ) for( int v = 0; v < 3; v++ ) {
+				long k = Key( Q( T[t * 9 + v * 3] ), Q( T[t * 9 + v * 3 + 1] ), Q( T[t * 9 + v * 3 + 2] ) );
+				List<int> L; if( !Cells.TryGetValue( k, out L ) ) Cells[k] = L = new List<int>();
+				if( L.Count == 0 || L[L.Count - 1] != t ) L.Add( t );
+			}
+			Func<int, int, int, int, bool> Eq = ( a, va, b, vb ) => Math.Abs( T[a * 9 + va * 3] - T[b * 9 + vb * 3] ) < EPS &&
+				Math.Abs( T[a * 9 + va * 3 + 1] - T[b * 9 + vb * 3 + 1] ) < EPS && Math.Abs( T[a * 9 + va * 3 + 2] - T[b * 9 + vb * 3 + 2] ) < EPS;
+			Func<int, int, int> Edge = ( a, b ) => (a == 0 && b == 1) || (a == 1 && b == 0) ? 0 : (a == 1 && b == 2) || (a == 2 && b == 1) ? 1 : 2;
+			var Cand = new SortedSet<int>();
+			for( int r = 0; r < Count; r++ ) {
+				int i = At[r];
+				Cand.Clear();
+				for( int v = 0; v < 3; v++ ) {
+					long x = Q( T[i * 9 + v * 3] ), y = Q( T[i * 9 + v * 3 + 1] ), z = Q( T[i * 9 + v * 3 + 2] );
+					for( long dx = -1; dx <= 1; dx++ ) for( long dy = -1; dy <= 1; dy++ ) for( long dz = -1; dz <= 1; dz++ ) {
+						List<int> L; if( !Cells.TryGetValue( Key( x + dx, y + dy, z + dz ), out L ) ) continue;
+						foreach( int j in L ) if( Pos[j] > r ) Cand.Add( Pos[j] );
+					}
+				}
+				foreach( int rj in Cand ) {
+					int j = At[rj];
+					if( nM[i] >= 3 ) break;
+					// (EdgeMatch: the first two of i's corners that equal some corner of j)
+					int nNum = 0; int[] mA = new int[2], mB = new int[2];
+					for( int a = 0; a < 3 && nNum < 2; a++ ) for( int b = 0; b < 3; b++ ) { if( Eq( i, a, j, b ) ) { mA[nNum] = a; mB[nNum] = b; nNum++; break; } }
+					if( nNum != 2 ) continue;
+					Slot[i * 3 + Edge( mA[0], mA[1] )] = j; nM[i]++;
+					Slot[j * 3 + Edge( mB[0], mB[1] )] = i; nM[j]++;
+				}
+			}
+		}
+		bool _EdgeNeighbour( int t, double[] o ) {
+			int k;
+			if( SimpleEdges || Slot == null || OrigIdx == null || !OrigIdx.TryGetValue( o, out k ) ) return _SharesEdge( t, o );
+			return Slot[t * 3] == k || Slot[t * 3 + 1] == k || Slot[t * 3 + 2] == k;
 		}
 
 		bool _SharesEdge( int t, double[] o ) {
@@ -230,7 +292,7 @@ namespace Unpasm {
 					int g = Grp[t];
 					if( g == nIgnore || (Off != null && Off.Contains( g )) ) continue;
 					if( !_Hit( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op ) ) continue;
-					if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+					if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 					if( MaskOf[t] >= 0 && !NoMasks && MaskThrough[MaskOf[t]] > 0 ) continue;
 					return g;
 				}
@@ -245,7 +307,7 @@ namespace Unpasm {
 			for( int t = 0; t < Count; t++ ) {
 				if( Off != null && Off.Contains( Grp[t] ) ) continue;
 				if( !_Hit( t, ox, oy, oz, dx, dy, dz, tMin, tMax, op ) ) continue;
-				if( oTri != null && !NoEdgeRule && _SharesEdge( t, oTri ) ) continue;
+				if( oTri != null && !NoEdgeRule && _EdgeNeighbour( t, oTri ) ) continue;
 				L.Add( new[] { Grp[t], NoMasks ? -1 : MaskOf[t] } );
 			}
 			return L;
@@ -279,6 +341,113 @@ namespace Unpasm {
 			double qx = px - T[n + a], qy = py - T[n + a + 1], qz = pz - T[n + a + 2];
 			double cx = ey * qz - ez * qy, cy = ez * qx - ex * qz, cz = ex * qy - ey * qx;
 			return cx * P[p] + cy * P[p + 1] + cz * P[p + 2];
+		}
+	}
+
+	// pasm's triangle order, from the source .wld (lmbake -source with PASMRASTER=1): CLightMapGen::AddVolumeKongMesh feeds
+	// m_TriangleList volume by volume, each volume's Kong mesh by segment, material and triangle, so where triangles share
+	// texels the first in that order owns them (Radiosity.cpp Rasterize: TriNrml and the lights act where *pMask == 0, then
+	// set it), and BuildConnectivityData links edges in the same order. The master's compiled order (materials, clusters,
+	// strips) can differ inside a material: the data file's "#! order" lines set the source's. Each compiled triangle is
+	// found in the source by its corners (0.01 grid; among equal corner sets the same texture, then the nearest vertex
+	// normals, each source triangle used once), else as the source triangle its centre lies in (a piece pasm clipped at a
+	// volume boundary), else it keeps the place after the compiled triangle before it...
+	class LmSourceOrder {
+		readonly List<Vec3[]> _P = new List<Vec3[]>(), _N = new List<Vec3[]>();
+		readonly List<string> _Tex = new List<string>();
+		readonly List<double[]> _Plane = new List<double[]>();
+		readonly Dictionary<string, List<int>> _ByKey = new Dictionary<string, List<int>>();
+		readonly Dictionary<string, List<int>> _Grid = new Dictionary<string, List<int>>();
+		HashSet<int> _Used = new HashSet<int>();
+		const double CELL = 10;
+		public int Matched, Contained, Missed;
+		public int Count { get { return _P.Count; } }
+
+		public static string TexKey( string s ) {
+			if( string.IsNullOrEmpty( s ) ) return "";
+			s = s.ToLowerInvariant();
+			int n = s.LastIndexOf( '.' );
+			return n > 0 ? s.Substring( 0, n ) : s;
+		}
+		static string _Key( Vec3[] p ) {
+			return string.Join( "|", p.Select( q => string.Format( CultureInfo.InvariantCulture, "{0},{1},{2}", Math.Round( q.X * 100 ), Math.Round( q.Y * 100 ), Math.Round( q.Z * 100 ) ) ).OrderBy( x => x, StringComparer.Ordinal ) );
+		}
+
+		public LmSourceOrder( ApeFile f ) {
+			foreach( ApeSegment sg in f.Segments ) foreach( ApeMaterial m in sg.Materials ) {
+				string sTex = TexKey( m.Layers.Count > 0 ? m.Layers[0].Texnames[ApeLayer.TEXTURE_DIFFUSE] : null );
+				for( long i = m.FirstIndex; i + 2 < (long)m.FirstIndex + m.NumIndices; i += 3 ) {
+					Vec3[] P = new Vec3[3], N = new Vec3[3];
+					for( int c = 0; c < 3; c++ ) { ApeVert v = sg.Verts[(int)sg.Indices[(int)(i + c)]]; P[c] = v.Pos; N[c] = v.Norm; }
+					int k = _P.Count;
+					_P.Add( P ); _N.Add( N ); _Tex.Add( sTex );
+					double e1x = P[1].X - P[0].X, e1y = P[1].Y - P[0].Y, e1z = P[1].Z - P[0].Z, e2x = P[2].X - P[0].X, e2y = P[2].Y - P[0].Y, e2z = P[2].Z - P[0].Z;
+					double nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x, l = Math.Sqrt( nx * nx + ny * ny + nz * nz );
+					_Plane.Add( l > 1e-12 ? new[] { nx / l, ny / l, nz / l } : null );
+					string sKey = _Key( P );
+					List<int> L; if( !_ByKey.TryGetValue( sKey, out L ) ) _ByKey[sKey] = L = new List<int>();
+					L.Add( k );
+					if( _Plane[k] == null ) continue;
+					int x0 = (int)Math.Floor( P.Min( p => p.X ) / CELL ), x1 = (int)Math.Floor( P.Max( p => p.X ) / CELL );
+					int y0 = (int)Math.Floor( P.Min( p => p.Y ) / CELL ), y1 = (int)Math.Floor( P.Max( p => p.Y ) / CELL );
+					int z0 = (int)Math.Floor( P.Min( p => p.Z ) / CELL ), z1 = (int)Math.Floor( P.Max( p => p.Z ) / CELL );
+					for( int gx = x0; gx <= x1; gx++ ) for( int gy = y0; gy <= y1; gy++ ) for( int gz = z0; gz <= z1; gz++ ) {
+						string sCell = gx + "," + gy + "," + gz;
+						if( !_Grid.TryGetValue( sCell, out L ) ) _Grid[sCell] = L = new List<int>();
+						L.Add( k );
+					}
+				}
+			}
+		}
+
+		// (a new pass: every source triangle unused again)
+		public void Reset() { _Used = new HashSet<int>(); Matched = Contained = Missed = 0; }
+
+		bool _Inside( int k, double cx, double cy, double cz ) {
+			Vec3[] P = _P[k]; double[] n = _Plane[k];
+			if( n == null || Math.Abs( n[0] * (cx - P[0].X) + n[1] * (cy - P[0].Y) + n[2] * (cz - P[0].Z) ) > 0.02 ) return false;
+			for( int j = 0; j < 3; j++ ) {
+				Vec3 a = P[j], b = P[(j + 1) % 3];
+				double ex = b.X - a.X, ey = b.Y - a.Y, ez = b.Z - a.Z, wx = cx - a.X, wy = cy - a.Y, wz = cz - a.Z;
+				double fLen = Math.Sqrt( ex * ex + ey * ey + ez * ez ) + 1e-12;
+				if( ((ey * wz - ez * wy) * n[0] + (ez * wx - ex * wz) * n[1] + (ex * wy - ey * wx) * n[2]) / fLen < -0.01 ) return false;
+			}
+			return true;
+		}
+
+		// The source index of a compiled triangle (corners, their normals or null, its texture), -1 if none...
+		public int Find( Vec3[] p, Vec3[] n, string sTex ) {
+			sTex = TexKey( sTex );
+			List<int> L;
+			if( _ByKey.TryGetValue( _Key( p ), out L ) ) {
+				int nBest = -1; double fBest = double.MaxValue;
+				foreach( int k in L ) {
+					double f = (_Used.Contains( k ) ? 1000 : 0) + (_Tex[k] == sTex ? 0 : 100);
+					if( n != null ) {
+						for( int c = 0; c < 3; c++ ) {
+							// (the source corner at this corner's place)
+							int j = 0; double fD = double.MaxValue;
+							for( int q = 0; q < 3; q++ ) { double d = Math.Abs( _P[k][q].X - p[c].X ) + Math.Abs( _P[k][q].Y - p[c].Y ) + Math.Abs( _P[k][q].Z - p[c].Z ); if( d < fD ) { fD = d; j = q; } }
+							f += Math.Abs( _N[k][j].X - n[c].X ) + Math.Abs( _N[k][j].Y - n[c].Y ) + Math.Abs( _N[k][j].Z - n[c].Z );
+						}
+					}
+					if( f < fBest ) { fBest = f; nBest = k; }
+				}
+				if( nBest >= 0 ) { _Used.Add( nBest ); Matched++; return nBest; }
+			}
+			double cx = (p[0].X + p[1].X + p[2].X) / 3.0, cy = (p[0].Y + p[1].Y + p[2].Y) / 3.0, cz = (p[0].Z + p[1].Z + p[2].Z) / 3.0;
+			string sCell = (int)Math.Floor( cx / CELL ) + "," + (int)Math.Floor( cy / CELL ) + "," + (int)Math.Floor( cz / CELL );
+			if( _Grid.TryGetValue( sCell, out L ) ) {
+				int nAny = -1;
+				foreach( int k in L ) {
+					if( !_Inside( k, cx, cy, cz ) ) continue;
+					if( _Tex[k] == sTex ) { Contained++; return k; }
+					if( nAny < 0 ) nAny = k;
+				}
+				if( nAny >= 0 ) { Contained++; return nAny; }
+			}
+			Missed++;
+			return -1;
 		}
 	}
 
@@ -384,6 +553,7 @@ namespace Unpasm {
 		public List<double[]> TriUV = new List<double[]>();
 		public List<string> TriKeys = new List<string>();
 		public List<int[]> TriOrder = new List<int[]>();
+		public Dictionary<int, int> TriRank = new Dictionary<int, int>();	// (a TriData index -> its source index, with the source's order)
 		static readonly CultureInfo IC = CultureInfo.InvariantCulture;
 
 		static readonly float[,] _aIco1 = {
@@ -553,6 +723,12 @@ namespace Unpasm {
 		static string _sLocal;
 		static bool _bLocalDone;
 		public static bool PasmRaster = Environment.GetEnvironmentVariable( "PASMRASTER" ) == "1";
+		// (lmbake -source <wld> with PASMRASTER=1: the source, whose triangle order decides who owns a shared texel and which
+		// edge links survive, as in pasm (LmSourceOrder); null: the master's compiled order. SourceOrderStats: how its
+		// triangles were found, for the log)
+		public static ApeFile OrderSource;
+		public static bool MasterEdges;		// (test: edge links in the master's order even with OrderSource)
+		public string SourceOrderStats;
 		public static string LocalFolder {
 			get {
 				if( !_bLocalDone ) {
@@ -612,6 +788,7 @@ namespace Unpasm {
 			List<double> MaskRGB = new List<double>();
 			List<bool> MaskLocal = new List<bool>();
 			Dictionary<string, int> MaskIdx = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+			LmSourceOrder Ord = PasmRaster && OrderSource != null ? new LmSourceOrder( OrderSource ) : null;
 			Func<XbMaterial, int> MaskOf = Mtl => {
 				if( Mtl.ZMask == null || string.IsNullOrEmpty( Mtl.ZMask.Name ) ) return -1;
 				int k;
@@ -621,6 +798,19 @@ namespace Unpasm {
 				MstEntry e = Master.Find( Mtl.ZMask.Name + ".tga" );
 				XbTex M = null;
 				try { M = e == null ? null : XbTex.Decode( Master.Read( e ) ); } catch { M = null; }
+				// (a master without the texture, as pasm's own bake masters (the world and its lightmaps only): pasm reads the
+				// mask from its local TGA alone (LightMapTex.cpp LoadFile), so that file decides; without this every mask
+				// material blocked as solid: we02's tecf_glas01 over the tunnel's floor channels, corner alpha 142, lets 44% through)
+				if( M == null && LocalFolder != null && !LmBvh.MaskBottomLeft ) {
+					string sOnly = PasmMaskFile( LocalFolder, Mtl.ZMask.Name );
+					if( sOnly != null ) {
+						try {
+							int nLW, nLH;
+							uint[] anOnly = Tga.Read( sOnly, out nLW, out nLH );
+							if( anOnly.Length > 0 ) M = new XbTex { Name = Mtl.ZMask.Name, Format = XbTex.Fmt.A8R8G8B8, Width = nLW, Height = nLH, ARGB = anOnly };
+						} catch( Exception ) { }
+					}
+				}
 				if( M != null && M.Width > 0 && M.Height > 0 ) {
 					uint c = M.ARGB[LmBvh.MaskBottomLeft ? (M.Height - 1) * M.Width : 0];
 					// (the texel of the local TGA pasm will read, when there is a local folder and it finds the file there:
@@ -661,6 +851,10 @@ namespace Unpasm {
 					S.GroupWorld.Add( Tuple.Create( nVol, m ) );
 				}
 				AddMeshTris( Mesh, null, Tris, Groups, m => nFirst + m, TriMasks, TriMaskUVs, MaskOf, true );
+				// (with the source's order: this volume's lightmapped triangles, each with its source index, rasterized in
+				// that order; one the source doesn't have keeps the index of the one before it)
+				var Pend = new List<Tuple<int, int, XbTex, int, XbMesh.Vertex[], int>>();
+				int nLastRank = -1;
 				foreach( XbMaterial Mtl in Mesh.Materials ) {
 					if( Mtl.LightMaps.Count == 0 || Mtl.LightMaps[0].Tex == null ) continue;
 					string sTex = Mtl.LightMaps[0].Tex.Name;
@@ -678,9 +872,17 @@ namespace Unpasm {
 						int nSet = Math.Max( 0, Math.Min( VB.LMTCCount - 1, (int)Mtl.LightMaps[0].STIndex - VB.TCCount ) );
 						foreach( int[] t in Mesh.Triangles( Cl ) ) {
 							XbMesh.Vertex[] v = t.Select( i => Mesh.GetVertex( Cl.VB, i ) ).ToArray();
-							_AddTexels( S, T, nTex, v, nSet, Done );
+							if( Ord == null ) { _AddTexels( S, T, nTex, v, nSet, Done ); continue; }
+							int nRank = Ord.Find( v.Select( q => q.Pos ).ToArray(), v.Select( q => q.Norm ).ToArray(), Mtl.Layers[0] != null ? Mtl.Layers[0].Name : null );
+							if( nRank < 0 ) nRank = nLastRank; else nLastRank = nRank;
+							Pend.Add( Tuple.Create( nRank, Pend.Count, T, nTex, v, nSet ) );
 						}
 					}
+				}
+				foreach( var q in Pend.OrderBy( x => x.Item1 ).ThenBy( x => x.Item2 ) ) {
+					int nHad = S.TriData.Count;
+					_AddTexels( S, q.Item3, q.Item4, q.Item5, q.Item6, Done );
+					if( S.TriData.Count > nHad ) S.TriRank[nHad] = q.Item1;
 				}
 				if( VertSamples > 0 ) _AddVertices( S, Mesh, nVol );
 			}
@@ -705,6 +907,35 @@ namespace Unpasm {
 			S.Bvh.MaskRGB = MaskRGB;
 			S.Bvh.MaskLocal = MaskLocal;
 			S.Casters = S.Bvh.Count;
+			if( Ord != null ) S.SourceOrderStats = string.Format( "texels in the source's triangle order: {0} of the lightmapped triangles found by corners, {1} inside a source triangle, {2} not found", Ord.Matched, Ord.Contained, Ord.Missed );
+			if( !LmBvh.SimpleEdges ) {
+				// (with the source's order: the casters in pasm's list order, volumes by source index, then the objects)
+				long[] EdgeOrder = null;
+				if( Ord != null && !MasterEdges ) {
+					Ord.Reset();
+					EdgeOrder = new long[S.Bvh.Count];
+					int nVolWas = -1, nLast = 0;
+					for( int t = 0; t < S.Bvh.Count; t++ ) {
+						var gw = S.GroupWorld[S.Bvh.Grp[t]];
+						if( gw.Item1 < 0 ) { EdgeOrder[t] = long.MaxValue; continue; }
+						if( gw.Item1 != nVolWas ) { nVolWas = gw.Item1; nLast = 0; }
+						XbTexRef L0 = w.Meshes[gw.Item1].Materials[gw.Item2].Layers[0];
+						Vec3[] p = { new Vec3( S.Bvh.T[t * 9], S.Bvh.T[t * 9 + 1], S.Bvh.T[t * 9 + 2] ), new Vec3( S.Bvh.T[t * 9 + 3], S.Bvh.T[t * 9 + 4], S.Bvh.T[t * 9 + 5] ),
+							new Vec3( S.Bvh.T[t * 9 + 6], S.Bvh.T[t * 9 + 7], S.Bvh.T[t * 9 + 8] ) };
+						int nRank = Ord.Find( p, null, L0 != null ? L0.Name : null );
+						if( nRank >= 0 ) nLast = nRank;
+						EdgeOrder[t] = ((long)gw.Item1 << 32) | (uint)nLast;
+					}
+					S.SourceOrderStats += string.Format( "; edge links: {0} casters by corners, {1} inside, {2} not found", Ord.Matched, Ord.Contained, Ord.Missed );
+				}
+				S.Bvh.PasmEdges( EdgeOrder );
+				// (each lightmapped triangle's index among the casters, by its corners)
+				Func<IEnumerable<double>, string> K = c => { var a = c.ToArray(); return string.Join( "|", Enumerable.Range( 0, 3 ).Select( v => string.Format( System.Globalization.CultureInfo.InvariantCulture, "{0:F3},{1:F3},{2:F3}", a[v * 3], a[v * 3 + 1], a[v * 3 + 2] ) ).OrderBy( x => x, StringComparer.Ordinal ) ); };
+				var ByKey = new Dictionary<string, int>();
+				for( int t = 0; t < S.Bvh.Count; t++ ) { string k = K( Enumerable.Range( 0, 9 ).Select( q => (double)S.Bvh.T[t * 9 + q] ) ); if( !ByKey.ContainsKey( k ) ) ByKey[k] = t; }
+				S.Bvh.OrigIdx = new Dictionary<double[], int>();	// (an array is its own key: by reference...)
+				foreach( double[] d in S.TriData ) { int t; if( ByKey.TryGetValue( K( d.Take( 9 ).Select( q => (double)(float)q ) ), out t ) ) S.Bvh.OrigIdx[d] = t; }
+			}
 			if( nMaxSamples > 0 && S.Samples.Count > nMaxSamples ) {
 				Random Rnd = new Random( 1 );
 				S.Samples = S.Samples.OrderBy( x => Rnd.Next() ).Take( nMaxSamples ).ToList();

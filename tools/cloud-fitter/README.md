@@ -27,3 +27,13 @@ Lessons: take only the top 25-40 changes by gain (all of them scored worse each 
 ## Driving pasm under Wine (pasm-wine/)
 xdotool scripts for a 1280x1000 Wine desktop on display :5; the click positions are for that layout.
 - `runround4.sh <round> <variants...>` (env `W`, `WD`): for each built variant, `prep3.sh` clears the world's old lightmaps, VIS and master, copies the `.wld`/`.aid` in, rescans (`waitscan.sh`) and selects the world (`select3.sh`, checked by `selcheck.py`); then compiles and `finish2.sh` saves the master, pasm's uncompressed TGAs, the `.lmv` and the score.
+
+## Local lamp refit with the simulator (tune/lampfit-we02/)
+we02's west tunnel doorway: a cluster of tiny fitted lamps sat on the arch's fixture faces and gave hot spots of both signs. The fit (pasm bake + simulated change on our own layout, PASMRASTER=1, `-samples 1000000`) softened 14 lamps: 3.901 -> 3.785 by triangle, all texels 3.182 -> 3.162, vertex-lit 2.2465 -> 2.0276, placed objects unchanged (data c50b0fe). Graded on all four measures; vertex samples checked in the fit so vertex-lit surfaces don't get worse.
+
+## Whole-level refit with the fixed simulator (tune/levelfit/)
+One simulator run (PASMRASTER=1, -bounce, -samples 1000000, UNPASM_LOCAL=pasm's Local) holds every lamp plus moved/scaled copies for derivatives; a linear model through pasm's grow and blur (saturated texels get zero derivative, the shot scaled by the shooter's radiance) is solved by bounded least squares on by-triangle, texel and vertex-lit rows, re-linearised each round with half-step moves. Lamps that reach placed objects are frozen; the shooter is held so the shot stays on its texel. we02: 145 lamps, 3.746 -> 3.180 by triangle (forecast 3.234), all texels 3.107 -> 2.723, vertex-lit 2.027 -> 1.505, objects 1.423 -> 1.360 (data 9bf39ad).
+
+Second round (tune/levelfit2/): central differences for lamps near a surface plane, exact per-lamp selection from simulated variants, L1 weights for vertex-lit. we02 3.180 -> 2.880 (forecast 2.900), all texels 2.522, vertex-lit 1.360, objects unchanged (data 4e08fca).
+
+Third round (tune/levelfit3/, kopt.py): per lamp, exactly simulated variants (moves of +-0.5/1/2 steps on one axis, radius x0.8-1.25) each with its best per-channel strength. we02 on its completed layout: 2.717 -> 2.657 (forecast 2.668), all texels 2.367, vertex-lit 1.287, objects unchanged (data 916478d).

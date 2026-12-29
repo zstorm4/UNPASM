@@ -31,3 +31,16 @@ If the last few colours clash however the lamps move, distrust the model first: 
 What made the model exact: the ray distance worked out in double, pasm's own box tree (some rays slip along edges), the raster's edge position kept in double (found by the first cloud fitter on we05). For colours: the vertices have a bounce of their own. The brightest vertex-lit corner (often a lamp's own cover plate) shines once on the corners that see it from behind.
 
 What made we08 exact: the campaign level's own lamps with every number copied (radius 39.9999924 isn't 40), then hand-placed lamps solved from shadow edges.
+
+## Campaign worlds and guessed meshes
+
+Found on Comm 1 and Comm 2, checked against real bakes:
+- Placed objects must come from pasm's own `.ape` files (`UNPASM_LOCAL`), every level of detail and undrawn material included, two-sided triangles twice. Some have lightmap pages of their own (`lmobjpages`), and the one bounce may start there.
+- Pages are finished (grow, blur) at their real size, not at 1024.
+- A ray's place in the box tree is worked out in double. Rays straight up were wrong before.
+- `vel` (`vel.h`) gives the baked colours: each triangle corner in pasm's order is a point, and a corner close to an earlier point takes that point's light. Comm 1: none of 16,107 vertex colours off.
+
+A mesh the master lacks (a pickup) still decides bytes far away from it: pasm cuts its ray tree at the mean of all triangles, and rays that run exactly along an edge slip past or not by where the cuts fall. To find how many triangles such a mesh had:
+- `fragile` lists the rays that hang on the tree, `verdict` asks retail's bytes which of them are lit.
+- `ngrid` tries triangle counts for two meshes at once (`WANT=<verdict's file>`). Several worlds together leave a narrow range.
+- `putmesh.py` puts another shape in a scene, `chk` counts the decided rays it gets wrong.

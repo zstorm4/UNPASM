@@ -14,7 +14,7 @@ struct Model {
 	}
 	// Each light's energies are kept on disk under a hash of the scene's name and what the light's energy depends on...
 	string path;
-	static string Mark( const char *f ) { FILE *F = fopen( f, "rb" ); uint64_t h = 1469598103934665603ull, w; while( F && fread( &w, 8, 1, F ) == 1 ) h = (h ^ w) * 1099511628211ull; if( F ) fclose( F ); for( const char *v : { "DOT", "INV", "INS", "PNT", "ORG", "LEN", "VEC", "POS", "MAG", "UUU" } ) { const char *q = getenv( v ); h = (h ^ (uint64_t)(q ? atoi( q ) + 7 : 3)) * 1099511628211ull; } return std::to_string( h ^ 16 ); }		// a scene's contents, so two worlds never share a cached result
+	static string Mark( const char *f ) { FILE *F = fopen( f, "rb" ); uint64_t h = 1469598103934665603ull, w; while( F && fread( &w, 8, 1, F ) == 1 ) h = (h ^ w) * 1099511628211ull; if( F ) fclose( F ); F = fopen( (string( f ) + ".obj").c_str(), "rb" ); while( F && fread( &w, 8, 1, F ) == 1 ) h = (h ^ w) * 1099511628211ull; if( F ) fclose( F ); for( const char *v : { "DOT", "INV", "INS", "PNT", "ORG", "LEN", "VEC", "POS", "MAG", "UUU" } ) { const char *q = getenv( v ); h = (h ^ (uint64_t)(q ? atoi( q ) + 7 : 3)) * 1099511628211ull; } return std::to_string( h ^ 16 ); }		// a scene's contents, so two worlds never share a cached result
 	static string Hash( const char *scene, const void *p, size_t n ) { uint64_t h = 1469598103934665603ull; for( const char *c = scene; *c; c++ ) h = (h ^ (uint8_t)*c) * 1099511628211ull; for( size_t k = 0; k < n; k++ ) h = (h ^ ((const uint8_t *)p)[k]) * 1099511628211ull; char b[64]; snprintf( b, sizeof b, "/tmp/lc/%016llx", (unsigned long long)h ); return b; }
 	static string Key( const char *scene, const Light &l ) { char b[400]; int n = snprintf( b, sizeof b, "%d %a %a %a %a %a %a %a %a %a %a", l.type, l.pos.x, l.pos.y, l.pos.z, l.dir.x, l.dir.y, l.dir.z, l.radius, l.intens, l.inner, l.outer ); return Hash( scene, b, n ); }
 	static bool Get( const string &f, Sparse &s ) { FILE *G = fopen( f.c_str(), "rb" ); if( !G ) return false; int n = 0; bool ok = fread( &n, 4, 1, G ) == 1; s.i.resize( n ); s.e.resize( n ); ok = ok && (int)fread( s.i.data(), 4, n, G ) == n && (int)fread( s.e.data(), 4, n, G ) == n; fclose( G ); if( !ok ) { s.i.clear(); s.e.clear(); } return ok; }
@@ -25,7 +25,7 @@ struct Model {
 		E.resize( L.size() ); ParFor( L.size(), 1, [&]( int k ) { if( L[k].type == 3 ) return; string f = Key( scene, L[k] ); if( Get( f, E[k] ) ) return; for( int i = 0; i < nT; i++ ) { f32 e = Direct( S, L[k], S.X[i] ); if( e > 0 ) { E[k].i.push_back( i ); E[k].e.push_back( e ); } } Put( f, E[k] ); } );
 		F.assign( (size_t)nT * 26, 0 ); string sf = Hash( scene, "sky", 3 ); FILE *G = fopen( sf.c_str(), "rb" ); bool ok = G && fread( F.data(), 4, F.size(), G ) == F.size(); if( G ) fclose( G ); if( !ok ) { ParFor( nT, 1024, [&]( int i ) { SkyF( S, S.X[i], &F[(size_t)i * 26] ); } ); string t = sf + std::to_string( getpid() ); G = fopen( t.c_str(), "wb" ); fwrite( F.data(), 4, F.size(), G ); fclose( G ); rename( t.c_str(), sf.c_str() ); }
 		path = scene;
-		for( int p = 0; p < S.nPages; p++ ) if( S.pw[p] ) { auto r = RawBlocks( retdir, p ); ret.insert( ret.end(), r.begin(), r.end() ); int wh[2]; RawSize( retdir, p, wh ); real.push_back( { wh[0], wh[1] } ); } else real.push_back( { 0, 0 } );
+		for( int p = 0; p < S.nPages; p++ ) if( S.pw[p] ) { auto r = RawBlocks( retdir, p ); r.resize( (size_t)S.ph[p] * 1024 ); ret.insert( ret.end(), r.begin(), r.end() ); int wh[2]; RawSize( retdir, p, wh ); real.push_back( { wh[0], wh[1] } ); } else real.push_back( { 0, 0 } );
 	}
 	static void Add( Rgb &o, f32 e, const V3 &c ) { o.r = (f32)((f64)o.r + (f64)e * c.x); o.g = (f32)((f64)o.g + (f64)e * c.y); o.b = (f32)((f64)o.b + (f64)e * c.z); }
 	// The texels' light before output, bounce included...
@@ -41,7 +41,7 @@ struct Model {
 	}
 	void Pages( const vector<Rgb> &I, vector<uint8_t> &P ) {
 		P.assign( (size_t)S.poff[S.nPages] * 4, 0 ); ParFor( nT, 8192, [&]( int i ) { const Texel &x = S.X[i]; Bytes( I[i], &P[(size_t)(S.poff[x.page] + x.y * S.pw[x.page] + x.x) * 4] ); } );
-		ParFor( S.nPages, 1, [&]( int p ) { if( !S.pw[p] ) return; int n = S.pw[p] * S.ph[p]; vector<uint8_t> q( P.begin() + (size_t)S.poff[p] * 4, P.begin() + (size_t)(S.poff[p] + n) * 4 ); Finish( q, S.pw[p], S.ph[p], amb ); std::copy( q.begin(), q.end(), P.begin() + (size_t)S.poff[p] * 4 ); } );
+		ParFor( S.nPages, 1, [&]( int p ) { if( !S.pw[p] ) return; int w = real[p].first, h = std::min( real[p].second, S.ph[p] ); vector<uint8_t> q( (size_t)w * h * 4 ); for( int y = 0; y < h; y++ ) memcpy( &q[(size_t)y * w * 4], &P[((size_t)S.poff[p] + y * 1024) * 4], w * 4 ); Finish( q, w, h, amb ); for( int y = 0; y < h; y++ ) memcpy( &P[((size_t)S.poff[p] + y * 1024) * 4], &q[(size_t)y * w * 4], w * 4 ); } );
 	}
 	// pasm's compressor on some blocks (numbered over all pages, 1024 wide): 8 colour bytes each...
 	void Encode( const vector<uint8_t> &P, const vector<int> &blk, vector<uint8_t> &out ) {

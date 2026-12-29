@@ -43,7 +43,7 @@ namespace Unpasm {
 		}
 
 		// One kind made ready for another to work on (walksums): its items, the lists and charts that ask for their order, the links...
-		public class Ctx { public Func<List<int>, string> Say; public Func<List<int>, int> Cost; public Dictionary<int, HashSet<int>> After; public Tied Tie; public int Kind; public int[] Slots; public List<int> Cur; public Action<List<int>, int[], int[]> Bounds; public Func<List<int>, int[], bool> Right; public string Off; public bool Turned; }
+		public class Ctx { public Func<List<int>, string> Say; public Func<List<int>, int> Cost; public Dictionary<int, HashSet<int>> After; public Tied Tie; public int Kind; public int[] Slots; public List<int> Cur; public Action<List<int>, int[], int[]> Bounds; public Func<List<int>, int[], bool> Right; public string Off; public bool Turned; public Dictionary<Tuple<int, int>, string> Why; }
 		// A kind made of copies of the same objects (x\cls: py\cls.py): one order a class, every copy in it, the copies one after the other...
 		public class Tied {
 			public class Cls { public int[][] Copy; public bool[,] Lk; public List<int> Pi; public int N; }
@@ -67,8 +67,8 @@ namespace Unpasm {
 				T.Block = T.Block.OrderBy( b => T.C[b[0]].Copy[b[1]].Average( z => (double)Pos( z ) ) ).ToList(); return T;
 			}
 		}
-		class Kept { public XbWorld W; public ApeFile F, P; public Dictionary<ApeMaterial, List<int[]>> Whence; }
-		static Kept s_Kept; static Action<Ctx> Hook;
+		public class Kept { public XbWorld W; public ApeFile F, P; public Dictionary<ApeMaterial, List<int[]>> Whence; }
+		static Dictionary<Tuple<int, int>, string> LastWhy; public static Kept s_Kept; static Action<Ctx> Hook;
 		public static int Run( string[] asArgs ) {
 			Func<string, string> Opt = s => { int i = Array.IndexOf( asArgs, s ); return i > 0 ? asArgs[i + 1] : null; };
 			bool bAll = asArgs.Contains( "-all" ); int nRuns = int.Parse( Opt( "-runs" ) ?? "0" ), nSeed = int.Parse( Opt( "-seed" ) ?? "1" ); string sWorld = asArgs[5].ToLowerInvariant(); int nKind = int.Parse( asArgs[6] ); Directory.CreateDirectory( asArgs[4] );
@@ -162,7 +162,7 @@ namespace Unpasm {
 				// later one, and a collision packet has its faces in their order.  The order now, moved no more than those ask)
 				Dictionary<int, HashSet<int>> After = null, Before = null; int nWas = nCur;
 				if( asArgs.Contains( "-links" ) ) {
-					After = Slots.ToDictionary( x => x, x => new HashSet<int>() ); int nHard = 0; var Why = new Dictionary<Tuple<int, int>, string>(); Action<int, int, string> Link = ( a, b, sWhy ) => { if( a != b && After[a].Add( b ) ) { nHard++; Why[Tuple.Create( a, b )] = sWhy; } };
+					After = Slots.ToDictionary( x => x, x => new HashSet<int>() ); int nHard = 0; var Why = LastWhy = new Dictionary<Tuple<int, int>, string>(); Action<int, int, string> Link = ( a, b, sWhy ) => { if( a != b && After[a].Add( b ) ) { nHard++; Why[Tuple.Create( a, b )] = sWhy; } };
 					foreach( int[] z in TwoLinks ) Link( z[0], z[1], "two" );
 					if( !asArgs.Contains( "-exsum" ) ) foreach( One o in Lists.Where( z => z.Ch != null ) ) foreach( int[] z in o.Ch.Links ) Link( z[0], z[1], o.Name );
 					foreach( One o in Real ) {
@@ -343,7 +343,12 @@ namespace Unpasm {
 		// lmtools walksums <mst> <folder of a whole .wld> <out folder> <world> <seconds> [-seed n]: every compiled material's average and every volume's own, each a sum of corners in
 		// single floats in the source's order: orders are changed, one item or a few at a time, as the lists, the charts and the links allow, until the sums come out to the bit...
 		class Sum { public List<int> Ls; public int Vol, Kind; public Vec3 Want; public string Name; public List<int> Ks = new List<int>(); public double Cost; public int[] Off; }
-		static int _Steps( float a, float b ) { int x = BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ), y = BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 ); return (x < 0) != (y < 0) ? 1 << 24 : Math.Min( 1 << 24, Math.Abs( x - y ) ); }
+		public static int _Steps( float a, float b ) { int x = BitConverter.ToInt32( BitConverter.GetBytes( a ), 0 ), y = BitConverter.ToInt32( BitConverter.GetBytes( b ), 0 ); return (x < 0) != (y < 0) ? 1 << 24 : Math.Min( 1 << 24, Math.Abs( x - y ) ); }
+		// (every kind asked for, ready to work on: SeamOrder2)
+		public static Dictionary<int, Ctx> Contexts( string sMst, string sFolder, string sOut, string sWorld, IEnumerable<int> Kinds ) {
+			var C = new Dictionary<int, Ctx>(); TextWriter Was = Console.Out; foreach( int k in Kinds ) { Ctx Got = null; Hook = c => Got = c; Console.SetOut( TextWriter.Null ); try { Run( new[] { "walkjoin", sMst, sFolder, "data", sOut, sWorld, k.ToString(), "-all", "-links", "-charts" } ); } catch( Exception x ) { Console.SetOut( Was ); Console.WriteLine( "kind {0}: {1}", k, x.Message ); } Console.SetOut( Was ); if( Got != null ) { C[k] = Got; Got.Why = LastWhy; if( Got.Off.Length > 0 || Got.Turned ) Console.WriteLine( "kind {0} is not right yet: {1}{2}", k, Got.Off, Got.Turned ? " corners" : "" ); } }
+			return C;
+		}
 		public static int Sums( string[] asArgs ) {
 			string sWorld = asArgs[4].ToLowerInvariant(); int nSecs = int.Parse( asArgs[5] ), nSd = Array.IndexOf( asArgs, "-seed" ); var Rnd = new Random( nSd > 0 ? int.Parse( asArgs[nSd + 1] ) : 1 ); var C = new Dictionary<int, Ctx>(); Hook = c => { C[c.Kind] = c; if( c.Off.Length > 0 || c.Turned ) Console.WriteLine( "  kind {0} is not right yet: {1}{2}", c.Kind, c.Off, c.Turned ? " corners" : "" ); };
 			TextWriter Was = Console.Out; ApeFile f0 = ApeFile.Read( File.ReadAllBytes( Path.Combine( asArgs[2], sWorld + ".wld" ) ) ); int nK = f0.Segments.Sum( q => q.Materials.Count );

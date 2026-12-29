@@ -19,6 +19,7 @@ Working code that was in no commit: experiments, fitters, checks and earlier sta
 | `w1`, `w3`, `w4`, `w5`, `a3w` | the world byte-match agents' scripts and earlier sources |
 | `a1`, `a2c`, `a3`, `a4`, `a8`, `a8m_srcp`, `a8w_final`, `t14` | the mesh agents' |
 | `root` | the mesh work's shared scripts and earlier sources |
+| `seamorder2` | the scripts around `lmtools seamorder2`: an order of a world's triangles that settles shared texels (its README has the limits) |
 | `dbgrun`, `scratch` | small Windows and arithmetic tests |
 
 **Left out:** pasm's own source (the simulators need `Hemisphere.h` from it) and NVIDIA's `nvDXTlib.lib`; masters, compiled files, art and tables

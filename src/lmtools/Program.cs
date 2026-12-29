@@ -148,6 +148,7 @@ namespace Unpasm {
 				case "packseq":	return PackSeq.Run( asArgs );
 				case "walksums":	return WalkJoin.Sums( asArgs );
 				case "kindcharts":	return JointOrder.KindCharts( asArgs );
+				case "seamorder2":	return SeamOrder2.Run( asArgs );
 				case "walkjoin":	return WalkJoin.Run( asArgs );
 				case "walkjoinb":	return WalkJoinB.Run( asArgs );
 				case "walkjoinc":	return WalkJoinC.Run( asArgs );

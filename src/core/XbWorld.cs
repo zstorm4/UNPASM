@@ -135,6 +135,7 @@ namespace Unpasm {
 	class XbWorld {
 		public const int SHAPE_POINT = 0, SHAPE_LINE = 1, SHAPE_SPLINE = 2, SHAPE_BOX = 3, SHAPE_SPHERE = 4, SHAPE_CYLINDER = 5, SHAPE_MESH = 6;
 
+		public string Name;		// (its entry's in the master; null when read from bytes)
 		public List<XbMesh> Meshes = new List<XbMesh>();
 		public List<XbVisPortal> Portals = new List<XbVisPortal>();
 		public List<XbVisVolume> Volumes = new List<XbVisVolume>();
@@ -162,6 +163,7 @@ namespace Unpasm {
 		public static XbWorld Read( Mst Master, MstEntry Entry ) {
 			XbWorld w = Read( Master.Read( Entry ), Master.ApeVersion );
 			foreach( XbMesh m in w.Meshes ) m.GameCube = Master.IsGameCube;
+			w.Name = Entry.Base;
 			return w;
 		}
 

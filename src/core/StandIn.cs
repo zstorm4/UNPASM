@@ -48,6 +48,15 @@
 //
 // Written though no placement holds baked colours: retail's bake had the mesh as a blocker only (the numbers in its worlds'
 // lightmap names count it).
+//
+//   <placed mesh>,<mesh> [<mesh>@<bone>]...,-data		(in standinrecipes.csv, which an unpasm before 12/29 does not read)
+//
+// The placed mesh's own segments, materials and triangles, in its own order, from Meshes\standin_<placed mesh>.txt
+// (StandInData.cs): a recipe over what the master holds, the drawn meshes' vertices and the world's own corners.
+//
+// A placed mesh the master does have, in a later version than retail's bake (Reactor 1's gormpmain1: its placements hold 947
+// baked colours, the master's mesh makes 921): the row's mesh goes beside the output, never into it (WriteBakeOnly), since the
+// master's own is the one to ship.
 //////////////////////////////////////////////////////////////////////////////////////
 // Modification History:
 //
@@ -56,6 +65,7 @@
 // 11/19/26 Claude      Created.
 // 12/23/26 Claude      -cut: a stand-in shaped by the world's cut at its placements (StandInCut).
 // 12/24/26 Claude      -nohull, -colours, -box.
+// 12/29/26 Claude      -data (StandInData.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -77,10 +87,11 @@ namespace Unpasm {
 		public int[] ColoursOff = { 0, 0 };	// (-colours:n[:m]: pasm was seen to make n (m) more in the buffer than counted here)
 		public double[] Box;	// (half x, half y, half z, centre y: a closed see-through box)
 		public string BoxTexture;
+		public bool Data;		// (its segments and triangles from Meshes\standin_<placed>.txt: StandInData)
 		public double[] Solid;	// (sides, turn in sides, then radius and height from the foot up: a closed opaque turned body)
 
 		public bool Plain {		// (the drawn mesh as it is)
-			get { return Attach.Count == 0 && !NoLights && !Cut && !NoHull && !Colours && Tris == 0 && Box == null && Solid == null; }
+			get { return Attach.Count == 0 && !NoLights && !Cut && !NoHull && !Colours && Tris == 0 && Box == null && Solid == null && !Data; }
 		}
 
 		public IEnumerable<string> Meshes {
@@ -88,7 +99,7 @@ namespace Unpasm {
 		}
 
 		public override string ToString() {
-			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "")
+			return Base + string.Concat( Attach.Select( a => " + " + a.Key + " at " + a.Value ) ) + (NoLights ? ", without its lights" : "") + (Data ? " (in the placed mesh's own triangles)" : "") + (Cut ? " (written in the shape the world is cut to at the placements)" : "")
 				+ (NoHull ? ", without its undrawn triangles" : "") + (Box != null ? " (written as a see-through box, its shadow in retail's lightmaps)" : "") + (Solid != null ? " (written as a closed opaque turned body)" : "") + (Tris > 0 ? ", " + Tris + " triangles added" : "") + (Colours ? ", with as many vertices as retail's baked colours" : "");
 		}
 
@@ -98,6 +109,8 @@ namespace Unpasm {
 			foreach( string sTok in s.Split( new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries ) ) {
 				if( sTok.Equals( "-lights", StringComparison.OrdinalIgnoreCase ) ) {
 					r.NoLights = true;
+				} else if( sTok.Equals( "-data", StringComparison.OrdinalIgnoreCase ) ) {
+					r.Data = true;
 				} else if( sTok.Equals( "-cut", StringComparison.OrdinalIgnoreCase ) ) {
 					r.Cut = true;
 				} else if( sTok.Equals( "-nohull", StringComparison.OrdinalIgnoreCase ) ) {
@@ -137,6 +150,22 @@ namespace Unpasm {
 	}
 
 	static class StandIn {
+		public const string BAKE_ONLY_SUFFIX = "_bake_only";
+
+		// The rows for meshes the master has itself: each written to <output folder>_bake_only, with how pasm takes it...
+		public static void WriteBakeOnly( Mst Master, string sOut, Dictionary<string, StandInRecipe> StandIns, Dictionary<string, SortedSet<string>> PlacedBy, Func<string, ApeFile> Decompiled ) {
+			string sDir = Path.GetFullPath( sOut ).TrimEnd( '\\', '/' ) + BAKE_ONLY_SUFFIX;
+			foreach( StandInRecipe r in StandIns.Values.Where( r => r.Data && PlacedBy.ContainsKey( r.Placed ) && r.Meshes.Concat( new[] { r.Placed } ).All( m => Master.Find( m + ".ape" ) != null ) ) ) {
+				ApeFile Ape = Build( r, Decompiled, () => PlacedBy[r.Placed].Select( s => XbWorld.Read( Master, Master.Find( s + ".wld" ) ) ), s => XbMesh.Read( Master, Master.Find( s + ".ape" ) ) );
+				Ape.DropFlatMaterials();
+				Directory.CreateDirectory( sDir );
+				string sWorlds = string.Join( ", ", PlacedBy[r.Placed] );
+				File.WriteAllBytes( Path.Combine( sDir, r.Placed + ".ape" ), Ape.Write() );
+				File.WriteAllText( Path.Combine( sDir, r.Placed + ".txt" ), string.Format( "{0}.ape here is an older version of the mesh, the one retail's lightmaps and vertex colours of {1} were baked with. The master ships a later one, and that is the one in pasm's local folder.\r\n\r\n1. Compile everything as usual.\r\n2. Keep pasm's local {2}\\{0}.ape somewhere, and put this one in its place.\r\n3. Give {1}'s .wld a new time (save it again), then Rescan and Compile.\r\n4. Put the kept {0}.ape back, with a new time, then Rescan and Compile: only the mesh is compiled.\r\n", r.Placed, sWorlds, OutLayout.Folder( r.Placed + ".ape", "APE" ) ) );
+				Console.WriteLine( "unpasm: {0}.ape as {1} was baked with it written to {2} (not for the local folder: {0}.txt there says how to use it)", r.Placed, sWorlds, sDir );
+			}
+		}
+
 		// The stand-in: the base APE with each attachment merged in (its bones under the attach bone, its vertices moved
 		// into the base's model space), the lights left out when asked...
 		public static ApeFile Build( StandInRecipe r, Func<string, ApeFile> Decompiled, Func<IEnumerable<XbWorld>> Worlds = null, Func<string, XbMesh> Compiled = null ) {
@@ -169,6 +198,9 @@ namespace Unpasm {
 			}
 			if( r.Solid != null ) {
 				_Solid( Ape, r );
+			}
+			if( r.Data ) {
+				StandInData.Apply( Ape, r, Worlds );
 			}
 			if( r.Tris > 0 ) {
 				_AddTris( Ape, r.Placed, r.Tris );

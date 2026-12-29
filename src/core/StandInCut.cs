@@ -107,7 +107,7 @@ namespace Unpasm {
 				r.Placed, nPlaced, Outline.Count, Outline.Max( p => p[0] ) - Outline.Min( p => p[0] ), Outline.Max( p => p[1] ) - Outline.Min( p => p[1] ), dRoom, dThick, r.Base, dClear, Drawn.Count, nDrawn );
 		}
 
-		static List<Vec3[]> _WorldTris( XbWorld w ) {
+		internal static List<Vec3[]> _WorldTris( XbWorld w ) {
 			List<Vec3[]> Tris = new List<Vec3[]>();
 			foreach( XbMesh m in w.Meshes ) {
 				foreach( XbCluster c in m.Materials.SelectMany( t => t.Clusters ) ) {

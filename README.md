@@ -171,6 +171,9 @@ unpasm only writes files. To compile them you need pasm itself (it is not part o
   crashed four minutes into a whole build, and with the folder empty the same build went through (12/02/2026).
   pasm writes its bakes there under the same names. To look at retail's lightmaps, run with `--retail-lightmaps`:
   they are decoded into `<output folder>_retail_lightmaps`, beside the output, never inside it. Do not copy them in.
+- **`<output folder>_bake_only\`** holds a mesh retail's bake had in an older version than the one the master ships
+  (Reactor 1's `gormpmain1`). It is for that world's bake only; the `.txt` beside it gives the steps. Skip it and only
+  that world's lighting near the mesh is a little off.
 - **Use the 2003 `pasm.exe`** if you have the choice. The later `pasm3.exe` lays out some lightmap
   charts wrongly (faces at exactly 45 degrees), and the recovered data was tuned against the 2003 build.
 

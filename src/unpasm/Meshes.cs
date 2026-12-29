@@ -11,6 +11,7 @@
 // 12/01/26 Claude      Created for the shipping build from the development unpasm's Program.cs (meshes).
 // 12/10/26 Claude      The meshes shared out among processes of this exe, one a core (Child, _RunChildren): the same files.
 // 12/22/26 Claude      Each mesh from its saved order in the recovered data's Meshes folder, when it has one (MeshOrders.cs).
+// 12/29/26 Claude      An older version of a mesh the master has, for one world's bake, beside the output (StandIn.WriteBakeOnly).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -197,6 +198,7 @@ namespace Unpasm {
 					return nFailed > 0 ? 2 : 0;
 				}
 
+				StandIn.WriteBakeOnly( Master, sOut, StandIns, PlacedBy, Decompiled );
 				Console.WriteLine( "unpasm: the worlds place {0} distinct meshes ({1} placed but not in the master file).", PlacedBy.Count, PlacedBy.Keys.Count( k => Master.Find( k + ".ape" ) == null ) );
 			}
 			Console.WriteLine( "unpasm: {0} stand-ins for placed meshes the master lacks (standins.csv, mesh= game data)", nStandIns );

@@ -5806,6 +5806,10 @@ namespace Unpasm {
 					return nFailed > 0 ? 2 : 0;
 				}
 
+				if( Wanted.Count == 0 ) {
+					StandIn.WriteBakeOnly( Master, asArgs[2], StandIns, PlacedBy, Decompiled );
+				}
+
 				// Each world's list of the meshes it places, and where each is...
 				int nMissing = 0;
 				foreach( KeyValuePair<string, SortedSet<string>> p in bFlat || OutLayout.Places( ".ape" ) ? new Dictionary<string, SortedSet<string>>() : WorldMeshes ) {

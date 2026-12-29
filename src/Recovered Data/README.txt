@@ -361,6 +361,8 @@ Tables\
                    a copy of its mask texture, written where the lightmapper does not look; the game draws the same.
   lmtexel.csv      "<texture>,<r>,<g>,<b>": the colour written into a mask texture's top-left texel, the one
                    texel pasm's lightmapper reads from a mask (its colour tints the light passing through).
+  standinrecipes.csv  the same, for stand-ins built by a recipe from Meshes\standin_<placed mesh>.txt (its rows take the
+                   place of standins.csv's for the same mesh; an unpasm before 12/29/26 does not read it).
   standins.csv     "<placed mesh>,<mesh the game draws> [...]": meshes a world places that the master lacks,
                    written as the mesh the game draws there, so the bake has them.
   blenderlayout.csv  "<file name>,<folder>", as pasmlayout.csv: the textures' folders in a Blender project's tree

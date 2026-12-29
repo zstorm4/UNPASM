@@ -18,6 +18,7 @@
 // 12/17/26 Claude      Animations: the folder of the animations' saved search results.
 // 12/22/26 Claude      Meshes: the folder of the object meshes' solved orders (lmtools: meshes --orders <folder>).
 // 12/25/26 Claude      lmtexel.csv: an optional alpha column (MaskTexelRow, MaskTexel.cs).
+// 12/29/26 Claude      standinrecipes.csv: the stand-ins built by a recipe (StandInData.cs), apart from standins.csv.
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -158,11 +159,10 @@ namespace Unpasm {
 		// as GRMRRata_00)...
 		public static Dictionary<string, StandInRecipe> StandIns() {
 			Dictionary<string, StandInRecipe> Map = new Dictionary<string, StandInRecipe>( StringComparer.OrdinalIgnoreCase );
-			string sFile = _Table( "standins.csv", "UNPASM_STANDINS" );
-			if( !File.Exists( sFile ) ) {
-				return Map;
-			}
-			foreach( string sLine in File.ReadAllLines( sFile ) ) {
+			// (standinrecipes.csv: the same, its rows in place of the other's for the same mesh.  The rows with -data go there: an
+			// unpasm before 12/29 stops at one, and reads standins.csv alone)
+			string[] asFiles = { _Table( "standins.csv", "UNPASM_STANDINS" ), _Table( "standinrecipes.csv", "UNPASM_STANDINRECIPES" ) };
+			foreach( string sLine in asFiles.Where( File.Exists ).SelectMany( f => File.ReadAllLines( f ) ) ) {
 				string[] a = sLine.Split( ',' );
 				// (a third column holds the options an unpasm before 12/23 does not know: it takes a row of two columns only, and
 				// would stop at "-cut" in the second, so "gosr_door2,gosr_door1,-cut" is a row it passes over; the released

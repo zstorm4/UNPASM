@@ -50,3 +50,6 @@ A mesh the master lacks (a pickup) still decides bytes far away from it: pasm cu
 
 ## Textures pasm can't find
 A see-through texture outside the folders the lightmapper searches (`TGA/Levels/MULTIPLAYER`: we01's grilles, nets and wall art) is never loaded, and pasm goes on with what the stack held: lamps, suns and the bounce pass whole, the sky is stopped. `SceneDump.cs` writes 2 for such a triangle, `bake.h` does the rest (we01: 234,744 bytes off without it, 2,093 with it, a bake 1,966). `LMTEX=file` lists every triangle's volume, material, place and texture.
+
+## Triangle order (order/)
+Which triangle owns a shared texel, who is a neighbour and where the ray tree is cut hang on the order the source's triangles stood in. `order/` finds that order without changing the compiled mesh. we04: 785 bytes off to 14 in a pasm bake. See `order/README.md`.

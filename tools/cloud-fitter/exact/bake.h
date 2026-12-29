@@ -60,6 +60,7 @@ struct Scene {
 				}
 			}
 	}
+	void Derive( Tri &t ) { Prep( t, C ); }		// (again, after its corners were changed)
 	void Load( const char *f ) {
 		FILE *F = fopen( f, "rb" ); if( !F ) { perror( f ); exit( 1 ); } int h[3]; if( fread( h, 4, 3, F ) != 3 ) exit( 1 ); T.resize( h[0] ); nCut = h[1]; C.resize( h[2] );
 		nPages = 0;
@@ -158,10 +159,11 @@ struct Scene {
 		if( d[0] < 0.00001f && d[1] < 0.00001f && d[2] < 0.00001f ) return true;
 		return d[0] > -0.00001f && d[1] > -0.00001f && d[2] > -0.00001f;
 	}
+	int rOnly = -1;		// (one triangle by itself, whoever owns its texels: X alone is filled)
 	void Raster() {
-		X.clear(); own.assign( poff[nPages], -1 );
+		X.clear(); if( rOnly < 0 ) own.assign( poff[nPages], -1 ); int dm = -1;
 		static int mnx[2100], mxx[2100];
-		for( int i = 0; i < nCut + (int)O.size(); i++ ) {
+		for( int i = std::max( 0, rOnly ); i < (rOnly < 0 ? nCut + (int)O.size() : rOnly + 1); i++ ) {
 			const ObjTri *ob = i >= nCut ? &O[i - nCut] : nullptr; const Tri &t = ob ? ob->t : T[i]; if( t.chart < 0 ) continue; const Chart &c = ob ? OC[t.chart] : C[t.chart]; int W = c.w, H = c.h; f32 co[4][2];
 			f32 LX = (f32)c.U, LY = (f32)c.V;
 			for( int k = 0; k < 3; k++ ) {
@@ -188,7 +190,7 @@ struct Scene {
 			int y0 = std::max( 0, miny ), y1 = std::min( maxy, H - 1 );
 			V3 wp0 = t.p[0], wp1 = t.p[1], wp2 = t.p[2]; if( ob ) { wp0 = MulPt( ob->M, wp0 ); wp1 = MulPt( ob->M, wp1 ); wp2 = MulPt( ob->M, wp2 ); } V3 e2 = Sub( wp2, wp0 ), e1 = Sub( wp1, wp0 ); const V3 &wN = ob ? T[ob->at].N : t.N; f32 wmag = ob ? T[ob->at].mag : t.mag;
 			for( int y = y0; y <= y1; y++ ) for( int x = std::max( 0, mnx[y] ); x <= std::min( mxx[y], W - 1 ); x++ ) {
-				int &o = own[poff[c.page] + y * W + x]; if( bCov ) cov.push_back( { poff[c.page] + y * W + x, i } ); if( o >= 0 ) continue; o = (int)X.size();
+				dm = -1; int &o = rOnly < 0 ? own[poff[c.page] + y * W + x] : dm; if( bCov ) cov.push_back( { poff[c.page] + y * W + x, i } ); if( o >= 0 ) continue; o = (int)X.size();
 				Texel q; q.page = c.page; q.x = x; q.y = y; q.tri = ob ? ob->at : i;
 				f32 s = (f32)((f64)x - LX); for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)t.org[k] + (f64)s * t.vec[0][k]);
 				f32 s1 = s; s = (f32)((f64)y - LY); for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)q.pos[k] + (f64)s * t.vec[1][k]); static const int pV = Opt( "POS", 0 ); if( pV ) for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)t.org[k] + (f64)s1 * t.vec[0][k] + (f64)s * t.vec[1][k]);

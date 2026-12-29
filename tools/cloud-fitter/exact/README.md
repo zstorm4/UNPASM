@@ -31,6 +31,8 @@ If the last few colours clash however the lamps move, distrust the model first: 
 
 What made the model exact: the ray distance worked out in double, pasm's own box tree (some rays slip along edges), the raster's edge position kept in double (found by the first cloud fitter on we05). For colours: the vertices have a bounce of their own. The brightest vertex-lit corner (often a lamp's own cover plate) shines once on the corners that see it from behind.
 
+The bounce takes its distance from the processor's rough root and reciprocal (`rcpss` of `rsqrtss`), not exact ones. It only shows where the bounce is strong: on we01, up to 180 levels, it was 224 of the 233 bytes between the model and a real bake.
+
 What made we08 exact: the campaign level's own lamps with every number copied (radius 39.9999924 isn't 40), then hand-placed lamps solved from shadow edges.
 
 ## Campaign worlds and guessed meshes

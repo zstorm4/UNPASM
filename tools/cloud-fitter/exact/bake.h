@@ -126,16 +126,16 @@ struct Scene {
 		return true;
 	}
 	static f32 Inv( f32 d ) { static const int m = getenv( "INV" ) ? atoi( getenv( "INV" ) ) : 1; return m ? Rcp( d ) : 1.0f / d; }
-	// The light that gets from s to e: pasm's RayTrace (nKind 0 point/spot, 1 directional, 2 sky, 3 bounce)...
+	// The light that gets from s to e: pasm's RayTrace (nKind 0 point/spot, 1 directional, 2 sky, 3 bounce, 4 the vertices' own bounce)...
 	f32 Ray( int nOrig, const V3 &s, const V3 &e, int nKind ) const {
-		V3 d = Sub( e, s ); f32 eps = nKind == 1 ? 0.5f : nKind == 2 ? 0.0001f : 0.001f, mx = nKind == 3 ? 0.99f : 1.0f; bool bDir = nKind == 1; f32 ret = 1;
+		V3 d = Sub( e, s ); f32 eps = nKind == 1 ? 0.5f : nKind == 2 ? 0.0001f : 0.001f, mx = nKind >= 3 ? 0.99f : 1.0f; bool bDir = nKind == 1; f32 ret = 1;
 		const Tri &O = T[nOrig]; f32 iS[7], iE[7]; V3 E2 = e; if( bDir ) for( int c = 0; c < 3; c++ ) { f32 m = d[c] * 100000000.f; E2[c] = m + s[c]; } for( int c = 0; c < 7; c++ ) { iS[c] = AxisS( s, c ); iE[c] = AxisS( E2, c ); }
 		int st[256], sp = 0; st[sp++] = 0;
 		while( sp ) {
 			const KNode &N = kd[st[--sp]]; if( !RayBox( iS, iE, N ) ) continue;
 			if( N.l >= 0 ) { st[sp++] = N.l; st[sp++] = N.r; continue; }
 			for( int i : N.t ) {
-				const Tri &t = T[i]; if( !t.ray || (t.thru >= 1 && !(t.thru == 2 && nKind == 2)) ) continue;
+				const Tri &t = T[i]; if( !t.ray || (t.thru >= 1 && !(t.thru == 2 && nKind == 2) && nKind != 4) ) continue;
 				f64 den = Dot( t.N, d ); f32 fden = (f32)den; if( !fden ) continue;
 				f32 dist = (f32)((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z); f32 u = (f32)(-(f64)dist / fden); static const int uV = Opt( "UUU", 2 ); if( uV == 1 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / fden); else if( uV == 2 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / den); else if( uV == 3 ) u = (f32)(-(f64)dist / den);
 				if( !(u >= eps && fabsf( dist ) > 0.1f && (u < mx || bDir)) ) continue;
@@ -144,6 +144,7 @@ struct Scene {
 				static const int pm = getenv( "PNT" ) ? atoi( getenv( "PNT" ) ) : 1; V3 p; for( int c = 0; c < 3; c++ ) p[c] = pm == 1 ? d[c] * u + s[c] : (f32)((f64)d[c] * u + s[c]);		// (SSE: single precision, twice rounded)
 				V3 o = Sub( t.cen, p ); if( Dot( o, o ) > (f64)t.rad * t.rad ) continue;
 				if( !Inside( t, p ) ) continue;
+				if( nKind == 4 ) return 0;		// (the vertices' own bounce asks for no mask: any triangle stops it)
 				if( t.thru == 2 ) return 0;		// (a mask whose file pasm can't find: its colour is what the stack held, which lets lamps, the sun and the bounce through whole and stops the sky)
 				if( t.thru > 0 ) { ret *= t.thru; continue; }
 				return 0;
@@ -263,7 +264,7 @@ static inline int Bounce( const Scene &S, vector<Rgb> &I, const vector<Rgb> &Rad
 	const Texel &B = S.X[b]; Rgb R = Rad[b]; if( pE ) pE->assign( I.size(), 0 );
 	ParFor( (int)I.size(), 4096, [&]( int i ) {
 		const Texel &x = S.X[i]; if( i == b ) return; V3 V = Sub( B.pos, x.pos ); if( V.x == 0 && V.y == 0 && V.z == 0 ) return;
-		f32 m2 = (f32)Dot( V, V ); f32 inv = (f32)(1.0 / sqrt( (f64)m2 )), r = (f32)((f64)inv * m2);
+		f32 m2 = (f32)Dot( V, V ); f32 r = Rcp( Rsq( m2 ) ), inv = Rcp( r );		// (the rough reciprocal and root, as pasm)
 		V3 U = { V.x * inv, V.y * inv, V.z * inv }; f32 a1 = (f32)-Dot( U, B.nrm ), a2 = (f32)Dot( U, x.nrm ); (void)a2;
 		f32 q = (f32)((f64)a1 * a2); if( q <= 0 ) return;
 		f32 H = S.Ray( B.tri, B.pos, x.pos, 3 ); if( !H ) return;

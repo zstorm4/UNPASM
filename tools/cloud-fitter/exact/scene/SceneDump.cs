@@ -131,15 +131,16 @@ namespace Unpasm {
 				}
 				List<LightPack.Tri> T = LightPack.Triangles( Cut );
 				int nCut = T.Count;
-				float[] Nrm = new float[nCut * 9]; int[] Mask = new int[nCut]; int[] Blk = new int[nCut];
+				float[] Nrm = new float[nCut * 9]; int[] Mask = new int[nCut]; int[] Blk = new int[nCut]; StreamWriter Tx = Environment.GetEnvironmentVariable( "LMTEX" ) == null ? null : new StreamWriter( Environment.GetEnvironmentVariable( "LMTEX" ) );
 				int nMiss = 0, nZero = 0;
 				for( int i = 0; i < nCut; i++ ) {
 					LightPack.Tri t = T[i]; ApeSegment sg = Cut.Segments[t.Seg]; ApeMaterial m = sg.Materials[t.Mtl];
 					for( int c = 0; c < 3; c++ ) { Vec3 n = sg.Verts[(int)sg.Indices[(int)m.FirstIndex + t.Index * 3 + c]].Norm; Nrm[i * 9 + c * 3] = n.X; Nrm[i * 9 + c * 3 + 1] = n.Y; Nrm[i * 9 + c * 3 + 2] = n.Z; }
-					Blk[i] = LightBlock.NoBlockFlags( m.Flags | m.Commands.Flags ) ? 0 : 1; Mask[i] = -1;
+					Blk[i] = LightBlock.NoBlockFlags( m.Flags | m.Commands.Flags ) ? 0 : 1; Mask[i] = -1; if( Tx != null ) Tx.WriteLine( "{0} {1} {2} {3} {4} {5:x} sh{6} {7}", i, t.Vol, t.Mtl, t.Index, t.Back ? "back" : "front", m.Flags | m.Commands.Flags, m.Commands.ShaderNum, m.Layers.Count > 0 ? m.Layers[0].Texnames[0] : "-" );
 					if( t.N[0] == 0 && t.N[1] == 0 && t.N[2] == 0 ) nZero++;
 					List<int> L; if( Of.TryGetValue( Key( t.P, 0 ), out L ) ) Mask[i] = S.Bvh.MaskOf[L[0]]; else { nMiss++; if( nMiss < 20 ) Console.WriteLine( "no compiled triangle: vol {0} mat {1} {2} flags {3:x} shader {4} {5}", t.Vol, t.Mtl, m.Layers[0].Texnames[0], m.Flags | m.Commands.Flags, m.Commands.ShaderNum, Key( t.P, 0 ) ); }
 				}
+				if( Tx != null ) Tx.Close();
 				int nObjTris = 0, nInst = 0, nBad = 0;
 				// the placed objects as pasm takes them (LightMapGen.cpp InitWithWorldData): from the .ape in its local folder, every material of
 				// every segment, every LOD and NO_DRAW ones too; only *nolmblock materials don't cast. Objects by first appearance, then instance.
@@ -148,7 +149,7 @@ namespace Unpasm {
 				var Apes = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase ); foreach( string q in Directory.GetFiles( Path.Combine( LmScene.LocalFolder, "APE" ), "*.ape", SearchOption.AllDirectories ) ) Apes[Path.GetFileNameWithoutExtension( q )] = q;
 				var OffObj = new HashSet<int>( Off.Where( g => S.GroupWorld[g].Item1 < 0 ).Select( g => S.GroupWorld[g].Item2 ) );
 				var Thru = new Dictionary<string, float>( StringComparer.OrdinalIgnoreCase ); var Masking = new HashSet<int> { 1, 2, 5, 7, 8, 10, 12, 16, 29, 30 };
-				Func<string, float> ThruOf = n => { float v; if( Thru.TryGetValue( n, out v ) ) return v; v = 0; string tf = LmScene.PasmMaskFile( LmScene.LocalFolder, n ); if( tf != null ) try { int tw, th; uint[] px = Tga.Read( tf, out tw, out th ); if( px.Length > 0 ) v = (float)(1 - (px[0] >> 24) / 255.0); } catch { } return Thru[n] = v; };
+				Func<string, float> ThruOf = n => { float v; if( Thru.TryGetValue( n, out v ) ) return v; v = 0; string tf = LmScene.PasmMaskFile( LmScene.LocalFolder, n ); if( tf == null ) v = 2; else try { int tw, th; uint[] px = Tga.Read( tf, out tw, out th ); if( px.Length > 0 ) v = (float)(1 - (px[0] >> 24) / 255.0); } catch { } return Thru[n] = v; };
 				var ByMesh = new List<Tuple<string, List<int>>>(); for( int k = 0; k < Objects.Count; k++ ) { string n = Objects[k].Item1; if( string.IsNullOrEmpty( n ) || OffObj.Contains( k ) ) continue; var h = ByMesh.FirstOrDefault( q => string.Equals( q.Item1, n, StringComparison.OrdinalIgnoreCase ) ); if( h == null ) ByMesh.Add( h = Tuple.Create( n, new List<int>() ) ); h.Item2.Add( k ); }
 				ByMesh.Reverse(); foreach( var h in ByMesh ) h.Item2.Reverse();		// (pasm lists them backwards: an object's own lightmap page is numbered by its place in that list; all 83 of Comm 2's fit)
 				using( var W2 = new StreamWriter( a[5] + ".objs" ) ) foreach( var h in ByMesh ) foreach( int k in h.Item2 ) { Mtx43 X = Objects[k].Item2; W2.WriteLine( string.Format( IC, "{0} {1} {2:R},{3:R},{4:R},{5:R},{6:R},{7:R},{8:R},{9:R},{10:R},{11:R},{12:R},{13:R}", 1000 + k, h.Item1.ToLowerInvariant(), X.Pos.X, X.Pos.Y, X.Pos.Z, X.Right.X, X.Right.Y, X.Right.Z, X.Up.X, X.Up.Y, X.Up.Z, X.Front.X, X.Front.Y, X.Front.Z ) ); }
@@ -190,7 +191,7 @@ namespace Unpasm {
 						foreach( int e in E[i] ) W.Write( e );
 						W.Write( t.Vol ); W.Write( ChartOf[i] );
 						W.Write( i < nCut ? Blk[i] : ObjBlk[i - nCut] );
-						W.Write( i >= nCut ? ObjThru[i - nCut] : Mask[i] < 0 ? 0f : (float)S.Bvh.MaskThrough[Mask[i]] );
+						W.Write( i >= nCut ? ObjThru[i - nCut] : Mask[i] < 0 ? 0f : LmScene.LocalFolder != null && LmScene.PasmMaskFile( LmScene.LocalFolder, S.Bvh.Masks[Mask[i]].Name ) == null ? 2f : (float)S.Bvh.MaskThrough[Mask[i]] );		// (2: pasm finds no file for the mask, bake.h Ray)
 						W.Write( t.Unlit ? 1 : 0 );
 					}
 				}

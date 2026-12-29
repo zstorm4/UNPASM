@@ -12,6 +12,7 @@ Tools (`../scene.bin <lights> ../base/<world>.aid ../ret` first, `cnt` has its o
 - `tog` - for a wrong block, which lamps must or mustn't be seen at which texels for it to equal retail. `wh` shows the shadow edges there. When demands on one lamp clash, another lamp is the one to move.
 - `want` - moves of one lamp that meet a list of such demands. `tries` scores a list of moves over the whole level.
 - `sens` and `anneal`'s `PULL` - for a texel that sits on a rounding edge.
+- `enc` - for a wrong block, which texel's light has to change, in which colour and by how much, for the encoder to write retail's bytes, and the smallest lamp move that does it. When one texel is not enough it tries the whole block, then several texels together. `./enc scene.bin lights aid ret [levels, 1.5] [lamps shown, 3] < blocks`: a line a block (`p1 170,127`), nothing for every wrong block; `ENC=file` also writes the ranges for scripts.
 - `join.py`, `brk.py`, `dtx`, `vres` - merge lists, see what a move breaks, compare two lists, vertex colours.
 
 ## The baked colours (vertex-lit faces and placed objects)
@@ -44,3 +45,6 @@ A mesh the master lacks (a pickup) still decides bytes far away from it: pasm cu
 - `fragile` lists the rays that hang on the tree, `verdict` asks retail's bytes which of them are lit.
 - `ngrid` tries triangle counts for two meshes at once (`WANT=<verdict's file>`). Several worlds together leave a narrow range.
 - `putmesh.py` puts another shape in a scene, `chk` counts the decided rays it gets wrong.
+
+## Textures pasm can't find
+A see-through texture outside the folders the lightmapper searches (`TGA/Levels/MULTIPLAYER`: we01's grilles, nets and wall art) is never loaded, and pasm goes on with what the stack held: lamps, suns and the bounce pass whole, the sky is stopped. `SceneDump.cs` writes 2 for such a triangle, `bake.h` does the rest (we01: 234,744 bytes off without it, 2,093 with it, a bake 1,966). `LMTEX=file` lists every triangle's volume, material, place and texture.

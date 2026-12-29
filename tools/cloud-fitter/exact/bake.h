@@ -135,7 +135,7 @@ struct Scene {
 			const KNode &N = kd[st[--sp]]; if( !RayBox( iS, iE, N ) ) continue;
 			if( N.l >= 0 ) { st[sp++] = N.l; st[sp++] = N.r; continue; }
 			for( int i : N.t ) {
-				const Tri &t = T[i]; if( !t.ray || t.thru >= 1 ) continue;
+				const Tri &t = T[i]; if( !t.ray || (t.thru >= 1 && !(t.thru == 2 && nKind == 2)) ) continue;
 				f64 den = Dot( t.N, d ); f32 fden = (f32)den; if( !fden ) continue;
 				f32 dist = (f32)((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z); f32 u = (f32)(-(f64)dist / fden); static const int uV = Opt( "UUU", 2 ); if( uV == 1 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / fden); else if( uV == 2 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / den); else if( uV == 3 ) u = (f32)(-(f64)dist / den);
 				if( !(u >= eps && fabsf( dist ) > 0.1f && (u < mx || bDir)) ) continue;
@@ -144,6 +144,7 @@ struct Scene {
 				static const int pm = getenv( "PNT" ) ? atoi( getenv( "PNT" ) ) : 1; V3 p; for( int c = 0; c < 3; c++ ) p[c] = pm == 1 ? d[c] * u + s[c] : (f32)((f64)d[c] * u + s[c]);		// (SSE: single precision, twice rounded)
 				V3 o = Sub( t.cen, p ); if( Dot( o, o ) > (f64)t.rad * t.rad ) continue;
 				if( !Inside( t, p ) ) continue;
+				if( t.thru == 2 ) return 0;		// (a mask whose file pasm can't find: its colour is what the stack held, which lets lamps, the sun and the bounce through whole and stops the sky)
 				if( t.thru > 0 ) { ret *= t.thru; continue; }
 				return 0;
 			}

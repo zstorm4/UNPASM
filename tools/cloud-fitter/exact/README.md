@@ -38,7 +38,7 @@ What made we08 exact: the campaign level's own lamps with every number copied (r
 ## Campaign worlds and guessed meshes
 
 Found on Comm 1 and Comm 2, checked against real bakes:
-- Placed objects must come from pasm's own `.ape` files (`UNPASM_LOCAL`), every level of detail and undrawn material included, two-sided triangles twice. Some have lightmap pages of their own (`lmobjpages`), and the one bounce may start there.
+- Placed objects must come from pasm's own `.ape` files (`UNPASM_LOCAL`), every level of detail and undrawn material included, two-sided triangles twice. Some have lightmap pages of their own (`lmobjpages`, given the scene file as its last argument), and the one bounce may start there. Copies of one mesh are not all laid out alike: pasm moves each into the world and back in floats, and links its edges with everything else in the world, so make the pages again after changing a mesh.
 - Pages are finished (grow, blur) at their real size, not at 1024.
 - A ray's place in the box tree is worked out in double. Rays straight up were wrong before.
 - `vel` (`vel.h`) gives the baked colours: each triangle corner in pasm's order is a point, and a corner close to an earlier point takes that point's light. Comm 1: none of 16,107 vertex colours off.

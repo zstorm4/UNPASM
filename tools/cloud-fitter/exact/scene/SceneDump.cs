@@ -57,21 +57,28 @@ namespace Unpasm {
 						W.WriteLine(); } } }
 			return 0;
 		}
-		// lmobjpages <mst> <world> <local APE folder> <out.bin>: the placed objects' own lightmap pages (page numbers after the volumes' ones), laid out as pasm does: each mesh by itself, unmoved, 2 units a
+		// lmobjpages <mst> <world> <local APE folder> <out.bin> [scene file, with its .objs]: the placed objects' own lightmap pages (page numbers after the volumes' ones), laid out as pasm does: each placement by itself, moved back, 2 units a
 		// lumel; checked against the lightmap uvs of the master's mesh
 		public static int ObjPages( string[] a ) {
 			var FileOf = Directory.GetFiles( a[3] ).ToDictionary( f => Path.GetFileName( f ).ToLowerInvariant() ); var Cache = new Dictionary<string, Tuple<LightPack.Volume, List<LightPack.Tri>, List<float[]>, int[]>>();
 			using( Mst M = new Mst( a[1] ) ) using( BinaryWriter W = new BinaryWriter( File.Create( a[4] ) ) ) { XbWorld w = XbWorld.Read( M, M.Find( a[2] + ".wld" ) ); var Sh = w.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.LightMaps[0] ) ).ToList(); W.Write( Sh.Count );
+				
+				// pasm links edges over the whole world, so another object or the world itself touching a mesh's corners can take one of its links: with the scene file (after the output) the links come from every triangle, in pasm's order...
+				int[][] EG = null; var Start = new Dictionary<string, int>(); int nG = 0;
+				if( a.Length > 5 ) { var G = new List<LightPack.Tri>(); using( var Rd = new BinaryReader( File.OpenRead( a[5] ) ) ) { Rd.ReadInt32(); int nCut = Rd.ReadInt32(), nCh = Rd.ReadInt32(); Rd.BaseStream.Seek( nCh * 60, SeekOrigin.Current ); for( int i = 0; i < nCut; i++ ) { var t = new LightPack.Tri(); for( int c = 0; c < 9; c++ ) t.P[c] = Rd.ReadSingle(); Rd.BaseStream.Seek( 36 + 12, SeekOrigin.Current ); t.Vol = Rd.ReadInt32(); Rd.BaseStream.Seek( 4 * 4, SeekOrigin.Current ); G.Add( t ); } }
+					var Lists = new Dictionary<string, List<LightPack.Tri>>(); foreach( string sLine in File.ReadLines( a[5] + ".objs" ) ) { var F = sLine.Split( ' ' ); int n1 = sLine.IndexOf( ' ' ), n2 = sLine.LastIndexOf( ' ' ); string sName = sLine.Substring( n1 + 1, n2 - n1 - 1 ); var z = sLine.Substring( n2 + 1 ).Split( ',' ).Select( q => float.Parse( q, IC ) ).ToArray(); var MF = new[] { z[3], z[4], z[5], z[6], z[7], z[8], z[9], z[10], z[11], z[0], z[1], z[2] };
+						List<LightPack.Tri> L; if( !Lists.TryGetValue( sName, out L ) ) Lists[sName] = L = KongTris( ApeFile.Read( File.ReadAllBytes( FileOf[sName + ".ape"] ) ), new List<float[]>() ); Start[sName + string.Join( ",", MF.Skip( 9 ).Select( q => q.ToString( "R", IC ) ) )] = G.Count; int nVol = int.Parse( F[0], IC );
+						foreach( var t in L ) { var o = new LightPack.Tri { Vol = nVol }; for( int c = 0; c < 3; c++ ) Array.Copy( MulP( MF, t.P, 3 * c, true ), 0, o.P, 3 * c, 3 ); G.Add( o ); } }
+					EG = LightPack.Neighbours( G ); nG = G.Count; Console.WriteLine( "{0} triangles linked", nG ); }
 				foreach( var s in Sh ) {
-					string sMesh = s.MeshName.ToLowerInvariant(); Tuple<LightPack.Volume, List<LightPack.Tri>, List<float[]>, int[]> q;
+					string sMesh = s.MeshName.ToLowerInvariant(); string sFile = sMesh; sMesh += "#" + s.LightMaps[0]; var MF = new[] { s.Mtx.Right.X, s.Mtx.Right.Y, s.Mtx.Right.Z, s.Mtx.Up.X, s.Mtx.Up.Y, s.Mtx.Up.Z, s.Mtx.Front.X, s.Mtx.Front.Y, s.Mtx.Front.Z, s.Mtx.Pos.X, s.Mtx.Pos.Y, s.Mtx.Pos.Z }; Tuple<LightPack.Volume, List<LightPack.Tri>, List<float[]>, int[]> q;
 					if( !Cache.TryGetValue( sMesh, out q ) ) {
-						ApeFile f = ApeFile.Read( File.ReadAllBytes( FileOf[sMesh + ".ape"] ) ); foreach( var g in f.Segments ) g.Name = "vol00"; var Kong = KindOrder.KongOrder( f ); var T = new List<LightPack.Tri>(); var Ns = new List<float[]>(); int nSeg = 0;
-						foreach( ApeSegment Seg in f.Segments ) { foreach( ApeMaterial Mtl in Kong[Seg] ) { uint nFlags = Mtl.Flags | Mtl.Commands.Flags; bool bUnlit = (nFlags & 0x84) != 0; int nAt = T.Count;
-							for( uint i = 0; i + 2 < Mtl.NumIndices; i += 3 ) { var t = new LightPack.Tri { Vol = 0, Seg = nSeg, Mtl = 0, Index = (int)(i / 3), Unlit = bUnlit }; var n = new float[9];
-								for( int c = 0; c < 3; c++ ) { var v = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i + c)]]; t.P[3 * c] = v.Pos.X; t.P[3 * c + 1] = v.Pos.Y; t.P[3 * c + 2] = v.Pos.Z; n[3 * c] = v.Norm.X; n[3 * c + 1] = v.Norm.Y; n[3 * c + 2] = v.Norm.Z; }
-								t.N = Nrm( t.P ); T.Add( t ); Ns.Add( n ); }
-							int nTo = T.Count; if( Mtl.Layers.Count > 0 && Mtl.Layers[0].TwoSided != 0 ) for( int i = nAt; i < nTo; i++ ) { var o = T[i]; var b = new LightPack.Tri { Vol = 0, Seg = nSeg, Mtl = 0, Index = o.Index, Back = true, Unlit = bUnlit }; var n = new float[9]; int[] Or = { 1, 0, 2 }; for( int c = 0; c < 3; c++ ) for( int k = 0; k < 3; k++ ) { b.P[3 * c + k] = o.P[3 * Or[c] + k]; n[3 * c + k] = -Ns[i][3 * Or[c] + k]; } b.N = Nrm( b.P ); T.Add( b ); Ns.Add( n ); } } nSeg++; }
-						var V = LightPack.Layout( T, LightPack.Neighbours( T ), 0, 2.0 ); int[] Co = Enumerable.Repeat( -1, T.Count ).ToArray(); for( int c = 0; c < V.Charts.Count; c++ ) foreach( int i in V.Charts[c].Tris ) Co[i] = c;
+						ApeFile f = ApeFile.Read( File.ReadAllBytes( FileOf[sFile + ".ape"] ) ); var Ns = new List<float[]>(); var T = KongTris( f, Ns );
+						// (pasm moves the mesh into the world and back again with the inverse, in floats: LightingSolution.cpp 2081-2390, so each placement is laid out for itself)...
+						var Tw = T.Select( t => { var o = new LightPack.Tri { Vol = 0, Seg = t.Seg, Mtl = 0, Index = t.Index, Back = t.Back, Unlit = t.Unlit }; for( int c = 0; c < 3; c++ ) Array.Copy( MulP( MF, t.P, 3 * c, true ), 0, o.P, 3 * c, 3 ); o.N = Nrm2( o.P ); return o; } ).ToList();
+						float[] MR = Inv( MF ), MU = Unit( MF ); var E2 = LightPack.Neighbours( Tw ); if( EG != null ) { int n0 = Start[sFile + string.Join( ",", MF.Skip( 9 ).Select( q => q.ToString( "R", IC ) ) )], nLost = 0; for( int i = 0; i < T.Count; i++ ) for( int e = 0; e < 3; e++ ) { int g = EG[n0 + i][e] - n0; if( EG[n0 + i][e] < 0 || g < 0 || g >= T.Count ) g = -1; if( g != E2[i][e] ) nLost++; E2[i][e] = g; } if( nLost > 0 ) Console.Write( "({0} links differ) ", nLost ); }
+						for( int i = 0; i < T.Count; i++ ) { for( int c = 0; c < 3; c++ ) Array.Copy( MulP( MR, Tw[i].P, 3 * c, true ), 0, T[i].P, 3 * c, 3 ); T[i].N = MulP( MU, Tw[i].N, 0, false ); }
+						var V = LightPack.Layout( T, E2, 0, 2.0 ); int[] Co = Enumerable.Repeat( -1, T.Count ).ToArray(); for( int c = 0; c < V.Charts.Count; c++ ) foreach( int i in V.Charts[c].Tris ) Co[i] = c;
 						// (check: each of the master's lightmapped triangles, by its corners, at the same texels)
 						XbMesh m = XbMesh.Read( M, M.Find( s.MeshName + ".ape" ) ); var Uv = new Dictionary<string, List<double[]>>(); int nM = 0, nHit = 0, nSame = 0;
 						for( int i = 0; i < T.Count; i++ ) { if( Co[i] < 0 ) continue; double[] uv = LightPack.Texels( T[i], V.Charts[Co[i]], V.Lumel ); for( int r = 0; r < 3; r++ ) { string k = string.Join( ",", Enumerable.Range( 0, 9 ).Select( z => Math.Round( T[i].P[(z + 3 * r) % 9], 2 ).ToString( IC ) ) ).Replace( "-0,", "0," ); List<double[]> L; if( !Uv.TryGetValue( k, out L ) ) Uv[k] = L = new List<double[]>(); L.Add( Enumerable.Range( 0, 6 ).Select( z => uv[(z + 2 * r) % 6] ).ToArray() ); } }
@@ -86,6 +93,29 @@ namespace Unpasm {
 				} }
 			return 0;
 		}
+		static float[] Nrm2( float[] p ) { float e0x = p[3] - p[0], e0y = p[4] - p[1], e0z = p[5] - p[2], e1x = p[6] - p[0], e1y = p[7] - p[1], e1z = p[8] - p[2]; float cx = (float)((double)e0y * e1z - (double)e0z * e1y), cy = (float)((double)e0z * e1x - (double)e0x * e1z), cz = (float)((double)e0x * e1y - (double)e0y * e1x); float m2 = (float)((double)cx * cx + (double)cy * cy + (double)cz * cz); if( m2 == 0 ) return new[] { cx, cy, cz }; float s = (float)(1.0 / Math.Sqrt( m2 )); return new[] { (float)((double)cx * s), (float)((double)cy * s), (float)((double)cz * s) }; }
+		// a mesh's triangles in the order pasm's lighting takes them, backs of two-sided materials after their fronts...
+		static List<LightPack.Tri> KongTris( ApeFile f, List<float[]> Ns ) {
+			foreach( var g in f.Segments ) g.Name = "vol00"; var Kong = KindOrder.KongOrder( f ); var T = new List<LightPack.Tri>(); int nSeg = 0;
+						foreach( ApeSegment Seg in f.Segments ) { foreach( ApeMaterial Mtl in Kong[Seg] ) { uint nFlags = Mtl.Flags | Mtl.Commands.Flags; bool bUnlit = (nFlags & 0x84) != 0; int nAt = T.Count;
+							for( uint i = 0; i + 2 < Mtl.NumIndices; i += 3 ) { var t = new LightPack.Tri { Vol = 0, Seg = nSeg, Mtl = 0, Index = (int)(i / 3), Unlit = bUnlit }; var n = new float[9];
+								for( int c = 0; c < 3; c++ ) { var v = Seg.Verts[(int)Seg.Indices[(int)(Mtl.FirstIndex + i + c)]]; t.P[3 * c] = v.Pos.X; t.P[3 * c + 1] = v.Pos.Y; t.P[3 * c + 2] = v.Pos.Z; n[3 * c] = v.Norm.X; n[3 * c + 1] = v.Norm.Y; n[3 * c + 2] = v.Norm.Z; }
+								t.N = Nrm( t.P ); T.Add( t ); Ns.Add( n ); }
+							int nTo = T.Count; if( Mtl.Layers.Count > 0 && Mtl.Layers[0].TwoSided != 0 ) for( int i = nAt; i < nTo; i++ ) { var o = T[i]; var b = new LightPack.Tri { Vol = 0, Seg = nSeg, Mtl = 0, Index = o.Index, Back = true, Unlit = bUnlit }; var n = new float[9]; int[] Or = { 1, 0, 2 }; for( int c = 0; c < 3; c++ ) for( int k = 0; k < 3; k++ ) { b.P[3 * c + k] = o.P[3 * Or[c] + k]; n[3 * c + k] = -Ns[i][3 * Or[c] + k]; } b.N = Nrm( b.P ); T.Add( b ); Ns.Add( n ); } } nSeg++; }
+			return T; }
+		static float[] MulP( float[] m, float[] p, int o, bool bPos ) { double x = p[o], y = p[o + 1], z = p[o + 2], a = bPos ? m[9] : 0, b = bPos ? m[10] : 0, c = bPos ? m[11] : 0; return new[] { (float)(m[6] * z + m[3] * y + m[0] * x + a), (float)(m[7] * z + m[1] * x + m[4] * y + b), (float)(m[8] * z + m[2] * x + m[5] * y + c) }; }
+		static float[] Unit( float[] m ) { float q = (float)((double)m[6] * m[6] + (double)m[7] * m[7] + (double)m[8] * m[8]), s = (float)(1.0 / (float)Math.Sqrt( q )); var u = (float[])m.Clone(); for( int k = 0; k < 9; k++ ) u[k] = (float)((double)m[k] * s); return Inv( u ); }
+		// CFMtx43::Invert as pasm works it out: which products it keeps as floats and which it doesn't, term by term...
+		static float[] Inv( float[] f ) { double[] m = f.Select( z => (double)z ).ToArray(); var r = new float[12];
+			double A = m[4] * m[8], B = m[7] * m[5]; float t4 = (float)(m[3] * m[8]), t8 = (float)(m[5] * m[6]), tc = (float)(m[7] * m[3]), t10 = (float)(m[4] * m[6]);
+			double q = (float)(1.0 / (A * m[0] - B * m[0] - t4 * m[1] + t8 * m[1] + tc * m[2] - t10 * m[2]));
+			r[0] = (float)((A - B) * q); r[1] = (float)((-(m[1] * m[8]) + m[7] * m[2]) * q); r[2] = (float)((m[5] * m[1] - m[4] * m[2]) * q);
+			r[3] = (float)((-(double)t4 + t8) * q); r[4] = (float)((m[0] * m[8] - m[2] * m[6]) * q); r[5] = (float)((-(m[5] * m[0]) + m[3] * m[2]) * q);
+			r[6] = (float)(((double)tc - t10) * q); r[7] = (float)((-(m[7] * m[0]) + m[1] * m[6]) * q); r[8] = (float)((m[4] * m[0] - m[3] * m[1]) * q);
+			double P = m[7] * m[11], Q = m[6] * m[11], R = m[10] * m[8]; tc = (float)(m[9] * m[8]); t10 = (float)(m[10] * m[6]); t8 = (float)(m[7] * m[9]);
+			r[9] = (float)((-(P * m[3]) + R * m[3] + Q * m[4] - tc * m[4] - t10 * m[5] + t8 * m[5]) * q);
+			r[10] = (float)((P * m[0] - R * m[0] - Q * m[1] + t10 * m[2] + tc * m[1] - t8 * m[2]) * q);
+			r[11] = (float)((-(m[4] * m[0] * m[11]) + m[3] * m[1] * m[11] + m[10] * m[5] * m[0] - m[9] * m[5] * m[1] - m[10] * m[3] * m[2] + m[4] * m[9] * m[2]) * q); return r; }
 		static float[] Nrm( float[] p ) { double ax = (double)p[3] - p[0], ay = (double)p[4] - p[1], az = (double)p[5] - p[2], bx = (double)p[6] - p[0], by = (double)p[7] - p[1], bz = (double)p[8] - p[2]; double x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx, l = Math.Sqrt( x * x + y * y + z * z ); return l > 0 ? new[] { (float)(x / l), (float)(y / l), (float)(z / l) } : new float[3]; }
 		// apetris <ape>: every triangle in the order pasm's lighting takes them: number, segment, material, number in the material, flags, texture, corners
 		public static int ApeTris( string[] a ) { ApeFile f = ApeFile.Read( File.ReadAllBytes( a[1] ) ); var Kong = KindOrder.KongOrder( f ); int n = 0; foreach( ApeSegment Seg in f.Segments ) foreach( ApeMaterial M in Kong[Seg] ) for( uint i = 0; i + 2 < M.NumIndices; i += 3 ) { var p = Enumerable.Range( 0, 3 ).Select( c => Seg.Verts[(int)Seg.Indices[(int)(M.FirstIndex + i + c)]].Pos ).ToArray(); Console.WriteLine( string.Format( IC, "{0} s{1} m{2} t{3} {4:x} {5} {6}", n++, f.Segments.IndexOf( Seg ), Seg.Materials.IndexOf( M ), i / 3, M.Flags | M.Commands.Flags, M.Layers.Count > 0 ? M.Layers[0].Texnames[0] : "-", string.Join( " ", p.Select( q => string.Format( IC, "{0:0.##},{1:0.##},{2:0.##}", q.X, q.Y, q.Z ) ) ) ) ); } return 0; }

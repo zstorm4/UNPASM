@@ -161,6 +161,8 @@ namespace Unpasm {
 				}
 				List<LightPack.Tri> T = LightPack.Triangles( Cut );
 				int nCut = T.Count;
+				// each cut triangle's material colour (*tint, white without one): pasm's bounce is the hottest texel's light times it
+				using( BinaryWriter W = new BinaryWriter( File.Create( a[5] + ".tint" ) ) ) { int nTinted = 0; foreach( var t in T ) { Vec3 c = Cut.Segments[t.Seg].Materials[t.Mtl].Commands.Tint; if( c.X != 1 || c.Y != 1 || c.Z != 1 ) nTinted++; W.Write( c.X ); W.Write( c.Y ); W.Write( c.Z ); } Console.WriteLine( "{0} of {1} triangles have a tint", nTinted, nCut ); }
 				float[] Nrm = new float[nCut * 9]; int[] Mask = new int[nCut]; int[] Blk = new int[nCut]; StreamWriter Tx = Environment.GetEnvironmentVariable( "LMTEX" ) == null ? null : new StreamWriter( Environment.GetEnvironmentVariable( "LMTEX" ) );
 				int nMiss = 0, nZero = 0;
 				for( int i = 0; i < nCut; i++ ) {

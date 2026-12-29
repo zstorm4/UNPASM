@@ -19,7 +19,7 @@ struct Model {
 	static string Key( const char *scene, const Light &l ) { char b[400]; int n = snprintf( b, sizeof b, "%d %a %a %a %a %a %a %a %a %a %a", l.type, l.pos.x, l.pos.y, l.pos.z, l.dir.x, l.dir.y, l.dir.z, l.radius, l.intens, l.inner, l.outer ); return Hash( scene, b, n ); }
 	static bool Get( const string &f, Sparse &s ) { FILE *G = fopen( f.c_str(), "rb" ); if( !G ) return false; int n = 0; bool ok = fread( &n, 4, 1, G ) == 1; s.i.resize( n ); s.e.resize( n ); ok = ok && (int)fread( s.i.data(), 4, n, G ) == n && (int)fread( s.e.data(), 4, n, G ) == n; fclose( G ); if( !ok ) { s.i.clear(); s.e.clear(); } return ok; }
 	static void Put( const string &f, const Sparse &s ) { string t = f + "_" + std::to_string( getpid() ); FILE *G = fopen( t.c_str(), "wb" ); if( !G ) return; int n = s.i.size(); fwrite( &n, 4, 1, G ); fwrite( s.i.data(), 4, n, G ); fwrite( s.e.data(), 4, n, G ); fclose( G ); rename( t.c_str(), f.c_str() ); }
-	void Load( const char *scene, const char *lights, const char *aid, const char *retdir ) {
+	void Load( const char *scene, const char *lights, const char *aid, const char *retdir ) { scn = scene;
 		S.Load( scene ); string mark = Mark( scene ); scene = mark.c_str(); L = ReadLights( lights ); K = ReadSky( aid ); nT = S.X.size(); amb[0] = amb[1] = amb[2] = 0;
 		for( auto &l : L ) if( l.type == 3 ) Amb( l );
 		E.resize( L.size() ); ParFor( L.size(), 1, [&]( int k ) { if( L[k].type == 3 ) return; string f = Key( scene, L[k] ); if( Get( f, E[k] ) ) return; for( int i = 0; i < nT; i++ ) { f32 e = Direct( S, L[k], S.X[i] ); if( e > 0 ) { E[k].i.push_back( i ); E[k].e.push_back( e ); } } Put( f, E[k] ); } );
@@ -28,6 +28,9 @@ struct Model {
 		for( int p = 0; p < S.nPages; p++ ) if( S.pw[p] ) { auto r = RawBlocks( retdir, p ); r.resize( (size_t)S.ph[p] * 1024 ); ret.insert( ret.end(), r.begin(), r.end() ); int wh[2]; RawSize( retdir, p, wh ); real.push_back( { wh[0], wh[1] } ); } else real.push_back( { 0, 0 } );
 	}
 	static void Add( Rgb &o, f32 e, const V3 &c ) { o.r = (f32)((f64)o.r + (f64)e * c.x); o.g = (f32)((f64)o.g + (f64)e * c.y); o.b = (f32)((f64)o.b + (f64)e * c.z); }
+	// The material colour (*tint) of the triangle under a texel: pasm's bounce is the hottest texel's light times it. <scene>.tint (from lmscene) has 3 floats a cut triangle; white without the file...
+	vector<f32> tint; bool bTint = false; string scn;
+	V3 Tint( int i ) { if( !bTint ) { bTint = true; if( FILE *G = fopen( (scn + ".tint").c_str(), "rb" ) ) { tint.resize( S.nCut * 3 ); if( fread( tint.data(), 4, tint.size(), G ) != tint.size() ) tint.clear(); fclose( G ); } else fprintf( stderr, "no %s.tint: the bounce is taken as white\n", scn.c_str() ); } int t = S.X[i].tri; return tint.empty() || t < 0 || t >= S.nCut ? V3{ 1, 1, 1 } : V3{ tint[t * 3], tint[t * 3 + 1], tint[t * 3 + 2] }; }
 	// The texels' light before output, bounce included...
 	void Light_( vector<Rgb> &I ) {
 		vector<Rgb> R( nT, Rgb{ 0, 0, 0 } ); I.assign( nT, Rgb{ 0.01f, 0.01f, 0.01f } );
@@ -37,7 +40,7 @@ struct Model {
 		if( !bBounce ) return;
 		int b = -1; f32 m = 0; for( int i = 0; i < nT; i++ ) { f32 v = (f32)((f64)R[i].r + R[i].g + R[i].b); if( v > m ) { m = v; b = i; } }
 		if( b != brightest ) { string f = Hash( path.c_str(), &b, 4 ) + "b"; Sparse q; Bf.resize( nT ); if( Get( f, q ) && (int)q.e.size() == nT ) Bf = q.e; else { vector<Rgb> T( nT ); Bounce( S, T, R, &Bf, b ); q.e = Bf; q.i.assign( nT, 0 ); Put( f, q ); } brightest = b; }
-		for( int i = 0; i < nT; i++ ) if( Bf[i] > 0 ) Add( I[i], Bf[i], V3{ R[b].r, R[b].g, R[b].b } );
+		V3 tb = b < 0 ? V3{ 1, 1, 1 } : Tint( b ); for( int i = 0; i < nT; i++ ) if( Bf[i] > 0 ) Add( I[i], Bf[i], V3{ (f32)(R[b].r * tb.x), (f32)(R[b].g * tb.y), (f32)(R[b].b * tb.z) } );
 	}
 	void Pages( const vector<Rgb> &I, vector<uint8_t> &P ) {
 		P.assign( (size_t)S.poff[S.nPages] * 4, 0 ); ParFor( nT, 8192, [&]( int i ) { const Texel &x = S.X[i]; Bytes( I[i], &P[(size_t)(S.poff[x.page] + x.y * S.pw[x.page] + x.x) * 4] ); } );

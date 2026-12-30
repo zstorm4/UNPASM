@@ -12,6 +12,7 @@ Tools (`../scene.bin <lights> ../base/<world>.aid ../ret` first, `cnt` has its o
 - `tog` - for a wrong block, which lamps must or mustn't be seen at which texels for it to equal retail. `wh` shows the shadow edges there. When demands on one lamp clash, another lamp is the one to move.
 - `want` - moves of one lamp that meet a list of such demands. `tries` scores a list of moves over the whole level.
 - `sens` and `anneal`'s `PULL` - for a texel that sits on a rounding edge.
+- `enc` - for a wrong block, which texel's light has to change, in which colour and by how much, for the encoder to write retail's bytes, and the smallest lamp move that does it. When one texel is not enough it tries the whole block, then several texels together. `./enc scene.bin lights aid ret [levels, 1.5] [lamps shown, 3] < blocks`: a line a block (`p1 170,127`), nothing for every wrong block; `ENC=file` also writes the ranges for scripts.
 - `join.py`, `brk.py`, `dtx`, `vres` - merge lists, see what a move breaks, compare two lists, vertex colours.
 
 ## The baked colours (vertex-lit faces and placed objects)
@@ -30,4 +31,25 @@ If the last few colours clash however the lamps move, distrust the model first: 
 
 What made the model exact: the ray distance worked out in double, pasm's own box tree (some rays slip along edges), the raster's edge position kept in double (found by the first cloud fitter on we05). For colours: the vertices have a bounce of their own. The brightest vertex-lit corner (often a lamp's own cover plate) shines once on the corners that see it from behind.
 
+The bounce takes its distance from the processor's rough root and reciprocal (`rcpss` of `rsqrtss`), not exact ones. It only shows where the bounce is strong: on we01, up to 180 levels, it was 224 of the 233 bytes between the model and a real bake.
+
 What made we08 exact: the campaign level's own lamps with every number copied (radius 39.9999924 isn't 40), then hand-placed lamps solved from shadow edges.
+
+## Campaign worlds and guessed meshes
+
+Found on Comm 1 and Comm 2, checked against real bakes:
+- Placed objects must come from pasm's own `.ape` files (`UNPASM_LOCAL`), every level of detail and undrawn material included, two-sided triangles twice. Some have lightmap pages of their own (`lmobjpages`, given the scene file as its last argument), and the one bounce may start there. Copies of one mesh are not all laid out alike: pasm moves each into the world and back in floats, and links its edges with everything else in the world, so make the pages again after changing a mesh.
+- Pages are finished (grow, blur) at their real size, not at 1024.
+- A ray's place in the box tree is worked out in double. Rays straight up were wrong before.
+- `vel` (`vel.h`) gives the baked colours: each triangle corner in pasm's order is a point, and a corner close to an earlier point takes that point's light. Comm 1: none of 16,107 vertex colours off.
+
+A mesh the master lacks (a pickup) still decides bytes far away from it: pasm cuts its ray tree at the mean of all triangles, and rays that run exactly along an edge slip past or not by where the cuts fall. To find how many triangles such a mesh had:
+- `fragile` lists the rays that hang on the tree, `verdict` asks retail's bytes which of them are lit.
+- `ngrid` tries triangle counts for two meshes at once (`WANT=<verdict's file>`). Several worlds together leave a narrow range.
+- `putmesh.py` puts another shape in a scene, `chk` counts the decided rays it gets wrong.
+
+## Textures pasm can't find
+A see-through texture outside the folders the lightmapper searches (`TGA/Levels/MULTIPLAYER`: we01's grilles, nets and wall art) is never loaded, and pasm goes on with what the stack held: lamps, suns and the bounce pass whole, the sky is stopped. `SceneDump.cs` writes 2 for such a triangle, `bake.h` does the rest (we01: 234,744 bytes off without it, 2,093 with it, a bake 1,966). `LMTEX=file` lists every triangle's volume, material, place and texture.
+
+## Triangle order (order/)
+Which triangle owns a shared texel, who is a neighbour and where the ray tree is cut hang on the order the source's triangles stood in. `order/` finds that order without changing the compiled mesh. we04: 785 bytes off to 14 in a pasm bake. See `order/README.md`.

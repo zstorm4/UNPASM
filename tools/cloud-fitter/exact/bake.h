@@ -12,6 +12,7 @@
 #include <atomic>
 #include <array>
 #include <functional>
+#include <unordered_map>
 #include <xmmintrin.h>
 using std::vector; using std::string;
 typedef float f32; typedef double f64;
@@ -36,16 +37,7 @@ static inline int Opt( const char *k, int d ) { const char *q = getenv( k ); ret
 struct Scene {
 	vector<Tri> T; vector<Chart> C; int nCut; vector<Texel> X; vector<int> pw, ph, poff; vector<Node> nodes; vector<int> order; int nPages;
 	vector<int> own; vector<std::pair<int,int>> cov; bool bCov = false;		// page texel -> index into X, or -1
-	void Load( const char *f ) {
-		FILE *F = fopen( f, "rb" ); if( !F ) { perror( f ); exit( 1 ); } int h[3]; if( fread( h, 4, 3, F ) != 3 ) exit( 1 ); T.resize( h[0] ); nCut = h[1]; C.resize( h[2] );
-		nPages = 0;
-		for( auto &c : C ) { int a[3]; (void)!fread( a, 4, 3, F ); c.page = a[0]; c.w = a[1]; c.h = a[2]; (void)!fread( &c.lumel, 4, 1, F ); (void)!fread( &c.U, 4, 4, F ); (void)!fread( &c.su, 4, 2, F ); (void)!fread( &c.au, 4, 2, F ); (void)!fread( &c.min, 4, 3, F ); c.w = c.h = 1024; nPages = std::max( nPages, c.page + 1 ); }		// (every page is laid out 1024 x 1024 here, whatever its size)
-		for( auto &t : T ) { (void)!fread( t.p, 4, 9, F ); (void)!fread( t.n, 4, 9, F ); (void)!fread( t.e, 4, 3, F ); (void)!fread( &t.vol, 4, 2, F ); (void)!fread( &t.ray, 4, 1, F ); (void)!fread( &t.thru, 4, 1, F ); (void)!fread( &t.obj, 4, 1, F ); }
-		fclose( F );
-		pw.assign( nPages, 0 ); ph.assign( nPages, 0 ); poff.assign( nPages + 1, 0 );
-		for( auto &c : C ) { pw[c.page] = c.w; ph[c.page] = c.h; }
-		for( int i = 0; i < nPages; i++ ) poff[i + 1] = poff[i] + pw[i] * ph[i];
-		for( auto &t : T ) {
+	static void Prep( Tri &t, const vector<Chart> &C ) {
 			V3 a = Sub( t.p[1], t.p[0] ), b = Sub( t.p[2], t.p[0] ); t.N = Cross( a, b ); f32 m2 = (f32)Dot( t.N, t.N );
 			if( m2 ) { f32 m = Opt( "MAG", 0 ) == 1 ? 1.0f / sqrtf( m2 ) : Opt( "MAG", 0 ) == 2 ? (f32)(1.0 / sqrt( Dot( t.N, t.N ) )) : (f32)(1.0 / sqrt( (f64)m2 )); t.mag = m; for( int k = 0; k < 3; k++ ) t.N[k] = t.N[k] * m; } else t.mag = 1;
 			t.D = (f32)-Dot( t.N, t.p[0] );
@@ -67,15 +59,47 @@ struct Scene {
 					}
 				}
 			}
+	}
+	void Derive( Tri &t ) { Prep( t, C ); }		// (again, after its corners were changed)
+	void Load( const char *f ) {
+		FILE *F = fopen( f, "rb" ); if( !F ) { perror( f ); exit( 1 ); } int h[3]; if( fread( h, 4, 3, F ) != 3 ) exit( 1 ); T.resize( h[0] ); nCut = h[1]; C.resize( h[2] );
+		nPages = 0;
+		for( auto &c : C ) { int a[3]; (void)!fread( a, 4, 3, F ); c.page = a[0]; c.w = a[1]; c.h = a[2]; (void)!fread( &c.lumel, 4, 1, F ); (void)!fread( &c.U, 4, 4, F ); (void)!fread( &c.su, 4, 2, F ); (void)!fread( &c.au, 4, 2, F ); (void)!fread( &c.min, 4, 3, F ); c.w = c.h = 1024; nPages = std::max( nPages, c.page + 1 ); }		// (every page is laid out 1024 x 1024 here, whatever its size)
+		for( auto &t : T ) { (void)!fread( t.p, 4, 9, F ); (void)!fread( t.n, 4, 9, F ); (void)!fread( t.e, 4, 3, F ); (void)!fread( &t.vol, 4, 2, F ); (void)!fread( &t.ray, 4, 1, F ); (void)!fread( &t.thru, 4, 1, F ); (void)!fread( &t.obj, 4, 1, F ); }
+		fclose( F );
+		pw.assign( nPages, 0 ); ph.assign( nPages, 0 ); poff.assign( nPages + 1, 0 );
+		for( auto &c : C ) { pw[c.page] = c.w; ph[c.page] = c.h; }
+		for( int i = 0; i < nPages; i++ ) poff[i + 1] = poff[i] + pw[i] * ph[i];
+		for( auto &t : T ) Prep( t, C );
+		LoadObj( f ); BuildTree(); Raster();
+	}
+	// Placed objects' own pages (<scene>.obj, from the lab lmtools' lmobjpages): laid out on the unmoved mesh, 2 units a lumel. pasm lights them like the volumes' pages, and its one bounce may start from one of them.
+	struct ObjTri { Tri t; int c, at; V3 M[4]; }; vector<ObjTri> O; vector<Chart> OC; vector<int> objPage;
+	static V3 MulPt( const V3 *M, const V3 &p ) { V3 o; for( int k = 0; k < 3; k++ ) o[k] = (f32)((f64)M[0][k] * p.x + (f64)M[1][k] * p.y + (f64)M[2][k] * p.z + M[3][k]); return o; }
+	void LoadObj( const char *f ) {
+		FILE *F = fopen( (string( f ) + ".obj").c_str(), "rb" ); if( !F ) return; int nS = 0; (void)!fread( &nS, 4, 1, F );
+		auto key = []( const V3 &c ) { return ((int64_t)floor( c.x * 20 + .5 ) * 73856093) ^ ((int64_t)floor( c.y * 20 + .5 ) * 19349663) ^ ((int64_t)floor( c.z * 20 + .5 ) * 83492791); }; std::unordered_multimap<int64_t, int> at; for( size_t i = nCut; i < T.size(); i++ ) at.insert( { key( { (T[i].p[0].x + T[i].p[1].x + T[i].p[2].x) / 3, (T[i].p[0].y + T[i].p[1].y + T[i].p[2].y) / 3, (T[i].p[0].z + T[i].p[1].z + T[i].p[2].z) / 3 } ), (int)i } );
+		int nMiss = 0, nAll = 0;
+		for( int k = 0; k < nS; k++ ) {
+			int h[3], n[2]; f32 lum; V3 M[4]; (void)!fread( h, 4, 3, F ); (void)!fread( &lum, 4, 1, F ); (void)!fread( n, 4, 2, F ); (void)!fread( M, 4, 12, F ); int c0 = OC.size();
+			for( int i = 0; i < n[0]; i++ ) { Chart c; c.page = h[0]; c.w = 1024; c.h = h[2]; c.lumel = lum; (void)!fread( &c.U, 4, 4, F ); (void)!fread( &c.su, 4, 2, F ); (void)!fread( &c.au, 4, 2, F ); (void)!fread( &c.min, 4, 3, F ); OC.push_back( c ); }
+			if( (int)pw.size() <= h[0] ) { pw.resize( h[0] + 1, 0 ); ph.resize( h[0] + 1, 0 ); nPages = h[0] + 1; } pw[h[0]] = 1024; ph[h[0]] = h[2]; objPage.push_back( h[0] );
+			for( int i = 0; i < n[1]; i++ ) {
+				ObjTri o; (void)!fread( &o.c, 4, 1, F ); (void)!fread( o.t.p, 4, 9, F ); (void)!fread( o.t.n, 4, 9, F ); if( o.c < 0 ) continue; nAll++; o.c += c0; for( int q = 0; q < 4; q++ ) o.M[q] = M[q]; o.t.chart = o.c;
+				V3 w[3]; for( int q = 0; q < 3; q++ ) w[q] = MulPt( M, o.t.p[q] ); V3 N = Cross( Sub( w[1], w[0] ), Sub( w[2], w[0] ) ); V3 c = { (w[0].x + w[1].x + w[2].x) / 3, (w[0].y + w[1].y + w[2].y) / 3, (w[0].z + w[1].z + w[2].z) / 3 }; o.at = -1; f64 bd = 0.05;
+				for( int dx = -1; dx <= 1; dx++ ) for( int dy = -1; dy <= 1; dy++ ) for( int dz = -1; dz <= 1; dz++ ) { auto r = at.equal_range( key( { c.x + dx * .05f, c.y + dy * .05f, c.z + dz * .05f } ) ); for( auto it = r.first; it != r.second; ++it ) { const Tri &q = T[it->second]; if( Dot( q.N, N ) <= 0 ) continue; V3 e = { (q.p[0].x + q.p[1].x + q.p[2].x) / 3 - c.x, (q.p[0].y + q.p[1].y + q.p[2].y) / 3 - c.y, (q.p[0].z + q.p[1].z + q.p[2].z) / 3 - c.z }; f64 d = sqrt( Dot( e, e ) ); if( d < bd ) { bd = d; o.at = it->second; } } }
+				if( o.at < 0 ) { nMiss++; continue; }
+				for( int q = 0; q < 3; q++ ) { V3 m = o.t.n[q]; for( int z = 0; z < 3; z++ ) o.t.n[q][z] = (f32)((f64)M[0][z] * m.x + (f64)M[1][z] * m.y + (f64)M[2][z] * m.z); } Prep( o.t, OC ); O.push_back( o );
+			}
 		}
-		BuildTree(); Raster();
+		fclose( F ); if( nMiss ) fprintf( stderr, "%d of %d object triangles without a caster\n", nMiss, nAll ); poff.assign( nPages + 1, 0 ); for( int i = 0; i < nPages; i++ ) poff[i + 1] = poff[i] + pw[i] * ph[i];
 	}
 	// pasm's own ray tree: 14-sided boxes over every triangle in its order, cut at the mean of the middles along the longest axis; its test of a ray against a box
 	// lets some rays through that pass exactly along an edge, so it is copied to the last bit...
 	struct KNode { f32 lo[7], hi[7]; int l = -1, r = -1; vector<int> t; };
 	vector<KNode> kd;
 	static f32 Axis( const V3 &p, int i ) { const f32 q = 0.577350269f; if( i < 3 ) return p[i]; f32 b = i == 3 || i == 4 ? q : -q, c = i == 3 || i == 6 ? q : -q; return (f32)((f64)p.x * q + (f64)p.y * b + (f64)p.z * c); }
-	static f32 AxisS( const V3 &p, int i ) { static const int m = getenv( "DOT" ) ? atoi( getenv( "DOT" ) ) : 1; if( i < 3 ) return p[i]; if( m == 0 ) return Axis( p, i ); const f32 q = 0.577350269f; f32 b = i == 3 || i == 4 ? q : -q, c = i == 3 || i == 6 ? q : -q; volatile f32 X = p.x * q, Y = p.y * b, Z = p.z * c; if( m == 1 ) { volatile f32 t = X + Y; return t + Z; } if( m == 2 ) { volatile f32 t = Y + Z; return t + X; } volatile f32 t = X + Z; return t + Y; }
+	static f32 AxisS( const V3 &p, int i ) { static const int m = getenv( "DOT" ) ? atoi( getenv( "DOT" ) ) : 0; if( i < 3 ) return p[i]; if( m == 0 ) return Axis( p, i ); const f32 q = 0.577350269f; f32 b = i == 3 || i == 4 ? q : -q, c = i == 3 || i == 6 ? q : -q; volatile f32 X = p.x * q, Y = p.y * b, Z = p.z * c; if( m == 1 ) { volatile f32 t = X + Y; return t + Z; } if( m == 2 ) { volatile f32 t = Y + Z; return t + X; } volatile f32 t = X + Z; return t + Y; }
 	void BuildTree() {
 		kd.clear(); kd.reserve( T.size() * 2 + 2 ); kd.push_back( {} ); vector<std::array<f32, 21>> iv( T.size() ); for( size_t i = 0; i < T.size(); i++ ) for( int k = 0; k < 3; k++ ) for( int j = 0; j < 7; j++ ) iv[i][k * 7 + j] = Axis( T[i].p[k], j );
 		vector<int> all( T.size() ); for( size_t i = 0; i < T.size(); i++ ) all[i] = i; Grow( 0, all, iv );
@@ -103,16 +127,16 @@ struct Scene {
 		return true;
 	}
 	static f32 Inv( f32 d ) { static const int m = getenv( "INV" ) ? atoi( getenv( "INV" ) ) : 1; return m ? Rcp( d ) : 1.0f / d; }
-	// The light that gets from s to e: pasm's RayTrace (nKind 0 point/spot, 1 directional, 2 sky, 3 bounce)...
+	// The light that gets from s to e: pasm's RayTrace (nKind 0 point/spot, 1 directional, 2 sky, 3 bounce, 4 the vertices' own bounce)...
 	f32 Ray( int nOrig, const V3 &s, const V3 &e, int nKind ) const {
-		V3 d = Sub( e, s ); f32 eps = nKind == 1 ? 0.5f : nKind == 2 ? 0.0001f : 0.001f, mx = nKind == 3 ? 0.99f : 1.0f; bool bDir = nKind == 1; f32 ret = 1;
+		V3 d = Sub( e, s ); f32 eps = nKind == 1 ? 0.5f : nKind == 2 ? 0.0001f : 0.001f, mx = nKind >= 3 ? 0.99f : 1.0f; bool bDir = nKind == 1; f32 ret = 1;
 		const Tri &O = T[nOrig]; f32 iS[7], iE[7]; V3 E2 = e; if( bDir ) for( int c = 0; c < 3; c++ ) { f32 m = d[c] * 100000000.f; E2[c] = m + s[c]; } for( int c = 0; c < 7; c++ ) { iS[c] = AxisS( s, c ); iE[c] = AxisS( E2, c ); }
 		int st[256], sp = 0; st[sp++] = 0;
 		while( sp ) {
 			const KNode &N = kd[st[--sp]]; if( !RayBox( iS, iE, N ) ) continue;
 			if( N.l >= 0 ) { st[sp++] = N.l; st[sp++] = N.r; continue; }
 			for( int i : N.t ) {
-				const Tri &t = T[i]; if( !t.ray || t.thru >= 1 ) continue;
+				const Tri &t = T[i]; if( !t.ray || (t.thru >= 1 && !(t.thru == 2 && nKind == 2) && nKind != 4) ) continue;
 				f64 den = Dot( t.N, d ); f32 fden = (f32)den; if( !fden ) continue;
 				f32 dist = (f32)((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z); f32 u = (f32)(-(f64)dist / fden); static const int uV = Opt( "UUU", 2 ); if( uV == 1 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / fden); else if( uV == 2 ) u = (f32)(-((f64)t.D + (f64)t.N.x * s.x + (f64)t.N.y * s.y + (f64)t.N.z * s.z) / den); else if( uV == 3 ) u = (f32)(-(f64)dist / den);
 				if( !(u >= eps && fabsf( dist ) > 0.1f && (u < mx || bDir)) ) continue;
@@ -121,6 +145,8 @@ struct Scene {
 				static const int pm = getenv( "PNT" ) ? atoi( getenv( "PNT" ) ) : 1; V3 p; for( int c = 0; c < 3; c++ ) p[c] = pm == 1 ? d[c] * u + s[c] : (f32)((f64)d[c] * u + s[c]);		// (SSE: single precision, twice rounded)
 				V3 o = Sub( t.cen, p ); if( Dot( o, o ) > (f64)t.rad * t.rad ) continue;
 				if( !Inside( t, p ) ) continue;
+				if( nKind == 4 ) return 0;		// (the vertices' own bounce asks for no mask: any triangle stops it)
+				if( t.thru == 2 ) return 0;		// (a mask whose file pasm can't find: its colour is what the stack held, which lets lamps, the sun and the bounce through whole and stops the sky)
 				if( t.thru > 0 ) { ret *= t.thru; continue; }
 				return 0;
 			}
@@ -133,11 +159,12 @@ struct Scene {
 		if( d[0] < 0.00001f && d[1] < 0.00001f && d[2] < 0.00001f ) return true;
 		return d[0] > -0.00001f && d[1] > -0.00001f && d[2] > -0.00001f;
 	}
+	int rOnly = -1;		// (one triangle by itself, whoever owns its texels: X alone is filled)
 	void Raster() {
-		X.clear(); own.assign( poff[nPages], -1 );
+		X.clear(); if( rOnly < 0 ) own.assign( poff[nPages], -1 ); int dm = -1;
 		static int mnx[2100], mxx[2100];
-		for( int i = 0; i < nCut; i++ ) {
-			Tri &t = T[i]; if( t.chart < 0 ) continue; const Chart &c = C[t.chart]; int W = c.w, H = c.h; f32 co[4][2];
+		for( int i = std::max( 0, rOnly ); i < (rOnly < 0 ? nCut + (int)O.size() : rOnly + 1); i++ ) {
+			const ObjTri *ob = i >= nCut ? &O[i - nCut] : nullptr; const Tri &t = ob ? ob->t : T[i]; if( t.chart < 0 ) continue; const Chart &c = ob ? OC[t.chart] : C[t.chart]; int W = c.w, H = c.h; f32 co[4][2];
 			f32 LX = (f32)c.U, LY = (f32)c.V;
 			for( int k = 0; k < 3; k++ ) {
 				V3 d = Sub( t.p[k], t.vmin ); f32 s = (f32)((f64)d[c.au] * t.m[0] + LX + 0.5), q = (f32)((f64)d[c.av] * t.m[1] + LY + 0.5);
@@ -161,14 +188,15 @@ struct Scene {
 				}
 			}
 			int y0 = std::max( 0, miny ), y1 = std::min( maxy, H - 1 );
-			V3 e2 = Sub( t.p[2], t.p[0] ), e1 = Sub( t.p[1], t.p[0] );
+			V3 wp0 = t.p[0], wp1 = t.p[1], wp2 = t.p[2]; if( ob ) { wp0 = MulPt( ob->M, wp0 ); wp1 = MulPt( ob->M, wp1 ); wp2 = MulPt( ob->M, wp2 ); } V3 e2 = Sub( wp2, wp0 ), e1 = Sub( wp1, wp0 ); const V3 &wN = ob ? T[ob->at].N : t.N; f32 wmag = ob ? T[ob->at].mag : t.mag;
 			for( int y = y0; y <= y1; y++ ) for( int x = std::max( 0, mnx[y] ); x <= std::min( mxx[y], W - 1 ); x++ ) {
-				int &o = own[poff[c.page] + y * W + x]; if( bCov ) cov.push_back( { poff[c.page] + y * W + x, i } ); if( o >= 0 ) continue; o = (int)X.size();
-				Texel q; q.page = c.page; q.x = x; q.y = y; q.tri = i;
+				dm = -1; int &o = rOnly < 0 ? own[poff[c.page] + y * W + x] : dm; if( bCov ) cov.push_back( { poff[c.page] + y * W + x, i } ); if( o >= 0 ) continue; o = (int)X.size();
+				Texel q; q.page = c.page; q.x = x; q.y = y; q.tri = ob ? ob->at : i;
 				f32 s = (f32)((f64)x - LX); for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)t.org[k] + (f64)s * t.vec[0][k]);
 				f32 s1 = s; s = (f32)((f64)y - LY); for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)q.pos[k] + (f64)s * t.vec[1][k]); static const int pV = Opt( "POS", 0 ); if( pV ) for( int k = 0; k < 3; k++ ) q.pos[k] = (f32)((f64)t.org[k] + (f64)s1 * t.vec[0][k] + (f64)s * t.vec[1][k]);
-				V3 v0 = Sub( q.pos, t.p[0] ), u = Cross( v0, e2 ); for( int k = 0; k < 3; k++ ) u[k] = u[k] * t.mag; f32 fS = (f32)Dot( u, t.N ); fS = fS < 0 ? 0 : fS > 1 ? 1 : fS;
-				u = Cross( e1, v0 ); for( int k = 0; k < 3; k++ ) u[k] = u[k] * t.mag; f32 fT = (f32)Dot( u, t.N ); fT = fT < 0 ? 0 : fT > 1 ? 1 : fT;
+				if( ob ) { q.pos = MulPt( ob->M, q.pos ); }
+				V3 v0 = Sub( q.pos, wp0 ), u = Cross( v0, e2 ); for( int k = 0; k < 3; k++ ) u[k] = u[k] * wmag; f32 fS = (f32)Dot( u, wN ); fS = fS < 0 ? 0 : fS > 1 ? 1 : fS;
+				u = Cross( e1, v0 ); for( int k = 0; k < 3; k++ ) u[k] = u[k] * wmag; f32 fT = (f32)Dot( u, wN ); fT = fT < 0 ? 0 : fT > 1 ? 1 : fT;
 				f32 fR = (f32)(1.0 - ((f64)fS + fT)); fR = fR < 0 ? 0 : fR > 1 ? 1 : fR;
 				V3 n; for( int k = 0; k < 3; k++ ) n[k] = (f32)((f64)t.n[0][k] * fR + (f64)t.n[1][k] * fS + (f64)t.n[2][k] * fT);
 				n = { -n.x, -n.y, -n.z }; f32 m2 = (f32)Dot( n, n );
@@ -238,7 +266,7 @@ static inline int Bounce( const Scene &S, vector<Rgb> &I, const vector<Rgb> &Rad
 	const Texel &B = S.X[b]; Rgb R = Rad[b]; if( pE ) pE->assign( I.size(), 0 );
 	ParFor( (int)I.size(), 4096, [&]( int i ) {
 		const Texel &x = S.X[i]; if( i == b ) return; V3 V = Sub( B.pos, x.pos ); if( V.x == 0 && V.y == 0 && V.z == 0 ) return;
-		f32 m2 = (f32)Dot( V, V ); f32 inv = (f32)(1.0 / sqrt( (f64)m2 )), r = (f32)((f64)inv * m2);
+		f32 m2 = (f32)Dot( V, V ); f32 r = Rcp( Rsq( m2 ) ), inv = Rcp( r );		// (the rough reciprocal and root, as pasm)
 		V3 U = { V.x * inv, V.y * inv, V.z * inv }; f32 a1 = (f32)-Dot( U, B.nrm ), a2 = (f32)Dot( U, x.nrm ); (void)a2;
 		f32 q = (f32)((f64)a1 * a2); if( q <= 0 ) return;
 		f32 H = S.Ray( B.tri, B.pos, x.pos, 3 ); if( !H ) return;

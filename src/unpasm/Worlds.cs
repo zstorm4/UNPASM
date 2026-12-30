@@ -54,6 +54,7 @@ namespace Unpasm {
 				}
 			}
 			int nWritten = 0, nFailed = 0;
+			List<string> Twice = new List<string>();		// (the worlds that need a second compile: SecondCompile.cs)
 			Dictionary<string, MaxColors> LoadedScenes = new Dictionary<string, MaxColors>( StringComparer.OrdinalIgnoreCase );
 			List<string> NoData = new List<string>();
 			using( Mst Master = new Mst( sMst ) ) {
@@ -70,6 +71,7 @@ namespace Unpasm {
 						string sWldDir = Path.Combine( sOut, OutLayout.Folder( sWorld + ".wld", Path.Combine( "Worlds", sWorld ) ) );
 						Directory.CreateDirectory( sWldDir );
 						XbWorld w = XbWorld.Read( Master, Entry );
+						if( SecondCompile.Needs( w ) ) Twice.Add( sWorld );
 						// (the world's data file: the lightmap-only lights, sky, ambient floor, non-blocking occluders, art colours,
 						// triangle order.  None for these bytes: the world as the master alone gives it, and the user is told)
 						LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) );
@@ -228,6 +230,7 @@ namespace Unpasm {
 					}
 				}
 			}
+			SecondCompile.Write( sOut, Twice );
 			Console.WriteLine( "unpasm: {0} worlds written, {1} failed ({2}).", nWritten, nFailed, OutLayout.Describe() );
 			Program.Summary = string.Format( "{0} worlds{1}{2}", nWritten, NoData.Count > 0 ? string.Format( "; {0} WITHOUT recovery data ({1})", NoData.Count, string.Join( " ", NoData ) ) : ", every one with its recovery data",
 				nFailed > 0 ? ", " + nFailed + " failed" : "" );

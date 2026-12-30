@@ -4754,6 +4754,7 @@ namespace Unpasm {
 				}
 			}
 			int nWritten = 0, nFailed = 0;
+			List<string> Twice = new List<string>();		// (the worlds that need a second compile: SecondCompile.cs)
 			Dictionary<string, MaxColors> LoadedScenes = new Dictionary<string, MaxColors>( StringComparer.OrdinalIgnoreCase );
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
@@ -4786,6 +4787,7 @@ namespace Unpasm {
 						string sWldDir = Path.Combine( asArgs[2], OutLayout.Folder( sWorld + ".wld", Path.Combine( "Worlds", sWorld ) ) );
 						Directory.CreateDirectory( sWldDir );
 						XbWorld w = XbWorld.Read( Master, Entry );
+						if( SecondCompile.Needs( w ) ) Twice.Add( sWorld );
 						// (--recover: the lightmap-only lights, sky, ambient floor and non-blocking occluders, from the lightmaps)
 						LmRecovery Rec = !bRecover ? null : (bRefit ? null : LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) )) ?? LmRecovery.Run( Master, w, 300000 );
 						DecompileWorld.Result r = LmRecovery.DecompileWith( w, sWorld, Rec );
@@ -4967,6 +4969,8 @@ namespace Unpasm {
 					}
 				}
 			}
+			// (a run of named worlds would leave the others out of the list)
+			if( Wanted.Count == 0 ) SecondCompile.Write( asArgs[2], Twice );
 			Console.WriteLine( "unpasm: {0} worlds written, {1} failed ({2}).", nWritten, nFailed, OutLayout.Describe() );
 			return nFailed > 0 ? 2 : 0;
 		}

@@ -96,7 +96,14 @@ namespace Unpasm {
 
 		// A world's lightmapped triangles by their corners (lmcompare's key): lightmap and UVs in key order...
 		public static Dictionary<string, Tuple<XbTex, double[]>> Lit( Mst m, XbWorld w ) {
-			var D = new Dictionary<string, Tuple<XbTex, double[]>>();
+			return LitAll( m, w ).ToDictionary( kv => kv.Key, kv => kv.Value[0] );
+		}
+
+		// The same, every triangle of a key in the master's order: stacked triangles with the same corners and side (Station 2's
+		// decals, Morbot 1's floors) each have their own lightmap, and the first alone stood for all of them, so lmmap counted
+		// retail against retail 1.6 off on Station 2...
+		public static Dictionary<string, List<Tuple<XbTex, double[]>>> LitAll( Mst m, XbWorld w ) {
+			var D = new Dictionary<string, List<Tuple<XbTex, double[]>>>();
 			var Cache = new Dictionary<string, XbTex>( StringComparer.OrdinalIgnoreCase );
 			foreach( XbMesh Mesh in w.Meshes ) foreach( XbMaterial Mtl in Mesh.Materials ) {
 				if( Mtl.LightMaps.Count == 0 || Mtl.LightMaps[0].Tex == null ) continue;
@@ -113,7 +120,9 @@ namespace Unpasm {
 						string[] k = v.Select( x => string.Format( IC, "{0:F2},{1:F2},{2:F2}", x.Pos.X, x.Pos.Y, x.Pos.Z ) ).ToArray();
 						int[] o = Enumerable.Range( 0, 3 ).OrderBy( j => k[j], StringComparer.Ordinal ).ToArray();
 						string sKey = k[o[0]] + "|" + k[o[1]] + "|" + k[o[2]] + Side( o );
-						if( !D.ContainsKey( sKey ) ) D[sKey] = Tuple.Create( T, o.SelectMany( j => new double[] { v[j].LMU[nSet], v[j].LMV[nSet] } ).ToArray() );
+						List<Tuple<XbTex, double[]>> L;
+						if( !D.TryGetValue( sKey, out L ) ) D[sKey] = L = new List<Tuple<XbTex, double[]>>();
+						L.Add( Tuple.Create( T, o.SelectMany( j => new double[] { v[j].LMU[nSet], v[j].LMV[nSet] } ).ToArray() ) );
 					}
 				}
 			}

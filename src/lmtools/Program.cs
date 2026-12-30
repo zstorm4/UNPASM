@@ -120,6 +120,7 @@ namespace Unpasm {
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "a6":			return A6Lab.Run( asArgs );
+				case "build":		return PasmBuild.Run( asArgs );
 				case "list":		return _List( asArgs );
 				case "a2":			return A2Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
@@ -3749,6 +3750,7 @@ namespace Unpasm {
 			Console.Error.WriteLine( "lmtools list <mst> [<ext>]" );
 			Console.Error.WriteLine( "lmtools textures <mst> <out folder> [--layout <tree>] [<name> ...]" );
 			Console.Error.WriteLine( "lmtools comparetga <our folder> <originals tree>" );
+			Console.Error.WriteLine( "lmtools build --pasm <pasm.exe> [--out <output folder>]  (build --help)" );
 			Console.Error.WriteLine( "lmtools raw <mst> <out folder> [<ext>]" );
 			Console.Error.WriteLine( "lmtools meshes <mst> <out folder> [--flat] [--jobs <n>] [<name> ...]" );
 			Console.Error.WriteLine( "lmtools assets <mst> <out folder> [mtx cam csv fpr rdx wvb sfb gt fnt]" );
@@ -4754,6 +4756,7 @@ namespace Unpasm {
 				}
 			}
 			int nWritten = 0, nFailed = 0;
+			List<string> Twice = new List<string>();		// (the worlds that need a second compile: SecondCompile.cs)
 			Dictionary<string, MaxColors> LoadedScenes = new Dictionary<string, MaxColors>( StringComparer.OrdinalIgnoreCase );
 			bool bRecover = Wanted.Remove( "--recover" );
 			// (--refit: fit even where a stored answer matches, Recovered\<world>.txt beside unpasm.exe)
@@ -4786,6 +4789,7 @@ namespace Unpasm {
 						string sWldDir = Path.Combine( asArgs[2], OutLayout.Folder( sWorld + ".wld", Path.Combine( "Worlds", sWorld ) ) );
 						Directory.CreateDirectory( sWldDir );
 						XbWorld w = XbWorld.Read( Master, Entry );
+						if( SecondCompile.Needs( w ) ) Twice.Add( sWorld );
 						// (--recover: the lightmap-only lights, sky, ambient floor and non-blocking occluders, from the lightmaps)
 						LmRecovery Rec = !bRecover ? null : (bRefit ? null : LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) )) ?? LmRecovery.Run( Master, w, 300000 );
 						DecompileWorld.Result r = LmRecovery.DecompileWith( w, sWorld, Rec );
@@ -4967,6 +4971,8 @@ namespace Unpasm {
 					}
 				}
 			}
+			// (a run of named worlds would leave the others out of the list)
+			if( Wanted.Count == 0 ) SecondCompile.Write( asArgs[2], Twice );
 			Console.WriteLine( "unpasm: {0} worlds written, {1} failed ({2}).", nWritten, nFailed, OutLayout.Describe() );
 			return nFailed > 0 ? 2 : 0;
 		}
@@ -5759,10 +5765,11 @@ namespace Unpasm {
 						if( bLmUvs ) {
 							sAid += "generate_lightmap_uvs=1\r\n";
 						}
-						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm's .aid has no key for it (it comes from pasm's
-						// "generate vertex radiosity" setting, or this flag in an existing master file), so a note...
+						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm has no setting and no .aid key for it.  It sets the flag in the
+						// mesh's directory entry when it compiles a world that places the mesh vertex-lit (ApeToWorldFile.cpp 719,
+						// CompileDlg.cpp 1476-1482) and keeps it from then on, so a note...
 						if( (Entry.Flags & 0x1) != 0 ) {
-							sAid += "# vertex radiosity: the shipped mesh was built for it (master file APE_ENTRY_FLAGS_VERTRAD); turn on pasm's vertex radiosity setting\r\n";
+							sAid += "# vertex radiosity: the master's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
 							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";

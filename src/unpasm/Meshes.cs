@@ -157,10 +157,11 @@ namespace Unpasm {
 						if( bLmUvs ) {
 							sAid += "generate_lightmap_uvs=1\r\n";
 						}
-						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm's .aid has no key for it (it comes from pasm's
-						// "generate vertex radiosity" setting, or this flag in an existing master file), so a note...
+						// Vertex radiosity (APE_ENTRY_FLAGS_VERTRAD): pasm has no setting and no .aid key for it.  It sets the flag in the
+						// mesh's directory entry when it compiles a world that places the mesh vertex-lit (ApeToWorldFile.cpp 719,
+						// CompileDlg.cpp 1476-1482) and keeps it from then on, so a note...
 						if( (Entry.Flags & 0x1) != 0 ) {
-							sAid += "# vertex radiosity: the shipped mesh was built for it (master file APE_ENTRY_FLAGS_VERTRAD); turn on pasm's vertex radiosity setting\r\n";
+							sAid += "# vertex radiosity: the master's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
 							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";

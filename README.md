@@ -15,7 +15,7 @@ msts"). It says at the start which one it was given. Any other build is tried, w
 Download it from the repository's **Releases** page (https://github.com/zstorm4/UNPASM/releases):
 
 ```
-unpasm-<date>.zip          unpasm.exe, lmtools.exe and Recovered Data\ in one folder: unzip and run
+unpasm-<date>.zip          unpasm.exe, lmtools.exe, Recovered Data\ and this README in one folder: unzip and run
 unpasm.exe                 the tool on its own (it needs the Recovered Data\ folder from the zip beside it)
 lmtools.exe                the project's own workbench (see "Two programs" below); you do not need it
 ```
@@ -39,12 +39,14 @@ It needs the internet once, on its first run, to download the recovered lightmap
    |---|---|---|
    | 1 Textures | `TGA\...\*.tga` and `.aid` (and empty `LightMaps\` and `VIS\` folders for pasm's bakes) | 45 s |
    | 2 Object meshes | `APE\*.ape` and `.aid` | 15 s with the saved mesh orders (one process a core); minutes without |
-   | 3 Worlds | `<world>.wld` and `.aid` at the top, reports in `Worlds\<world>\` | about 3 min |
+   | 3 Worlds | `<world>.wld` and `.aid` at the top, reports in `Worlds\<world>\`; `_second_compile.txt` (see "What pasm needs") | about 3 min |
    | 4 Other assets | `CAM CSV FPR RDX WVB SFB GT FNT SMA` (a GameCube mst: `RDG` too) | 10 s |
    | 5 Animations | `MTX\*.mtx` and `.aid` | about 2.5 min with the saved search results |
 
 4. The window stays open until you press Enter. The full report of every step is in
    `_unpasm_log.txt` in the output folder.
+5. Compile the output in pasm: "What pasm needs" below has pasm's settings, the command that does every compile for you
+   (`unpasm build`), and the same steps by hand.
 
 The output folder is laid out as pasm's local folder. unpasm replaces files of the same name and
 deletes nothing else.
@@ -156,60 +158,103 @@ The European msts' level tables have a `$` in their names (`we01mult01$.csv` for
 
 ## What pasm needs
 
-unpasm only writes files. To compile them you need pasm itself (it is not part of this folder).
+unpasm only writes files. To compile them you need pasm itself, the 2003 `pasm.exe` (it is not part of this folder).
 
-- **Local folder.** In pasm's Settings dialog set the local folder (and the library and library-lock
-  folders) to unpasm's output folder, the master file name to `mettlearms`, and the Xbox master
-  folder to where the new `mettlearms_xb.mst` should go. pasm keeps these in `pasm.ini` (in the
-  Windows folder, or `%LOCALAPPDATA%\VirtualStore\Windows` without admin rights) and in a
-  `default.cfg` in its config folder; with no `pasm.ini` it opens the Settings dialog by itself.
-- **Disable library support** must be on (compile from the local folder only), **Xbox format** on,
-  the other platforms off.
-- **A whole mst takes 3 to 3.5 hours** to compile (12 cores); the lightmap bakes are most of that.
-  At the next rescan pasm lists about 17,000 files again: lightmaps it wrote for placed objects and left out of the
-  mst. The next compile puts them in.
-- **An empty master folder gives a whole new mst.** With an existing mst, pasm compiles only
-  the files that are new or newer than their entry in it.
-- unpasm's reports (`*.txt`, in the top folder and in `Worlds\`, `MTX\`, `SMA\`) can stay: pasm's scan skips the
-  file types in its `IGNORE FILE EXT` setting, which includes `*.txt` by default.
+### pasm's settings
+
+Set these once. "Settings" is Edit, Configuration Settings; pasm opens it by itself when it has no `pasm.ini`.
+
+| In pasm | Set to |
+|---|---|
+| Settings: Xbox master file dir | an empty folder: the new `mettlearms_xb.mst` goes there |
+| Settings: GC master file dir, Log file dir, File extraction dir, Config file dir | any folders of your own, outside unpasm's output |
+| Settings: Master file | `mettlearms` |
+| Settings: Local dir, Library dir, Library lock dir | unpasm's output folder, all three |
+| Settings: Do not compile these file extensions | must have `*.txt` (it does by default); add `*.vis;*.bat;*.rmp;` |
+| Edit menu: Disable Library Support | ticked: pasm compiles from the local folder only |
+| Platform menu | Xbox |
+| View menu: Hold Compile Stats | not ticked (only `unpasm build` needs this) |
+| Main window: Ignore VIS, Reuse perfect match VIS only, Disable Stripping, Cut textures by 1/2 | not ticked (pasm unticks them each time it starts) |
+
+- The lighting quality and lightmap size in the main window do not matter: each world's `.aid` sets its own. Leave SubSampling at 0. pasm has no
+  setting for vertex radiosity and needs none.
+- pasm keeps these in `pasm.ini` (in the Windows folder, or `%LOCALAPPDATA%\VirtualStore\Windows` without admin rights) and
+  in `default.cfg` in its config folder. It rewrites both as it works: edit them only while pasm is closed.
+
+### Compiling the whole mst with one command
+
+```
+unpasm build --pasm <pasm.exe> [--out <unpasm's output folder>] [--from <step>] [--check] [--yes]
+```
+
+runs your own pasm through every step below ("by hand") and leaves the whole mst in pasm's Xbox master folder. It takes about
+3.5 hours and asks nothing on the way. pasm must be closed, set up as in the table, and have no `mettlearms_xb.mst` in its master folder.
+
+- **It checks first**: pasm's settings, its folders, and that no pasm is running. What is not as it must be is listed, and nothing is
+  started. It never changes pasm's settings. `--check` does only this part.
+- It empties `LightMaps\` and `VIS\` (it says what is in them, and asks if there is anything; `--yes` answers that), starts pasm for
+  each step, asks it for its own Local Rescan & Compile, waits, and closes it.
+- **After each step it checks** which worlds pasm baked and compiled. It stops if pasm closes or crashes, reports files with errors, or
+  bakes a world it should not have. The mst is then put back as it was before that step (pasm cannot
+  open one whose compile was cut off), and `--from second` or `--from bakeonly` goes on with it, so that the long first step need
+  not be done again. The first step itself cannot be gone on with.
+- It presses No on pasm's "Open the error log file?". Any other box pasm opens is shown in unpasm's window and waits for you.
+- The log, and pasm's own messages of each step, are in `<output folder>_build\`. Messages about textures pasm could not open and
+  warnings in scripts are normal: retail's worlds name textures its mst does not have.
+- `--out` is only a check: the folder pasm compiles is the one in its own settings, and the two must be the same.
+- pasm shows its window while it works. Ctrl+C ends unpasm, not a compile pasm has begun.
+
+### Compiling the whole mst by hand
+
+**1. Everything.** Start pasm with no mst in the master folder and press **Local Rescan & Compile**. It takes
+**3 to 3.5 hours**; the lightmap bakes are most of that. pasm asks nothing during the run. Do not open or change
+the output folder's files while it works.
+
+After this compile pasm lists about **17,000 files again** at the next rescan. That is normal: they are lightmaps pasm itself
+wrote for placed objects and left out of the mst. The next compile puts them in.
+
+**2. The second compile of some worlds.** `_second_compile.txt` in the output folder lists the worlds (13 of the retail
+mst's 58). In the mst, their bump mapping data (the basis vectors, two directions a vertex) is zero on some vertices. pasm
+writes those zeros only when it compiles a world again from its own `VIS\` file, never in a world's first compile. Leave
+`VIS\` and `LightMaps\` as they are, give only those `.wld` files a new time, and press Local Rescan & Compile again. For the
+retail mst, in PowerShell, in the output folder:
+
+    'we03multi03.wld','we06multi06.wld','we07multi07.wld','wecdsneak01.wld','wecrruins02.wld','wedmmines03.wld','wemccity_02.wld','wemccity_03.wld','wemccity_05.wld','wessstatn01.wld','wewjjourn02.wld','wewrresrch4.wld','wewtrace_01.wld' | ForEach-Object { (Get-Item $_).LastWriteTime = Get-Date }
+
+No world is baked again, so it takes minutes. Do this for these worlds only: a second compile of any other world with bump maps
+puts zeros where the mst has none. Skip it and only these bytes differ from the mst; the lighting is the same.
+
+**3. Reactor 1.** Retail's bake of `werrreactr1` had an older version of the mesh `gormpmain1` than the one the mst ships.
+unpasm writes it to `<output folder>_bake_only\`, with the steps in the `.txt` beside it. In short:
+
+1. Keep `APE\gormpmain1.ape` somewhere outside the output folder, and put the older one in its place.
+2. Delete `VIS\werrreactr1.vis` and the folder `LightMaps\werrreactr1`. pasm saves each world's visibility data in `VIS\` and,
+   while the world's own geometry is unchanged, uses it again instead of baking the world anew. Swapping a placed mesh does not
+   change the world's geometry, so without this step pasm keeps Reactor 1's first bake, made with the newer mesh.
+3. Give `APE\gormpmain1.ape` and `werrreactr1.wld` a new time, then Local Rescan & Compile (about 10 minutes).
+4. Put the kept `gormpmain1.ape` back, with a new time, then Local Rescan & Compile once more: only the mesh is compiled.
+
+Skip it and only that world's lighting near the mesh is a little off.
+
+### Good to know
+
+- **With an existing mst, pasm compiles only the files whose time differs from their entry in it.** An empty master folder
+  gives a whole new mst.
+- **Keep `VIS\` and `LightMaps\` after a compile.** If you empty them and compile one of the listed worlds again, that is a first
+  compile, and it needs its second one again.
 - **`LightMaps\` and `VIS\` start empty**, and pasm fills them with its own bakes. unpasm does not put retail's
   lightmaps there, although the mst holds them: with retail's 2,004 lightmaps in `LightMaps\` the 2003 pasm
   crashes a few minutes into a whole build, and with the folder empty the same build goes through.
   pasm writes its bakes there under the same names. To look at retail's lightmaps, run with `--retail-lightmaps`:
   they are decoded into `<output folder>_retail_lightmaps`, beside the output, never inside it. Do not copy them in.
-- **`<output folder>_bake_only\`** holds a mesh retail's bake had in an older version than the one the mst ships
-  (Reactor 1's `gormpmain1`). It is for that world's bake only: step 2 below says how to use it (the `.txt` beside it
-  misses one step). Skip it and only that world's lighting near the mesh is a little off.
-- **Use the 2003 `pasm.exe`** if you have the choice. The later `pasm3.exe` lays out some lightmap
-  charts wrongly (faces at exactly 45 degrees), and the recovered data was tuned against the 2003 build.
-
-### Two more compiles for retail's exact bytes
-
-After the whole mst (and the compile that puts in the 17,000 files, which the first step below can be):
-
-1. **13 worlds a second time.** In retail's mst, the bump-mapping data of 13 worlds (two directions a vertex, the basis
-   vectors) is zero on vertices whose material has no bump map. pasm writes those zeros only when it compiles a world again
-   from its own `VIS\` file, never in a world's first compile. Leave `VIS\` and `LightMaps\` as they are, give only these
-   `.wld` files a new time, and compile again. In PowerShell, in the output folder:
-
-       'we03multi03.wld','we06multi06.wld','we07multi07.wld','wecdsneak01.wld','wecrruins02.wld','wedmmines03.wld','wemccity_02.wld','wemccity_03.wld','wemccity_05.wld','wessstatn01.wld','wewjjourn02.wld','wewrresrch4.wld','wewtrace_01.wld' | ForEach-Object { (Get-Item $_).LastWriteTime = Get-Date }
-
-   No world is baked again, so it takes minutes. Do it for these 13 only: a second compile of any other world with bump maps
-   puts zeros where retail's mst has none. Skip it and only these bytes differ; the lighting is the same.
-2. **Reactor 1** (`werrreactr1`), with the older `gormpmain1` from `<output folder>_bake_only\`. The `.txt` beside it misses the
-   second of these steps; use these instead:
-   1. Keep `APE\gormpmain1.ape` somewhere outside the output folder, and copy the older one in its place.
-   2. Delete `VIS\werrreactr1.vis`, `VIS\werrreactr1.bat` and the folder `LightMaps\werrreactr1`. pasm saves each world's
-      visibility data in `VIS\` and, while the world's own geometry is unchanged, uses it again instead of baking the world
-      anew. Swapping a placed mesh does not change the world's geometry, so without this step pasm keeps Reactor 1's first
-      bake, made with the newer mesh.
-   3. Give `APE\gormpmain1.ape` and `werrreactr1.wld` a new time, then compile (about 10 minutes).
-   4. Put the kept `gormpmain1.ape` back, give it a new time, and compile once more (only the mesh is compiled).
+- unpasm's reports (`*.txt`, in the top folder and in `Worlds\`, `MTX\`, `SMA\`) can stay: pasm's scan skips them.
+- **Use the 2003 `pasm.exe`.** The later `pasm3.exe` lays out some lightmap charts wrongly (faces at exactly 45 degrees), and
+  the recovered data was tuned against the 2003 build.
 
 ## How close it comes to retail
 
 Checked on 12/30/2026: this version run as a user would (the recovered data downloaded from GitHub), its output compiled
-by the 2003 `pasm.exe` into one new mst with the steps above, and that mst compared with retail's entry by entry,
+by the 2003 `pasm.exe` into one new mst with `unpasm build`, and that mst compared with retail's entry by entry,
 on a PC whose CPU does Intel's arithmetic (see "Animations and your CPU"):
 
 | Entries | Count | Against retail's |
@@ -220,7 +265,7 @@ on a PC whose CPU does Intel's arithmetic (see "Animations and your CPU"):
 | AI graphs (`.gt`) | 55 | all equal apart from pasm's memory bytes |
 | Animations (`.mtx`) and cameras (`.cam`) | 588 and 20 | all byte for byte |
 | Tables, particles, load lists, sounds, sound banks, fonts, scripts (`.csv .fpr .rdx .wvb .sfb .fnt .sma`) | 1,603 | all byte for byte |
-| The game's textures (`.tga`, not lightmaps) | 2,005 | 93 byte for byte, 3 equal apart from compressor leftovers (below), 1,909 differ |
+| The game's textures (`.tga`, not lightmaps) | 2,005 | 96 byte for byte, 3 equal apart from compressor leftovers (below), 1,906 differ |
 
 **The game's textures** are the one kind that does not come back. The mst holds them DXT compressed; unpasm writes each
 as a `.tga` decoded from those blocks, and pasm compresses it again. Retail's were compressed from the designers' original
@@ -363,8 +408,9 @@ file is missing. `--layout pasm` (the default) is the layout described everywher
   to retail").
 - Seven assets the worlds use are not in the retail mst at all (three textures, four meshes). unpasm writes stand-ins
   for the four meshes, built from what the game draws there, so the worlds bake as retail's did.
-- Retail's exact bytes need the two extra compiles in "What pasm needs".
+- Retail's exact bytes need the four compiles in "What pasm needs" (`unpasm build` does them).
 - On a CPU that does not do Intel's arithmetic, animations and cameras play like retail's but are not its bytes.
+- The rebuilt msts have not been tried in the games.
 
 ## Two programs, one source
 
@@ -388,6 +434,6 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1 [-OutDir <folder>]
 ```
 
 uses the C# compiler that comes with Windows and builds both programs in one run: `dist\unpasm.exe`,
-`dist\lmtools.exe` and `dist\Recovered Data\` (its README and the script include library; the world files and
-tables are downloaded at runtime). `-OutDir <folder>` writes them there instead of `dist\` (for a test build).
+`dist\lmtools.exe`, `dist\README.md` (this file) and `dist\Recovered Data\` (its README and the script include library; the
+world files and tables are downloaded at runtime). `-OutDir <folder>` writes them there instead of `dist\` (for a test build).
 `CUTS.md` lists what lmtools has that unpasm leaves out.

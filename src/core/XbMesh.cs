@@ -171,6 +171,7 @@ namespace Unpasm {
 		public uint Offset, LMOffset, BasisOffset;
 		public uint Group;		// (GcMesh.cs: the GameCube buffer its vertices are from with the segment they are in, whose bone's space they are in, and the step its positions are rounded to)
 		public float PosStep;
+		public int BasisZeros;		// (vertices whose basis vectors are all zero: SecondCompile.cs)
 		// The vertex format (FDX8VB_InfoTable[nInfoIndex])...
 		public int OffsetPos, OffsetWeight = -1, OffsetNorm = -1, OffsetColor = -1, OffsetTC = -1, WeightCount, TCCount;
 	}
@@ -416,6 +417,11 @@ namespace Unpasm {
 				// (the bump-mapped VB's tangent and binormal a vertex, FDX8BasisVectors_t: fdx8load.cpp)...
 				if( VB.BasisOffset != 0 ) {
 					_Name( VB.BasisOffset, VB.VtxCount * 24, "basis vectors" );
+					for( int j = 0; j < VB.VtxCount && VB.BasisOffset + (j + 1) * 24 <= a.Length; j++ ) {
+						int k = 0;
+						while( k < 24 && a[VB.BasisOffset + j * 24 + k] == 0 ) k++;
+						if( k == 24 ) VB.BasisZeros++;
+					}
 				}
 				VBs.Add( VB );
 			}

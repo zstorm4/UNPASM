@@ -161,7 +161,26 @@ namespace Unpasm {
 				Directory.CreateDirectory( sDir );
 				string sWorlds = string.Join( ", ", PlacedBy[r.Placed] );
 				File.WriteAllBytes( Path.Combine( sDir, r.Placed + ".ape" ), Ape.Write() );
-				File.WriteAllText( Path.Combine( sDir, r.Placed + ".txt" ), string.Format( "{0}.ape here is an older version of the mesh, the one retail's lightmaps and vertex colours of {1} were baked with. The master ships a later one, and that is the one in pasm's local folder.\r\n\r\n1. Compile everything as usual.\r\n2. Keep pasm's local {2}\\{0}.ape somewhere, and put this one in its place.\r\n3. Give {1}'s .wld a new time (save it again), then Rescan and Compile.\r\n4. Put the kept {0}.ape back, with a new time, then Rescan and Compile: only the mesh is compiled.\r\n", r.Placed, sWorlds, OutLayout.Folder( r.Placed + ".ape", "APE" ) ) );
+				string sApe = Path.Combine( OutLayout.Folder( r.Placed + ".ape", "APE" ), r.Placed + ".ape" );
+				File.WriteAllLines( Path.Combine( sDir, r.Placed + ".txt" ), new[] {
+					string.Format( "{0}.ape here is an older version of the mesh, the one retail's lightmaps and vertex colours of {1} were baked with. The master ships a later one, and that is the one in pasm's local folder.", r.Placed, sWorlds ),
+					"",
+					"The lines to paste are for PowerShell, in pasm's local folder.",
+					"",
+					"1. Compile everything as usual.",
+					string.Format( "2. Keep pasm's local {0} somewhere outside that folder, and put this one in its place.", sApe ),
+					string.Format( "3. Delete {0}. pasm uses a world's .vis again as long as its .wld has not changed, and then does not bake the world again:", string.Join( ", ", PlacedBy[r.Placed].Select( s => "VIS\\" + s + ".vis and the folder LightMaps\\" + s ) ) ),
+					"",
+					"Remove-Item -Recurse " + string.Join( ",", PlacedBy[r.Placed].Select( s => "'VIS\\" + s + ".vis','LightMaps\\" + s + "'" ) ),
+					"",
+					string.Format( "4. Give {0} and the .wld of {1} a new time, then Local Rescan & Compile: the world is baked again.", sApe, sWorlds ),
+					"",
+					SecondCompile.NewTimeLine( new[] { sApe }.Concat( PlacedBy[r.Placed].Select( SecondCompile.WldPath ) ) ),
+					"",
+					string.Format( "5. Put the kept {0}.ape back, with a new time, then Local Rescan & Compile: only the mesh is compiled.", r.Placed ),
+					"",
+					SecondCompile.NewTimeLine( new[] { sApe } )
+				} );
 				Console.WriteLine( "unpasm: {0}.ape as {1} was baked with it written to {2} (not for the local folder: {0}.txt there says how to use it)", r.Placed, sWorlds, sDir );
 			}
 		}

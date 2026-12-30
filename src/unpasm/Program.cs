@@ -18,6 +18,7 @@
 //        [--steps <step,...>] [--layout pasm|blender] [--retail-lightmaps] [--data <folder>] [--offline]
 //        [--update-data] [--yes]
 // unpasm --cpucheck
+// unpasm build --pasm <pasm.exe> [--out <output folder>]: has the user's pasm compile the output (core\PasmBuild.cs)
 //
 // The same tree builds lmtools.exe (core\ + lmtools\, LMTOOLS defined): every command of the development
 // unpasm, the simulator and fitter among them (build.ps1).
@@ -38,6 +39,7 @@
 //                      texture tree, with the development tool's --layoutcsv rules for files it does not name.
 // 12/17/26 Claude      --anims search / keys: the 30 fps rebuild's full search, or none of it (Assets.cs, Rev30.cs).
 // 12/17/26 Claude      A progress bar for each step and the whole run's share done, with the time left, in the window's title.
+// 12/30/26 Claude      build (PasmBuild.cs).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -65,7 +67,7 @@ namespace Unpasm {
 			_Console = Console.Out;
 			int nResult;
 			try {
-				nResult = _Run( asArgs );
+				nResult = asArgs.Length > 0 && asArgs[0] == "build" ? PasmBuild.Run( asArgs ) : _Run( asArgs );
 			} catch( Exception e ) {
 				Console.SetOut( _Console );
 				_Say( "unpasm: " + e.Message );
@@ -109,6 +111,9 @@ namespace Unpasm {
 			_Console.WriteLine( "  --update-data      downloads the recovered data again even when the copy here is the newest." );
 			_Console.WriteLine( "  --yes              no questions: the default output folder, an output folder that is not empty accepted." );
 			_Console.WriteLine( "  --cpucheck         only says whether this CPU does the arithmetic retail's build PC did (see README)." );
+			_Console.WriteLine();
+			_Console.WriteLine( "  unpasm build --pasm <pasm.exe> [--out <output folder>]: your own pasm compiles the output into the whole master." );
+			_Console.WriteLine( "                     unpasm build --help says how." );
 		}
 
 		// A line on the console and in the log...

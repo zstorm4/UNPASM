@@ -3,7 +3,7 @@
 #   unpasm.exe   core\ + unpasm\                    the master back into pasm's local folder (the five steps)
 #   lmtools.exe  core\ + lmtools\, LMTOOLS defined  every command of the development unpasm: the extraction
 #                                                   steps, the lightmap simulator and fitter, the checks
-# into ..\dist (or -OutDir <folder>, so that a test build never overwrites dist), with dist\Recovered Data\ (README.txt
+# with the repository's README.md, into ..\dist (or -OutDir <folder>, so that a test build never overwrites dist), with dist\Recovered Data\ (README.txt
 # and Script Includes\ from "Recovered Data" here; its Worlds\ and Tables\ are downloaded by unpasm.exe at runtime from
 # their GitHub repository: DataDownload.cs).  lmtools reads its data beside lmtools.exe, as the development tool did:
 # Recovered\, pasmlayout.csv, lmpass.csv, lmtexel.csv, standins.csv, small_include\ (core\DataFiles.cs).
@@ -33,4 +33,5 @@ if (Test-Path $Data) { Remove-Item -Recurse -Force $Data }
 New-Item -ItemType Directory -Force $Data | Out-Null
 Copy-Item (Join-Path $Here 'Recovered Data\README.txt') $Data
 Copy-Item -Recurse (Join-Path $Here 'Recovered Data\Script Includes') $Data
-Write-Host "built $Dist\unpasm.exe, $Dist\lmtools.exe and $Data"
+Copy-Item (Join-Path (Split-Path -Parent $Here) 'README.md') $Dist
+Write-Host "built $Dist\unpasm.exe, $Dist\lmtools.exe $Data and README.md"

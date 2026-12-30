@@ -65,6 +65,28 @@ namespace Unpasm {
 					var Objects = wr.Shapes.Where( s => s.Type == XbWorld.SHAPE_MESH && !string.IsNullOrEmpty( s.MeshName ) && (s.MeshInstFlags & 0x8) != 0 ).Select( s => Tuple.Create( LmScene.CasterName( s ), s.Mtx ) ).ToList();
 					LmScene S = LmScene.Build( R, wr, Objects, nSamples );
 					var Lit = LightRefine.Lit( B, wb );
+					// (each of retail's triangles paired with the rebuild's of the same key and the same place among them, the place
+					// found by its own lightmap UVs among retail's: stacked triangles with the same corners each keep their own
+					// lightmap, where the first alone stood for all of them before (retail against retail 1.6 off on Station 2)...)
+					var LitR = LightRefine.LitAll( R, wr );
+					var LitB = LightRefine.LitAll( B, wb );
+					var TriPick = new Tuple<XbTex, double[]>[S.TriData.Count];
+					for( int t = 0; t < S.TriData.Count; t++ ) {
+						List<Tuple<XbTex, double[]>> Lr, Lb;
+						if( !LitB.TryGetValue( S.TriKeys[t], out Lb ) ) continue;
+						int nAt = 0;
+						if( Lb.Count > 1 && LitR.TryGetValue( S.TriKeys[t], out Lr ) ) {
+							int[] o = S.TriOrder[t];
+							double[] uvT = S.TriUV[t], uvK = o.SelectMany( j => new[] { uvT[2 * j], uvT[2 * j + 1] } ).ToArray();
+							for( int j = 0; j < Lr.Count; j++ ) {
+								if( Lr[j].Item1.Width != S.TriTex[t].Width || Lr[j].Item1.Height != S.TriTex[t].Height ) continue;
+								bool bSame = true;
+								for( int c = 0; c < 6 && bSame; c++ ) if( Math.Abs( Lr[j].Item2[c] - uvK[c] ) > 1e-6 ) bSame = false;
+								if( bSame ) { nAt = j; break; }
+							}
+						}
+						TriPick[t] = Lb[Math.Min( nAt, Lb.Count - 1 )];
+					}
 					// (-vertlit: the rebuild's vertex-lit corners, position and colour 0-255, of materials without a lightmap)
 					List<double[]> VertLit = new List<double[]>();
 					if( asArgs.Contains( "-vertlit" ) ) {
@@ -85,8 +107,8 @@ namespace Unpasm {
 					for( int i = 0; i < N; i++ ) {
 						LmSample s = S.Samples[i];
 						Ret[i] = new[] { s.R, s.G, s.B };
-						Tuple<XbTex, double[]> t;
-						if( !Lit.TryGetValue( s.TriKey, out t ) ) continue;
+						Tuple<XbTex, double[]> t = s.TriIdx >= 0 ? TriPick[s.TriIdx] : null;
+						if( t == null && (s.TriIdx >= 0 || !Lit.TryGetValue( s.TriKey, out t )) ) continue;
 						double[] uv = t.Item2, w = s.Bary;
 						double[] c = LightRefine.Sample( t.Item1, w[0] * uv[0] + w[1] * uv[2] + w[2] * uv[4], w[0] * uv[1] + w[1] * uv[3] + w[2] * uv[5] );
 						Reb[i] = new[] { (int)Math.Round( c[0] ), (int)Math.Round( c[1] ), (int)Math.Round( c[2] ) };
@@ -170,8 +192,8 @@ namespace Unpasm {
 						int[] PR = { (int)Math.Round( cR[0] ), (int)Math.Round( cR[1] ), (int)Math.Round( cR[2] ) };
 						ImgR[k] = Shown( PR );
 						// (the rebuild's lightmap at the same point, by the key's corner order)
-						Tuple<XbTex, double[]> lt;
-						if( !Lit.TryGetValue( S.TriKeys[t], out lt ) ) {
+						Tuple<XbTex, double[]> lt = TriPick[t];
+						if( lt == null ) {
 							// (the picture only: a face the rebuild has wound the other way is still the surface drawn there;
 							// we03's two ground slivers, which retail's stripper turned over after the bake...)
 							string sKey = S.TriKeys[t];

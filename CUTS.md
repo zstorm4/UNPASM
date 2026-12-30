@@ -25,6 +25,8 @@ lights-file parser and writer that were `LmApply.ParseLights` / `Orient` / `_New
 keeps the fitter's half of the partial class `LmRecovery`: `Run`, `Store`), and `LmUncut.ApplyFrom` (`Uncut.cs`), which lmtools'
 `worlds --recover` calls in place of its inline copy.
 
+Since 12/30 also `PasmBuild.cs`: the `build` command of both programs (the user's pasm driven through the steps in README.md).
+
 How it was checked: `work\split\cstok.py` preprocesses each source for both programs and compares it as code (comments and layout aside)
 with the development and the shipping source of 12/11: everything is the same but the de-duplication above and the usage text (lmtools
 says lmtools). Then both programs' outputs were compared byte for byte with the two exes they replace (NOTES.md, 12/11).

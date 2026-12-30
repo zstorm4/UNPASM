@@ -18,6 +18,7 @@
 // 12/10/26 Claude      From the development unpasm (12/09): "#! fold", "#! nofold", "#! orderwind", "#! u1tag", "#! backs", "#! uncut...".
 // 12/11/26 Claude      One copy for unpasm and lmtools: lmtools' LmApply, LightRefine and LmRecovery (lmtools\LightFit.cs, the
 //                      fitter's half) use these; UNPASM_VRTESTS / UNPASM_TURNFOLD and the sky detail switch in lmtools only.
+// 12/29/26 Claude      "#! lmlights first" (the cloud's fitter).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -162,6 +163,9 @@ namespace Unpasm {
 		// ("#! orderwind": ApplyOrder gives a face and its back (same corners, one material) the places whose compiled triangle winds
 		// as each does; without it the first in the source takes the first place, whichever way it faces: Work5 12/03...)
 		public bool OrderWind;
+		// ("#! lmlights first": the lightmap-only lights stand before the game's own in the world file.  pasm adds a corner's lights
+		// up in the file's order, and the last bit of the sum turns on it: one object colour of Research 2)
+		public bool LMLightsFirst;
 		// ("#! u1tag": unlit materials' layer-0 LIGHTMAP_SLOT tagged with their segment's lightmap name, LmData.TagUnlitSlot; opt-in per
 		// world since 12/03: pasm bakes of the tag won on Repair 1 and Station 1, lost on City 2 and Research 2...)
 		public bool U1Tag;
@@ -300,6 +304,7 @@ namespace Unpasm {
 			R.VrTests = asLines.Any( x => x.Trim() == "#! vrtests" );
 			R.TurnFold = asLines.Any( x => x.Trim() == "#! turnfold" );
 			R.OrderWind = asLines.Any( x => x.Trim() == "#! orderwind" );
+			R.LMLightsFirst = asLines.Any( x => x.Trim() == "#! lmlights first" );
 			R.U1Tag = asLines.Any( x => x.Trim() == "#! u1tag" );
 			R.KindsDirect = asLines.Any( x => x.Trim() == "#! kinds direct" );
 			R.Kinds = R.KindsDirect || asLines.Any( x => x.Trim() == "#! kinds" );
@@ -363,9 +368,10 @@ namespace Unpasm {
 				DecompileWorld.VisCells = Rec != null && Rec.VisCells.Count > 0 ? Rec.VisCells : null;
 				DecompileWorld.NoBlock = Rec != null ? Rec.NoBlock : null;
 				DecompileWorld.ExtraLights = Rec != null ? Rec.Lights : null;
+				DecompileWorld.ExtraLightsFirst = Rec != null && Rec.LMLightsFirst;
 				return DecompileWorld.World( w, sWorld );
 			} finally {
-				Decompile.ForceFold = null; Decompile.NoFoldAll = false; Decompile.NoFoldLM = false; Decompile.NoFold = null; Decompile.ExtraMtlFlags = null; Decompile.VertRadOverride = null; Decompile.VrTests = false; Decompile.TurnFold = false; Decompile.ExtraMtlLight = null; DecompileWorld.NoLMUse = null; DecompileWorld.VisCells = null; DecompileWorld.NoBlock = null; DecompileWorld.ExtraLights = null;
+				Decompile.ForceFold = null; Decompile.NoFoldAll = false; Decompile.NoFoldLM = false; Decompile.NoFold = null; Decompile.ExtraMtlFlags = null; Decompile.VertRadOverride = null; Decompile.VrTests = false; Decompile.TurnFold = false; Decompile.ExtraMtlLight = null; DecompileWorld.NoLMUse = null; DecompileWorld.VisCells = null; DecompileWorld.NoBlock = null; DecompileWorld.ExtraLights = null; DecompileWorld.ExtraLightsFirst = false;
 			}
 		}
 

@@ -125,6 +125,9 @@ Lines marked [from X] are not in Town's file. They are borrowed from world X so 
   #! orderwind
       [from we14] Where a face and its back share corners, each takes the place of the compiled triangle that winds
       the same way. Without this line, the first one in the source takes the first place, whichever way it faces.
+  #! lmlights first
+      [from Research 2] The lightmap-only lights are written before the game's own. pasm adds a corner's lights up in
+      the file's order, and the last bit of the sum can turn on it. An unpasm before 12/29/26 does not know this line.
 
   #! turnfold
       Two-sided faces are kept by their front, where the compiled order shows which one is the front.

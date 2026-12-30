@@ -54,6 +54,7 @@ namespace Unpasm {
 		// Shapes lit but casting no shadow ("#! noblock objNNN": object flag 0x10000, which the compiled master drops)...
 		public static HashSet<int> NoBlock;
 		public static List<ApeLight> ExtraLights;
+		public static bool ExtraLightsFirst;		// (before the game's own lights and the ambient: "#! lmlights first")
 
 		public class Result {
 			public ApeFile Ape;
@@ -199,7 +200,7 @@ namespace Unpasm {
 			Ambient.CoronaTex = Ambient.PerPixelTex = Ambient.ParentBone = "";
 			Ambient.Orientation = _Identity( new Vec3( 0, 0, 0 ) );
 			f.Lights.Add( Ambient );
-			if( ExtraLights != null ) f.Lights.AddRange( ExtraLights );
+			if( ExtraLights != null ) f.Lights.InsertRange( ExtraLightsFirst ? 0 : f.Lights.Count, ExtraLights );
 			if( w.FogStart != 0 || w.FogEnd != 0 ) {
 				ApeFog Fog = new ApeFog();
 				Fog.Start = w.FogStart;

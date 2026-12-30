@@ -178,8 +178,8 @@ unpasm only writes files. To compile them you need pasm itself (it is not part o
   pasm writes its bakes there under the same names. To look at retail's lightmaps, run with `--retail-lightmaps`:
   they are decoded into `<output folder>_retail_lightmaps`, beside the output, never inside it. Do not copy them in.
 - **`<output folder>_bake_only\`** holds a mesh retail's bake had in an older version than the one the mst ships
-  (Reactor 1's `gormpmain1`). It is for that world's bake only; the `.txt` beside it gives the steps. Skip it and only
-  that world's lighting near the mesh is a little off.
+  (Reactor 1's `gormpmain1`). It is for that world's bake only: step 2 below says how to use it (the `.txt` beside it
+  misses one step). Skip it and only that world's lighting near the mesh is a little off.
 - **Use the 2003 `pasm.exe`** if you have the choice. The later `pasm3.exe` lays out some lightmap
   charts wrongly (faces at exactly 45 degrees), and the recovered data was tuned against the 2003 build.
 
@@ -196,9 +196,15 @@ After the whole mst (and the compile that puts in the 17,000 files, which the fi
 
    No world is baked again, so it takes minutes. Do it for these 13 only: a second compile of any other world with bump maps
    puts zeros where retail's mst has none. Skip it and only these bytes differ; the lighting is the same.
-2. **Reactor 1** with the `_bake_only` steps, but first delete `VIS\werrreactr1.vis`, `VIS\werrreactr1.bat` and the folder
-   `LightMaps\werrreactr1`: pasm uses a world's `.vis` again while its `.wld` is unchanged, and then does not bake the world
-   again. (This version's `.txt` leaves that step out.)
+2. **Reactor 1** (`werrreactr1`), with the older `gormpmain1` from `<output folder>_bake_only\`. The `.txt` beside it misses the
+   second of these steps; use these instead:
+   1. Keep `APE\gormpmain1.ape` somewhere outside the output folder, and copy the older one in its place.
+   2. Delete `VIS\werrreactr1.vis`, `VIS\werrreactr1.bat` and the folder `LightMaps\werrreactr1`. pasm saves each world's
+      visibility data in `VIS\` and, while the world's own geometry is unchanged, uses it again instead of baking the world
+      anew. Swapping a placed mesh does not change the world's geometry, so without this step pasm keeps Reactor 1's first
+      bake, made with the newer mesh.
+   3. Give `APE\gormpmain1.ape` and `werrreactr1.wld` a new time, then compile (about 10 minutes).
+   4. Put the kept `gormpmain1.ape` back, give it a new time, and compile once more (only the mesh is compiled).
 
 ## How close it comes to retail
 

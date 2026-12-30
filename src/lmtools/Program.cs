@@ -120,6 +120,7 @@ namespace Unpasm {
 				if( nAllow > 0 && nAllow + 6 < asArgs.Length ) LightFitter.Allow = Enumerable.Range( 1, 6 ).Select( k => double.Parse( asArgs[nAllow + k], System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
 				switch( asArgs[0].ToLowerInvariant() ) {
 				case "a6":			return A6Lab.Run( asArgs );
+				case "build":		return PasmBuild.Run( asArgs );
 				case "list":		return _List( asArgs );
 				case "a2":			return A2Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
@@ -3749,6 +3750,7 @@ namespace Unpasm {
 			Console.Error.WriteLine( "lmtools list <mst> [<ext>]" );
 			Console.Error.WriteLine( "lmtools textures <mst> <out folder> [--layout <tree>] [<name> ...]" );
 			Console.Error.WriteLine( "lmtools comparetga <our folder> <originals tree>" );
+			Console.Error.WriteLine( "lmtools build --pasm <pasm.exe> [--out <output folder>]  (build --help)" );
 			Console.Error.WriteLine( "lmtools raw <mst> <out folder> [<ext>]" );
 			Console.Error.WriteLine( "lmtools meshes <mst> <out folder> [--flat] [--jobs <n>] [<name> ...]" );
 			Console.Error.WriteLine( "lmtools assets <mst> <out folder> [mtx cam csv fpr rdx wvb sfb gt fnt]" );

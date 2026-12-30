@@ -41,7 +41,8 @@ It needs the internet once, on its first run, to download the recovered lightmap
 
 4. The window stays open until you press Enter. The full report of every step is in
    `_unpasm_log.txt` in the output folder.
-5. Compile the output in pasm: "What pasm needs" below has pasm's settings and the four compiles that give the whole master.
+5. Compile the output in pasm: "What pasm needs" below has pasm's settings, the command that does every compile for you
+   (`unpasm build`), and the same steps by hand.
 
 The output folder is laid out as pasm's local folder. unpasm replaces files of the same name and
 deletes nothing else.
@@ -168,6 +169,7 @@ Set these once. "Settings" is Edit, Configuration Settings; pasm opens it by its
 | Settings: Do not compile these file extensions | must have `*.txt` (it does by default); add `*.vis;*.bat;*.rmp;` |
 | Edit menu: Disable Library Support | ticked: pasm compiles from the local folder only |
 | Platform menu | Xbox |
+| View menu: Hold Compile Stats | not ticked (only `unpasm build` needs this) |
 | Main window: Ignore VIS, Reuse perfect match VIS only, Disable Stripping, Cut textures by 1/2 | not ticked |
 
 - The lighting quality and lightmap size in the main window do not matter: each world's `.aid` sets its own. Leave SubSampling at 0. pasm has no
@@ -175,7 +177,30 @@ Set these once. "Settings" is Edit, Configuration Settings; pasm opens it by its
 - pasm keeps these in `pasm.ini` (in the Windows folder, or `%LOCALAPPDATA%\VirtualStore\Windows` without admin rights) and
   in `default.cfg` in its config folder. It rewrites both as it works: edit them only while pasm is closed.
 
-### Compiling the whole master
+### Compiling the whole master with one command
+
+```
+unpasm build --pasm <pasm.exe> [--out <unpasm's output folder>] [--from <step>] [--check] [--yes]
+```
+
+runs your own pasm through every step below ("by hand") and leaves the whole master in pasm's Xbox master folder. It takes about
+3.5 hours and asks nothing on the way. pasm must be closed, set up as in the table, and have no `mettlearms_xb.mst` in its master folder.
+
+- **It checks first**: pasm's settings, its folders, and that no pasm is running. What is not as it must be is listed, and nothing is
+  started. It never changes pasm's settings. `--check` does only this part.
+- It empties `LightMaps\` and `VIS\` (it says what is in them, and asks if there is anything; `--yes` answers that), starts pasm for
+  each step, asks it for its own Local Rescan & Compile, waits, and closes it.
+- **After each step it checks** which worlds pasm baked and compiled. It stops if pasm closes or crashes, reports files with errors, or
+  bakes a world it should not have. The master is then put back as it was before that step (pasm cannot
+  open one whose compile was cut off), and `--from second` or `--from bakeonly` goes on with it, so that the long first step need
+  not be done again. The first step itself cannot be gone on with.
+- It presses No on pasm's "Open the error log file?". Any other box pasm opens is shown in unpasm's window and waits for you.
+- The log, and pasm's own messages of each step, are in `<output folder>_build\`. Messages about textures pasm could not open and
+  warnings in scripts are normal: retail's worlds name textures its master does not have.
+- `--out` is only a check: the folder pasm compiles is the one in its own settings, and the two must be the same.
+- pasm shows its window while it works. Ctrl+C ends unpasm, not a compile pasm has begun.
+
+### Compiling the whole master by hand
 
 **1. Everything.** Start pasm with no master in the master folder and press **Local Rescan & Compile**. It takes
 **3 to 3.5 hours**; the lightmap bakes are most of that. pasm asks nothing during the run. Do not open or change

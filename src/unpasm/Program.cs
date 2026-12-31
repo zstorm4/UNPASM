@@ -19,6 +19,7 @@
 //        [--update-data] [--yes]
 // unpasm --cpucheck
 // unpasm build --pasm <pasm.exe> [--out <output folder>]: has the user's pasm compile the output (core\PasmBuild.cs)
+// unpasm verify <retail .mst> <rebuilt .mst>: the rebuilt mst against retail's, pasm's memory bytes left out (core\Verify.cs)
 //
 // The same tree builds lmtools.exe (core\ + lmtools\, LMTOOLS defined): every command of the development
 // unpasm, the simulator and fitter among them (build.ps1).
@@ -67,7 +68,7 @@ namespace Unpasm {
 			_Console = Console.Out;
 			int nResult;
 			try {
-				nResult = asArgs.Length > 0 && asArgs[0] == "build" ? PasmBuild.Run( asArgs ) : _Run( asArgs );
+				nResult = asArgs.Length > 0 && asArgs[0] == "build" ? PasmBuild.Run( asArgs ) : asArgs.Length > 0 && asArgs[0] == "verify" ? MstVerify.Run( asArgs ) : _Run( asArgs );
 			} catch( Exception e ) {
 				Console.SetOut( _Console );
 				_Say( "unpasm: " + e.Message );
@@ -114,6 +115,8 @@ namespace Unpasm {
 			_Console.WriteLine();
 			_Console.WriteLine( "  unpasm build --pasm <pasm.exe> [--out <output folder>]: your own pasm compiles the output into the whole mst." );
 			_Console.WriteLine( "                     unpasm build --help says how." );
+			_Console.WriteLine( "  unpasm verify <retail .mst> <rebuilt .mst>: the rebuilt mst against retail's, entry by entry, with only" );
+			_Console.WriteLine( "                     pasm's memory bytes left out. unpasm verify --help says more." );
 		}
 
 		// A line on the console and in the log...

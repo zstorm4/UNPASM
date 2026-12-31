@@ -47,6 +47,7 @@ It needs the internet once, on its first run, to download the recovered lightmap
    `_unpasm_log.txt` in the output folder.
 5. Compile the output in pasm: "What pasm needs" below has pasm's settings, the command that does every compile for you
    (`unpasm build`), and the same steps by hand.
+6. Check the new mst against the one you started from: `unpasm verify <retail .mst> <rebuilt .mst>` ("Checking your own rebuild").
 
 The output folder is laid out as pasm's local folder. unpasm replaces files of the same name and
 deletes nothing else.
@@ -205,6 +206,8 @@ runs your own pasm through every step below ("by hand") and leaves the whole mst
   copies its output there first, every file with its own time. That folder must hold no files: if it does, unpasm lists them and
   asks you to back them up and move them out, and copies nothing until you have. It never moves or deletes them itself.
 - pasm shows its window while it works. Ctrl+C ends unpasm, not a compile pasm has begun.
+- When it is done, `unpasm verify <retail .mst> <rebuilt .mst>` checks the new mst against the one you started from ("Checking your
+  own rebuild", below).
 
 ### Compiling the whole mst by hand
 
@@ -263,7 +266,7 @@ on a PC whose CPU does Intel's arithmetic (see "Animations and your CPU"):
 |---|---|---|
 | Worlds (`.wld`) | 58 | all equal apart from pasm's memory bytes (below), every vertex colour pasm's bake computes included |
 | Lightmap textures (`.tga`) | 2,004 | all byte for byte |
-| Object meshes (`.ape`) | 1,289 | 5 byte for byte, 1,284 equal apart from pasm's memory bytes |
+| Object meshes (`.ape`) | 1,289 | 3 byte for byte, 1,286 equal apart from pasm's memory bytes |
 | AI graphs (`.gt`) | 55 | all equal apart from pasm's memory bytes |
 | Animations (`.mtx`) and cameras (`.cam`) | 588 and 20 | all byte for byte |
 | Tables, particles, load lists, sounds, sound banks, fonts, scripts (`.csv .fpr .rdx .wvb .sfb .fnt .sma`) | 1,603 | all byte for byte |
@@ -280,6 +283,17 @@ and 4 stand-in meshes for meshes the worlds place but retail's mst lacks (`gosr_
 `gp_plife01`). Retail's directory also marks three meshes vertex-lit that the rebuild does not (`godm_drill`,
 `gomkskiff00`, `gowrcwalk02`); their own bytes are the same.
 
+### Checking your own rebuild
+
+```
+unpasm verify <retail .mst> <rebuilt .mst>
+```
+
+compares the mst `unpasm build` made with the one you started from, entry by entry, leaving out only the bytes listed below,
+and prints the table above for your two files (a few seconds). It ends with BYTE-MATCHED (exit code 0) or NOT BYTE-MATCHED and
+the names of the entries that differ (exit code 1; `--all` names every one). The game's textures are listed apart and do not
+count against the result. It reads both msts and writes nothing.
+
 ### pasm's memory bytes
 
 pasm writes some records straight from memory it allocated and never cleared, so a few bytes in them hold whatever was
@@ -289,12 +303,17 @@ left out of the comparison, and each was traced to the line of pasm's code that 
 | Where | Bytes left out |
 |---|---|
 | Object meshes, and the meshes inside a world (`CKongToMLMesh::Convert`) | name fields: the bytes after the closing zero. Segment records: bytes 21-23. Materials: byte 35 (when bytes 32-34 are zero), byte 37 and the draw key, bytes 40-43. Collision tree nodes: byte 13, and byte 12 of a node that is not a leaf. Lights: bytes 31 and 47. The 2 bytes after an odd count of collision indices, the 4 after an odd count of collision normals |
-| Worlds | whether each material gets 20 spare motif bytes: pasm never sets the flag that decides it, so its leftover stack does. Retail's mst has them in five worlds (City 5, Journey 1, Comm 2, Repair 1, Corrosion) |
+| Object meshes and worlds | whether each material gets 20 spare motif bytes: pasm never sets the flag that decides it, so its leftover stack does. Where one side has them and the other not, they are taken out and the offsets after them moved back. Retail's mst has them in five worlds (City 5, Journey 1, Comm 2, Repair 1, Corrosion) and in many meshes |
+| Worlds: the padding before the vis data, the streaming data and the init block | pasm writes one zero byte and then whatever follows it on its stack; the first byte must be zero, the rest is left out |
 | AI graphs (`.gt`) | pasm saves the graph object as it sits in memory: header bytes 12-35 (heap pointers, which the game sets again when it loads the graph), bytes 36-47 (alignment, never set), and the pointer to each hazard name after the vertices |
 | The game's textures | in a DXT1 block where only one texel is opaque, bytes pasm's compressor leaves from memory; they do not change how the block decodes |
 
-Nothing else is left out. A world's vis data, init block and header are compared whole: pasm clears that memory before it
-fills it.
+One more field is not memory but depends on pasm's whole session: each vis volume's visit key (bytes 4-7 of each volume in a
+world's vis data) is a counter pasm keeps running from one world to the next, so its starting value depends on what pasm compiled
+before. It is left out only where the rebuilt keys differ from retail's by one and the same number in every volume of the world.
+
+Nothing else is left out. The rest of a world's vis data, its init block and header are compared whole: pasm clears that memory
+before it fills it.
 
 ## Animations and your CPU
 

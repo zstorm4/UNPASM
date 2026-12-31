@@ -394,7 +394,8 @@ Intel one. It accepts only the 2003 pasm.exe (checked by its code's bytes). Use 
 Checked on an Intel CPU: Intel's tables against the CPU's own instructions for every one of the 4,294,967,296 inputs, and each of the
 288 replacements against the instruction it replaces on 2,000 random states of registers and memory, flags included; no difference;
 and a whole mst compiled with `pasm_intel.exe` gives `unpasm verify` BYTE-MATCHED, as `pasm.exe` does. It compiles about a third slower
-than `pasm.exe`. Not yet tried on an AMD CPU.
+than `pasm.exe`. On an AMD CPU, `pasm_intel.exe` gave `unpasm verify` BYTE-MATCHED twice: compiling the output unpasm wrote on
+the Intel PC, and a whole round trip on the AMD PC (unpasm there, then the build). A second Intel PC gave BYTE-MATCHED as well.
 
 ### 30 fps animation output
 

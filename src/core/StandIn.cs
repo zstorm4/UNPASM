@@ -163,7 +163,7 @@ namespace Unpasm {
 				File.WriteAllBytes( Path.Combine( sDir, r.Placed + ".ape" ), Ape.Write() );
 				string sApe = Path.Combine( OutLayout.Folder( r.Placed + ".ape", "APE" ), r.Placed + ".ape" );
 				File.WriteAllLines( Path.Combine( sDir, r.Placed + ".txt" ), new[] {
-					string.Format( "{0}.ape here is an older version of the mesh, the one retail's lightmaps and vertex colours of {1} were baked with. The master ships a later one, and that is the one in pasm's local folder.", r.Placed, sWorlds ),
+					string.Format( "{0}.ape here is an older version of the mesh, the one retail's lightmaps and vertex colours of {1} were baked with. The mst ships a later one, and that is the one in pasm's local folder.", r.Placed, sWorlds ),
 					"",
 					"The lines to paste are for PowerShell, in pasm's local folder.",
 					"",

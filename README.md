@@ -169,7 +169,7 @@ Set these once. "Settings" is Edit, Configuration Settings; pasm opens it by its
 | Settings: Xbox master file dir | an empty folder: the new `mettlearms_xb.mst` goes there |
 | Settings: GC master file dir, Log file dir, File extraction dir, Config file dir | any folders of your own, outside unpasm's output |
 | Settings: Master file | `mettlearms` |
-| Settings: Local dir, Library dir, Library lock dir | unpasm's output folder, all three |
+| Settings: Local dir, Library dir, Library lock dir | one folder, all three: unpasm's output folder (or, for `unpasm build`, a folder it copies the output into) |
 | Settings: Do not compile these file extensions | must have `*.txt` (it does by default); add `*.vis;*.bat;*.rmp;` |
 | Edit menu: Disable Library Support | ticked: pasm compiles from the local folder only |
 | Platform menu | Xbox |
@@ -199,9 +199,11 @@ runs your own pasm through every step below ("by hand") and leaves the whole mst
   open one whose compile was cut off), and `--from second` or `--from bakeonly` goes on with it, so that the long first step need
   not be done again. The first step itself cannot be gone on with.
 - It presses No on pasm's "Open the error log file?". Any other box pasm opens is shown in unpasm's window and waits for you.
-- The log, and pasm's own messages of each step, are in `<output folder>_build\`. Messages about textures pasm could not open and
+- The log, and pasm's own messages of each step, are in `<pasm's local folder>_build\`. Messages about textures pasm could not open and
   warnings in scripts are normal: retail's worlds name textures its mst does not have.
-- `--out` is only a check: the folder pasm compiles is the one in its own settings, and the two must be the same.
+- `--out <folder>` names unpasm's output folder (by default pasm's local folder). If pasm's local folder is another one, unpasm
+  copies its output there first, every file with its own time. That folder must hold no files: if it does, unpasm lists them and
+  asks you to back them up and move them out, and copies nothing until you have. It never moves or deletes them itself.
 - pasm shows its window while it works. Ctrl+C ends unpasm, not a compile pasm has begun.
 
 ### Compiling the whole mst by hand

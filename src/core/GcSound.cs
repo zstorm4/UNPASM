@@ -55,7 +55,7 @@ namespace Unpasm {
 		public GcSound( Mst Master ) {
 			MstEntry Init = Master.Find( INIT ), Samples = Master.Find( SAMPLES );
 			if( Init == null || Samples == null ) {
-				throw new FileNotFoundException( "the master has no " + INIT + " and " + SAMPLES );
+				throw new FileNotFoundException( "the mst has no " + INIT + " and " + SAMPLES );
 			}
 			byte[] a = _Init = Master.ReadRaw( Init );
 			_Samples = Master.ReadRaw( Samples );

@@ -87,7 +87,7 @@ namespace Unpasm {
 				new GcSwap( aHeader ).U32s( 0, _HEADER_BYTES / 4 );
 			}
 			if( Bin.U32( aHeader, 0 ) != _SIGNATURE ) {
-				throw new InvalidDataException( sPath + " isn't a master file." );
+				throw new InvalidDataException( sPath + " isn't an mst file." );
 			}
 			Version = Bin.U32( aHeader, 4 );
 			for( int i = 0; i < CompilerVersions.Length; i++ ) {
@@ -182,7 +182,7 @@ namespace Unpasm {
 			while( nDone < aData.Length ) {
 				int nRead = _File.Read( aData, nDone, aData.Length - nDone );
 				if( nRead <= 0 ) {
-					throw new EndOfStreamException( "The master file is short." );
+					throw new EndOfStreamException( "The mst file is short." );
 				}
 				nDone += nRead;
 			}

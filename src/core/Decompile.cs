@@ -913,7 +913,7 @@ namespace Unpasm {
 				bKeep = nSph >= nSph0 && nLM > nLM0;
 			}
 #if LMTOOLS
-			if( Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmuvfit: {0}: spheres right {1} -> {2}, vertices with the master's lightmap UVs {3} -> {4} ({5} moved, {6} left): {7}", Mesh.Name, nSph0, nSph, nLM0, nLM, nMoved, nLeft, bKeep ? "kept" : "not kept" );
+			if( Environment.GetEnvironmentVariable( "UNPASM_LMUVDIAG" ) != null ) Console.WriteLine( "  lmuvfit: {0}: spheres right {1} -> {2}, vertices with the mst's lightmap UVs {3} -> {4} ({5} moved, {6} left): {7}", Mesh.Name, nSph0, nSph, nLM0, nLM, nMoved, nLeft, bKeep ? "kept" : "not kept" );
 #endif
 			if( bKeep ) { PasmLmUV.Fitted++; return; }
 			PasmLmUV.FitLeft++;

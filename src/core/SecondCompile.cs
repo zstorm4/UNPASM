@@ -48,9 +48,9 @@ namespace Unpasm {
 			}
 			List<string> Names = Worlds.OrderBy( s => s, StringComparer.Ordinal ).ToList();
 			List<string> Lines = new List<string> {
-				"These " + Names.Count + " worlds need a second compile in pasm to come out as in the master:", string.Join( " ", Names ),
+				"These " + Names.Count + " worlds need a second compile in pasm to come out as in the mst:", string.Join( " ", Names ),
 				"",
-				"The master's bump mapping data (the basis vectors, two directions a vertex) is zero on some vertices of these worlds. pasm writes",
+				"The mst's bump mapping data (the basis vectors, two directions a vertex) is zero on some vertices of these worlds. pasm writes",
 				"those zeros only when it compiles a world again from its own VIS\\<world>.vis; a world's first compile sets every one. Nothing else",
 				"differs: the lighting is the same after one compile.",
 				"",
@@ -63,10 +63,10 @@ namespace Unpasm {
 				"",
 				"4. Local Rescan & Compile again. No world is baked again, so this takes minutes, not hours.",
 				"",
-				"Do this for these worlds only: a second compile of any other world with bump maps puts zeros where the master has none."
+				"Do this for these worlds only: a second compile of any other world with bump maps puts zeros where the mst has none."
 			};
 			File.WriteAllLines( Path.Combine( sOut, FILE ), Lines );
-			Console.WriteLine( "unpasm: {0} worlds need a second compile in pasm for the master's basis vectors: {1} ({2} says how)", Names.Count, string.Join( " ", Names ), FILE );
+			Console.WriteLine( "unpasm: {0} worlds need a second compile in pasm for the mst's basis vectors: {1} ({2} says how)", Names.Count, string.Join( " ", Names ), FILE );
 		}
 	}
 }

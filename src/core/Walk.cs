@@ -173,7 +173,7 @@ namespace Unpasm {
 				One.Materials = Mats; One.Indices = Ind;
 			}
 			f.Segments.Clear(); f.Segments.Add( One );
-			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces ({4} corners not in the master)", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut, nGiven );
+			return string.Format( "walk: {0} kinds ({1} kept apart by name), {2} triangles, {3} of them whole again from pasm's pieces ({4} corners not in the mst)", One.Materials.Count, nNamed, nWhole + nCut + nBare, nCut, nGiven );
 		}
 	}
 }

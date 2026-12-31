@@ -1,6 +1,6 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // PasmBuild.cs - "unpasm build": drives the user's own pasm so that unpasm's output becomes the whole master, by the steps in
-//   README.md ("Compiling the whole master"): everything, the second compile of some worlds, the older mesh's bake, the rest.
+//   README.md ("Compiling the whole mst"): everything, the second compile of some worlds, the older mesh's bake, the rest.
 //
 // Author: Claude
 //////////////////////////////////////////////////////////////////////////////////////
@@ -21,6 +21,8 @@
 // Date     Who         Description
 // -------- ----------  --------------------------------------------------------------
 // 12/30/26 Claude      Created.
+// 12/30/26 Claude      pasm's local folder may be another than unpasm's output folder: the output is copied into it first, and
+//                      only into one that holds no files (the user moves theirs out).
 //////////////////////////////////////////////////////////////////////////////////////
 
 using System;
@@ -39,7 +41,7 @@ using System.Windows.Forms;
 namespace Unpasm {
 
 	static class PasmBuild {
-		const string WORK_SUFFIX = "_build";			// (beside the output folder: the log, pasm's own messages, the shipped mesh while the older one is in)
+		const string WORK_SUFFIX = "_build";			// (beside pasm's local folder: the log, pasm's own messages, the shipped mesh while the older one is in)
 		const string MASTER_NAME = "mettlearms";
 		static readonly string[] FROM = { "everything", "second", "bakeonly" };
 
@@ -84,19 +86,20 @@ namespace Unpasm {
 		public static void Usage() {
 			Console.WriteLine( "unpasm build --pasm <pasm.exe> [--out <unpasm's output folder>] [--from <step>] [--check] [--yes]" );
 			Console.WriteLine();
-			Console.WriteLine( "  Has your own pasm compile unpasm's output into the whole master (about 3.5 hours): everything, then the second" );
+			Console.WriteLine( "  Has your own pasm compile unpasm's output into the whole mst (about 3.5 hours): everything, then the second" );
 			Console.WriteLine( "  compile of the worlds in " + SecondCompile.FILE + ", then the bake with the older mesh in <output folder>" + StandIn.BAKE_ONLY_SUFFIX + "." );
 			Console.WriteLine( "  pasm must be closed, set up as the README's \"pasm's settings\" says, and its master folder empty. Settings that are" );
 			Console.WriteLine( "  not so are listed and nothing is started; unpasm never changes them." );
 			Console.WriteLine();
 			Console.WriteLine( "  --pasm <file>      the 2003 pasm.exe." );
-			Console.WriteLine( "  --out <folder>     unpasm's output folder. It must be pasm's local folder, which is also the default." );
-			Console.WriteLine( "  --from <step>      goes on with the master that is there, after a run that stopped: second (the second compile) or" );
+			Console.WriteLine( "  --out <folder>     unpasm's output folder; by default pasm's local folder. If it is another folder, unpasm copies it" );
+			Console.WriteLine( "                     into pasm's local folder first, which must then hold no files." );
+			Console.WriteLine( "  --from <step>      goes on with the mst that is there, after a run that stopped: second (the second compile) or" );
 			Console.WriteLine( "                     bakeonly (the older mesh's bake). Default: everything." );
 			Console.WriteLine( "  --check            only checks pasm's settings and the folders, and says what would be done." );
 			Console.WriteLine( "  --yes              does not ask before it empties LightMaps\\ and VIS\\ of an earlier bake." );
 			Console.WriteLine();
-			Console.WriteLine( "  Leave the output folder alone while pasm works. The log is in <output folder>" + WORK_SUFFIX + "." );
+			Console.WriteLine( "  Leave pasm's local folder alone while pasm works. The log is in <pasm's local folder>" + WORK_SUFFIX + "." );
 		}
 
 		// 0: the master is made; 1: nothing was started (usage, settings); 2: stopped on the way...
@@ -134,11 +137,22 @@ namespace Unpasm {
 			Console.CancelKeyPress += ( o, e ) => { e.Cancel = true; _bInterrupted = true; };
 			try {
 				_Setup Setup = _Setup.Read( Path.GetFullPath( sExe ), sOut == null ? null : Path.GetFullPath( sOut ) );
-				_Plan Plan = _Plan.Read( Setup, sFrom );
+				bool bCopy = Setup.Copy && sFrom == FROM[0];
+				_Plan Plan = _Plan.Read( bCopy ? Setup.InSource() : Setup, sFrom );
 				Plan.Describe( Setup, sFrom );
+				if( bCopy && !_LocalEmpty( Setup, bCheck ) ) {
+					Console.WriteLine( "Stopped; nothing copied, nothing started." );
+					return 1;
+				}
 				if( bCheck ) {
 					Console.WriteLine( "Checked only (--check): nothing was started." );
 					return 0;
+				}
+				if( bCopy ) {
+					_CopyIn( Setup );
+					_Plan Copied = _Plan.Read( Setup, sFrom );
+					Copied.StepsFrom( Plan );
+					Plan = Copied;
 				}
 				if( sFrom == FROM[0] && !_EmptyBakes( Setup, bYes ) ) {
 					Console.WriteLine( "Stopped; nothing deleted, nothing started." );
@@ -147,7 +161,7 @@ namespace Unpasm {
 				bStarted = true;
 				Directory.CreateDirectory( Setup.Work );
 				_Log = new StreamWriter( Path.Combine( Setup.Work, "build_log.txt" ), sFrom != FROM[0] );
-				_Note( string.Format( "unpasm build: pasm {0}, output folder {1}, master {2}, from {3}", Setup.Exe, Setup.Out, Setup.Master, sFrom ) );
+				_Note( string.Format( "unpasm build: pasm {0}, output folder {1}, mst {2}, from {3}", Setup.Exe, Setup.Out, Setup.Master, sFrom ) );
 				SetThreadExecutionState( ES_CONTINUOUS | ES_SYSTEM_REQUIRED );		// (the PC does not go to sleep while this runs)
 				return Plan.Run( Setup, sFrom );
 			} catch( _Stop e ) {
@@ -164,6 +178,45 @@ namespace Unpasm {
 		}
 
 		[DllImport( "kernel32.dll" )] static extern uint SetThreadExecutionState( uint n );
+
+		// True when pasm's local folder holds no files (empty folders are fine).  Files of the user's are never moved or
+		// deleted here: the user is asked to back them up and move them out, and the folder is looked at again...
+		static bool _LocalEmpty( _Setup Setup, bool bCheck ) {
+			for( ;; ) {
+				List<string> Files = Directory.Exists( Setup.Out ) ? Directory.EnumerateFiles( Setup.Out, "*", SearchOption.AllDirectories ).ToList() : new List<string>();
+				if( Files.Count == 0 ) {
+					Console.WriteLine( "unpasm's output is copied into pasm's local folder {0} first ({1}).", Setup.Out, Directory.Exists( Setup.Out ) ? "it holds no files" : "made new" );
+					return true;
+				}
+				Console.WriteLine( "pasm's local folder {0} holds {1} files ({2}).", Setup.Out, Files.Count, string.Join( ", ", Files.GroupBy( f => Path.GetExtension( f ).ToLowerInvariant() )
+					.OrderByDescending( g => g.Count() ).Take( 6 ).Select( g => g.Count() + " " + (g.Key == "" ? "without a type" : g.Key) ) ) );
+				Console.WriteLine( "unpasm copies its output there and deletes nothing of yours: back those files up and move them out of that folder first." );
+				if( bCheck || Console.IsInputRedirected ) {
+					return false;
+				}
+				Console.Write( "Press Enter when the folder holds no files, or type q to stop: " );
+				string s = Console.ReadLine();
+				if( s == null || s.Trim().StartsWith( "q", StringComparison.OrdinalIgnoreCase ) ) {
+					return false;
+				}
+			}
+		}
+
+		// unpasm's output into pasm's local folder, every file with its own time (pasm compiles by the times)...
+		static void _CopyIn( _Setup Setup ) {
+			List<string> Files = Directory.EnumerateFiles( Setup.Source, "*", SearchOption.AllDirectories ).ToList();
+			Console.WriteLine( "Copying {0} files ({1:0} MB) from {2} into {3}...", Files.Count, Files.Sum( f => new FileInfo( f ).Length ) / 1048576.0, Setup.Source, Setup.Out );
+			Directory.CreateDirectory( Setup.Out );
+			foreach( string d in Directory.EnumerateDirectories( Setup.Source, "*", SearchOption.AllDirectories ) ) {
+				Directory.CreateDirectory( Path.Combine( Setup.Out, d.Substring( Setup.Source.Length + 1 ) ) );
+			}
+			foreach( string f in Files ) {
+				string sTo = Path.Combine( Setup.Out, f.Substring( Setup.Source.Length + 1 ) );
+				File.Copy( f, sTo, false );
+				File.SetLastWriteTimeUtc( sTo, File.GetLastWriteTimeUtc( f ) );
+			}
+			Console.WriteLine( "Copied." );
+		}
 		const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 1;
 
 		// Empties LightMaps and VIS, having said what is in them; false when the user would rather not...
@@ -179,7 +232,7 @@ namespace Unpasm {
 				}
 			}
 			if( bAny ) {
-				Console.WriteLine( "A whole master needs both folders empty. Everything in them is deleted, for good." );
+				Console.WriteLine( "A whole mst needs both folders empty. Everything in them is deleted, for good." );
 				if( !bYes ) {
 					if( Console.IsInputRedirected ) {
 						Console.WriteLine( "(add --yes to agree to that)" );
@@ -207,6 +260,15 @@ namespace Unpasm {
 		// pasm and its settings, as they are now...
 		class _Setup {
 			public string Exe, Out, Master, LogFile, Work, BakeOnly;
+			public string Source;					// (unpasm's output folder; Out is pasm's local folder, the one pasm compiles)
+			public bool Copy;						// (they differ: the output is copied into Out first)
+
+			// The same, with the output folder as the one to read the plan from (before the copy)...
+			public _Setup InSource() {
+				_Setup S = (_Setup)MemberwiseClone();
+				S.Out = Source;
+				return S;
+			}
 			public string Kept { get { return Path.Combine( Work, Path.GetFileName( Master ) ); } }		// (the master as it was before the step that runs)
 			public string PropPasm, PropLauncher;
 			public HashSet<string> Ignored;			// (file types pasm's scan skips)
@@ -243,7 +305,7 @@ namespace Unpasm {
 				// (the linker's date, in the PE header: pasm3.exe, built later, lays out some lightmap charts wrongly)
 				DateTime tBuilt = new DateTime( 1970, 1, 1 ).AddSeconds( Bin.U32( a, (int)Bin.U32( a, 0x3C ) + 8 ) );
 				if( tBuilt.Year != 2003 ) {
-					throw new _Stop( string.Format( "{0} was built in {1}. The master needs the 2003 pasm.exe: the later pasm3.exe lays out some lightmaps differently.", sExe, tBuilt.Year ) );
+					throw new _Stop( string.Format( "{0} was built in {1}. The mst needs the 2003 pasm.exe: the later pasm3.exe lays out some lightmaps differently.", sExe, tBuilt.Year ) );
 				}
 				Mutex M;
 				if( Mutex.TryOpenExisting( S.PropPasm, out M ) ) {
@@ -298,32 +360,35 @@ namespace Unpasm {
 				} else {
 					Func<int, string> Field = i => { string s = Encoding.Default.GetString( c, 8 + i * 256, 256 ); int n = s.IndexOf( '\0' ); return n < 0 ? s : s.Substring( 0, n ); };
 					sLocal = Field( 2 );
-					string sWant = sOut ?? sLocal;
 					Need( Field( 0 ).Equals( MASTER_NAME, StringComparison.OrdinalIgnoreCase ), "Settings, Master file", Field( 0 ), MASTER_NAME );
 					string[] asNames = { "Library dir", "Local dir", "Library lock dir" };
 					for( int i = 0; i < 3; i++ ) {
 						string s = Field( i + 1 );
-						Need( s != "" && sWant != "" && _Same( s, sWant ), "Settings, " + asNames[i], s, sWant == "" ? "unpasm's output folder" : sWant + " (unpasm's output folder)" );
+						Need( s != "" && sLocal != "" && _Same( s, sLocal ), "Settings, " + asNames[i], s, i == 1 ? "a folder: unpasm's output folder, or one it copies the output into" : sLocal == "" ? "the Local dir" : sLocal + " (the Local dir)" );
 					}
 				}
-				S.Out = sOut ?? (sLocal == "" ? null : _Norm( sLocal ));
-				Need( sMasterDir != "" && Directory.Exists( sMasterDir ), "Settings, Xbox master file dir", sMasterDir + (sMasterDir == "" ? "" : ", which is not there"), "a folder for the new master" );
+				S.Out = sLocal == "" ? null : _Norm( sLocal );
+				S.Source = sOut != null ? _Norm( sOut ) : S.Out;
+				Need( sMasterDir != "" && Directory.Exists( sMasterDir ), "Settings, Xbox master file dir", sMasterDir + (sMasterDir == "" ? "" : ", which is not there"), "a folder for the new mst" );
 				Need( sLogDir != "" && Directory.Exists( sLogDir ), "Settings, Log file dir", sLogDir + (sLogDir == "" ? "" : ", which is not there"), "a folder" );
-				if( S.Out != null ) {
+				foreach( string sDir in new[] { S.Out, S.Source }.Where( x => x != null ).Distinct( StringComparer.OrdinalIgnoreCase ) ) {
 					foreach( string[] p in new[] { new[] { "Xbox master file dir", sMasterDir }, new[] { "Log file dir", sLogDir }, new[] { "Config file dir", sConfig }, new[] { "File extraction dir", Get( "PASM2\\EXTRACT FILE DIR", "" ) } } ) {
-						Need( p[1] == "" || !_Inside( p[1], S.Out ), "Settings, " + p[0], p[1], "outside unpasm's output folder" );
+						Need( p[1] == "" || !_Inside( p[1], sDir ), "Settings, " + p[0], p[1], "outside " + (sDir == S.Out ? "pasm's local folder" : "unpasm's output folder") );
 					}
 				}
 				if( Bad.Count > 0 ) {
 					throw new _Stop( "pasm is not set up for this (README, \"pasm's settings\"). unpasm does not change its settings: set these in pasm, close it, and run this again.\r\n"
 						+ string.Join( "\r\n", Bad ) + "\r\n  (read from " + sIniFile + (sCfg == "" ? "" : " and " + sCfg) + ")" );
 				}
-				S.Out = _Norm( S.Out );
-				if( !Directory.Exists( S.Out ) ) {
-					throw new _Stop( "no output folder " + S.Out );
+				S.Copy = !_Same( S.Source, S.Out );
+				if( !Directory.Exists( S.Source ) ) {
+					throw new _Stop( "no output folder " + S.Source );
+				}
+				if( S.Copy && (_Inside( S.Out, S.Source ) || _Inside( S.Source, S.Out )) ) {
+					throw new _Stop( "pasm's local folder " + S.Out + " and unpasm's output folder " + S.Source + " are one inside the other: set pasm's Local dir to the output folder itself, or to a folder of its own" );
 				}
 				S.Work = S.Out + WORK_SUFFIX;
-				S.BakeOnly = S.Out + StandIn.BAKE_ONLY_SUFFIX;
+				S.BakeOnly = S.Source + StandIn.BAKE_ONLY_SUFFIX;
 				S.Master = Path.Combine( _Norm( sMasterDir ), MASTER_NAME + "_xb.mst" );
 				S.LogFile = Path.Combine( _Norm( sLogDir ), "pasm.txt" );
 				return S;
@@ -341,7 +406,7 @@ namespace Unpasm {
 				BinaryReader r = new BinaryReader( f );
 				byte[] h = r.ReadBytes( 0x6C );
 				if( h.Length < 0x6C || Bin.U32( h, 0 ) != 0x474e4146 ) {
-					throw new _Stop( sMaster + " is not a whole master file" );
+					throw new _Stop( sMaster + " is not a whole mst" );
 				}
 				int nEntries = (int)Bin.U32( h, 12 ), nFree = (int)Bin.U32( h, 16 ), nSupport = (int)Bin.U32( h, 20 );
 				byte[] e = r.ReadBytes( (nEntries + nFree) * 36 ), s = r.ReadBytes( nSupport * 20 );
@@ -422,11 +487,11 @@ namespace Unpasm {
 				// The master folder: a whole new master starts from none; a later step needs the one of the steps before...
 				bool bMaster = File.Exists( Setup.Master );
 				if( sFrom == FROM[0] && bMaster ) {
-					throw new _Stop( Setup.Master + " is there already. The whole master is built from none: move that file away (or give pasm another master folder), or go on with it with --from." );
+					throw new _Stop( Setup.Master + " is there already. The whole mst is built from none: move that file away (or give pasm another master folder), or go on with it with --from." );
 				}
 				if( sFrom != FROM[0] ) {
 					if( !bMaster ) {
-						throw new _Stop( "--from " + sFrom + " goes on with a master, and there is none at " + Setup.Master );
+						throw new _Stop( "--from " + sFrom + " goes on with an mst, and there is none at " + Setup.Master );
 					}
 					List<string> NoVis = P._Worlds.Keys.Where( w => !File.Exists( _Vis( Setup, w ) ) && !P._BakeWorlds.Contains( w, StringComparer.OrdinalIgnoreCase ) ).ToList();
 					if( NoVis.Count > 0 ) {
@@ -447,18 +512,25 @@ namespace Unpasm {
 				return Path.Combine( Setup.Out, "VIS", sWorld + ".vis" );
 			}
 
+			public void StepsFrom( _Plan P ) {
+				_nSteps = P._nSteps;
+			}
+
 			IEnumerable<string> _BakeWorlds { get { return _Meshes.SelectMany( o => o.Worlds ).Distinct( StringComparer.OrdinalIgnoreCase ); } }
 
 			public void Describe( _Setup Setup, string sFrom ) {
 				Console.WriteLine( "pasm:           {0}", Setup.Exe );
-				Console.WriteLine( "Output folder:  {0} ({1} worlds)", Setup.Out, _Worlds.Count );
-				Console.WriteLine( "Master:         {0}{1}", Setup.Master, sFrom == FROM[0] ? " (a new one)" : " (the one there)" );
+				Console.WriteLine( "Output folder:  {0} ({1} worlds)", Setup.Source, _Worlds.Count );
+				if( Setup.Copy ) {
+					Console.WriteLine( "pasm's local:   {0} (the output is copied there first)", Setup.Out );
+				}
+				Console.WriteLine( "Mst:            {0}{1}", Setup.Master, sFrom == FROM[0] ? " (a new one)" : " (the one there)" );
 				Console.WriteLine( "Log:            {0}", Setup.Work );
 				Console.WriteLine( "pasm's settings are as the README asks." );
 				Console.WriteLine();
 				Console.WriteLine( "Steps:" );
 				if( sFrom == FROM[0] ) {
-					Console.WriteLine( "  {0}. Everything, from no master (3 to 3.5 hours on a fast PC)", ++_nSteps );
+					Console.WriteLine( "  {0}. Everything, from no mst (3 to 3.5 hours on a fast PC)", ++_nSteps );
 				}
 				if( sFrom != FROM[2] && _Twice.Count > 0 ) {
 					Console.WriteLine( "  {0}. The second compile of {1}: {2}", ++_nSteps, _Twice.Count == 1 ? "1 world" : _Twice.Count + " worlds", string.Join( " ", _Twice ) );
@@ -467,7 +539,7 @@ namespace Unpasm {
 					Console.WriteLine( "  {0}. {1} baked again with the older {2}", ++_nSteps, string.Join( " ", _BakeWorlds ), string.Join( " ", _Meshes.Select( o => Path.GetFileName( o.Ape ) ) ) );
 					Console.WriteLine( "  {0}. The shipped {1} put back", ++_nSteps, string.Join( " ", _Meshes.Select( o => Path.GetFileName( o.Ape ) ) ) );
 				}
-				Console.WriteLine( "  Then one more compile if pasm still lists anything, and a check of the master." );
+				Console.WriteLine( "  Then one more compile if pasm still lists anything, and a check of the mst." );
 				Console.WriteLine();
 			}
 
@@ -545,7 +617,7 @@ namespace Unpasm {
 				foreach( string s in _Times ) _Say( s );
 				_Say( "{0,-46} {1,10}", "All", _Time( DateTime.Now - tStart ) );
 				_Say( "" );
-				_Say( nResult == 0 ? "Done. The master: {0} ({1:0} MB)" : "Done, but not as it should be (above). The master: {0} ({1:0} MB)", Setup.Master, new FileInfo( Setup.Master ).Length / 1048576.0 );
+				_Say( nResult == 0 ? "Done. The mst: {0} ({1:0} MB)" : "Done, but not as it should be (above). The mst: {0} ({1:0} MB)", Setup.Master, new FileInfo( Setup.Master ).Length / 1048576.0 );
 				return nResult;
 			}
 
@@ -610,7 +682,7 @@ namespace Unpasm {
 				if( File.Exists( Setup.Kept ) ) {
 					File.Copy( Setup.Kept, Setup.Master, true );
 					File.Delete( Setup.Kept );
-					_Say( "The master is put back as it was before the step that did not finish." );
+					_Say( "The mst is put back as it was before the step that did not finish." );
 				}
 			}
 
@@ -660,15 +732,15 @@ namespace Unpasm {
 				TimeSpan t = DateTime.Now - tStart;
 				Dictionary<string, uint> After = _Directory( Setup.Master );
 				if( After.Count == 0 ) {
-					throw new _Stop( "pasm says it is done, but there is no master at " + Setup.Master );
+					throw new _Stop( "pasm says it is done, but there is no mst at " + Setup.Master );
 				}
 				string sVis = Path.Combine( Setup.Out, "VIS" );
 				List<string> Did = !Directory.Exists( sVis ) ? new List<string>() : Directory.GetFiles( sVis, "*.vis" ).Where( s => File.GetLastWriteTime( s ) >= tStart ).Select( Path.GetFileNameWithoutExtension ).OrderBy( s => s, StringComparer.Ordinal ).ToList();
 				List<string> New = After.Keys.Where( k => _IsWorld( k ) && (!Before.ContainsKey( k ) || Before[k] != After[k]) ).Select( Path.GetFileNameWithoutExtension ).ToList();
 				List<string> Left = _Pending( Setup );
-				_Say( "      {0}; worlds compiled: {1}; baked: {2}; {3} files in the master, {4} left to compile", _Time( t ), New.Count, Did.Count <= 5 ? _List( Did ) : Did.Count.ToString(), After.Count( k => !k.Key.EndsWith( ".aid", StringComparison.OrdinalIgnoreCase ) ), Left.Count );
+				_Say( "      {0}; worlds compiled: {1}; baked: {2}; {3} files in the mst, {4} left to compile", _Time( t ), New.Count, Did.Count <= 5 ? _List( Did ) : Did.Count.ToString(), After.Count( k => !k.Key.EndsWith( ".aid", StringComparison.OrdinalIgnoreCase ) ), Left.Count );
 				if( nNotes > 0 ) {
-					_Say( "      pasm's log has {0} new messages, kept in {1} (retail's worlds name textures its master does not have, and its scripts give warnings)", nNotes, sPasmLog );
+					_Say( "      pasm's log has {0} new messages, kept in {1} (retail's worlds name textures its mst does not have, and its scripts give warnings)", nNotes, sPasmLog );
 				}
 				_Note( "baked: " + _List( Did ) );
 				_Times.Add( string.Format( "{0,-46} {1,10}  {2}", _nStep + ". " + sWhat, _Time( t ), Did.Count <= 5 ? _List( Did ) : Did.Count.ToString() ) );

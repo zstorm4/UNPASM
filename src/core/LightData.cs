@@ -546,7 +546,7 @@ namespace Unpasm {
 				if( !bWorlds ) {
 					foreach( MstEntry e in A.Entries.Where( x => x.Ext == "ape" ).OrderBy( x => x.Name ) ) {
 						MstEntry o = B.Find( e.Name );
-						if( o == null ) { nMissing++; Rep.AppendLine( e.Base + ": not in the rebuilt master" ); continue; }
+						if( o == null ) { nMissing++; Rep.AppendLine( e.Base + ": not in the rebuilt mst" ); continue; }
 						XbMesh ma, mb;
 						try { ma = XbMesh.Read( A, e ); mb = XbMesh.Read( B, o ); } catch( Exception x ) { nFailed++; Rep.AppendLine( e.Base + ": couldn't read: " + x.Message ); continue; }
 						Add( e.Base, Cmp( ma, mb, null ) );

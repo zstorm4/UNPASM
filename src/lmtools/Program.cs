@@ -5758,7 +5758,7 @@ namespace Unpasm {
 							Console.WriteLine( "unpasm: {0}.ape: {1} texture slots {2} -> {3} (lmpass.csv)", Job.Key, nSet, p[1], p[2] );
 						}
 						if( bStandIn ) {
-							sAid += "# stand-in for the bake: " + Job.Key + " is placed but not in the master; the game draws " + (Recipe != null ? Recipe.ToString() : Entry.Base) + " in its place (unpasm, standins.csv / mesh= game data)\r\n";
+							sAid += "# stand-in for the bake: " + Job.Key + " is placed but not in the mst; the game draws " + (Recipe != null ? Recipe.ToString() : Entry.Base) + " in its place (unpasm, standins.csv / mesh= game data)\r\n";
 						}
 						// Lightmap UVs pasm made for this mesh (the master file entry's APE_ENTRY_FLAGS_LIGHTMAPUV): the
 						// .aid asks for them again, so a level can lightmap its instances...
@@ -5769,7 +5769,7 @@ namespace Unpasm {
 						// mesh's directory entry when it compiles a world that places the mesh vertex-lit (ApeToWorldFile.cpp 719,
 						// CompileDlg.cpp 1476-1482) and keeps it from then on, so a note...
 						if( (Entry.Flags & 0x1) != 0 ) {
-							sAid += "# vertex radiosity: the master's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
+							sAid += "# vertex radiosity: the mst's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
 							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";

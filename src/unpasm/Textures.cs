@@ -154,7 +154,7 @@ namespace Unpasm {
 								// (a mask of a compiled material: a warning; any other texture with alpha: a note, in the file only)
 								double fChange = Enumerable.Range( 0, 3 ).Max( c => Math.Abs( _TexelPass( nMasterOnly, c * 8 ) - _TexelPass( Tex.ARGB[0], c * 8 ) ) );
 								Program.ArtWarn( bMask, fChange, string.Format( System.Globalization.CultureInfo.InvariantCulture,
-									"texture {0}.tga: top-left texel A R G B {1} from the art; the master alone gives {2}. Light passing a surface masked with it: {3} of red/green/blue with the art's, {4} without.",
+									"texture {0}.tga: top-left texel A R G B {1} from the art; the mst alone gives {2}. Light passing a surface masked with it: {3} of red/green/blue with the art's, {4} without.",
 									Entry.Base, _Argb( Tex.ARGB[0] ), _Argb( nMasterOnly ), _PassText( Tex.ARGB[0] ), _PassText( nMasterOnly ) ) );
 							}
 						}
@@ -245,7 +245,7 @@ namespace Unpasm {
 			Console.WriteLine( "unpasm: {0} textures written ({1} lightmaps), {2} placed by the layout, {3} failed; {4} with an .aid ({5}{6}).", nWritten, nLightMaps, nPlaced, nFailed, nAids,
 				Layout != null ? "the art tree's folders" : OutLayout.Describe(), Layout != null && OutLayout.Active ? "; the art tree's folders over " + Path.GetFileName( OutLayout.File ) : "" );
 			if( LeftOut.Count > 0 ) {
-				Console.WriteLine( "  {0} lightmaps left out (pasm bakes its own; --retail-lightmaps writes them beside the output), by the level's name without its first three letters: {1}",
+				Console.WriteLine( "  {0} lightmap textures (.tga) left out (pasm bakes its own; --retail-lightmaps writes them beside the output), by the level's name without its first three letters: {1}",
 					LeftOut.Values.Sum(), string.Join( " ", LeftOut.Select( p => p.Key + " " + p.Value ) ) );
 			}
 			if( NotHalved.Count > 0 ) {
@@ -261,13 +261,13 @@ namespace Unpasm {
 				Console.WriteLine( "  {0} used in bump slots but no normal maps (written as textures, no texture_usage=bump): {1}", NotNormalMaps.Count, string.Join( " ", NotNormalMaps ) );
 			}
 			Console.WriteLine( "  {0} transparency masks' clear top-left texels written with no colour (light passes, as in retail's lightmaps)", nMaskCleared );
-			Program.Summary = string.Format( "{0} textures{1}{2}", nWritten - nLightMaps, sLightMapOut != null ? string.Format( "; retail's {0} lightmaps to {1}", nLightMaps, sLightMapOut ) : string.Format( "; {0} lightmaps left out", LeftOut.Values.Sum() ), nFailed > 0 ? ", " + nFailed + " failed" : "" );
+			Program.Summary = string.Format( "{0} textures{1}{2}", nWritten - nLightMaps, sLightMapOut != null ? string.Format( "; retail's {0} lightmaps to {1}", nLightMaps, sLightMapOut ) : string.Format( "; {0} lightmap textures (.tga) left out", LeftOut.Values.Sum() ), nFailed > 0 ? ", " + nFailed + " failed" : "" );
 			if( sArtRoot == null && TexelLines.Count > 0 ) {
 				TexelLines.Sort( StringComparer.Ordinal );
 				File.WriteAllLines( Path.Combine( sOut, "_texel0.txt" ), TexelLines );
 			}
 			if( sArtRoot != null ) {
-				Console.WriteLine( "  top-left texels against the art: {0} taken from it, {1} already the same or kept, {2} with no art, {3} art unread or another size, {4} another image; {5} kept from the master because the art's would block light", anTexel[0], anTexel[1], anTexel[2], anTexel[3], anTexel[4], nArtBlocks );
+				Console.WriteLine( "  top-left texels against the art: {0} taken from it, {1} already the same or kept, {2} with no art, {3} art unread or another size, {4} another image; {5} kept from the mst because the art's would block light", anTexel[0], anTexel[1], anTexel[2], anTexel[3], anTexel[4], nArtBlocks );
 				TexelLines.Sort( StringComparer.Ordinal );
 				TexelLines.Insert( 0, "# The top-left texel of each texture against the art's own TGA (pasm's lightmapper reads only that texel of a transparency mask)." );
 				TexelLines.Insert( 1, "# taken: the art's texel written; unread: the art's file is another size or kind; other art: the art's image is not this one. Only textures with alpha are listed for the last two." );

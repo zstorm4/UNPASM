@@ -77,7 +77,7 @@ namespace Unpasm {
 						LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) );
 						if( Rec == null ) {
 							NoData.Add( sWorld );
-							Console.Error.WriteLine( "unpasm: {0}: no recovery data for this world's bytes in {1}: written from the master alone (pasm's bake of it will lack its lightmap-only lights)", sWorld, DataFiles.Worlds );
+							Console.Error.WriteLine( "unpasm: {0}: no recovery data for this world's bytes in {1}: written from the mst alone (pasm's bake of it will lack its lightmap-only lights)", sWorld, DataFiles.Worlds );
 						}
 						DecompileWorld.Result r = LmRecovery.DecompileWith( w, sWorld, Rec );
 						if( Decompile.TurnFoldTris > 0 ) r.Warnings.Insert( 0, string.Format( "turnfold: {0} two-sided triangles in {1} materials kept by their fronts", Decompile.TurnFoldTris, Decompile.TurnFoldCount ) );

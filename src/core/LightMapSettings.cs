@@ -206,7 +206,7 @@ namespace Unpasm {
 			a.AppendLine( string.Format( "# Any budget from {0} to {1} MB gives it.", _F( MBMin ), double.IsInfinity( MBMax ) ? "any" : _F( MBMax ) ) );
 			a.AppendLine( "light_map_mbs=" + _F( MB ) );
 			a.AppendLine( "# light_map_detail is pasm's quality slider (0-10; radiosity at quality n - 1: 1, 1, 10, 50, 100, 1000... indirect" );
-			a.AppendLine( "# shots for 1-6).  " + (Detail > 0 ? "The level the world was baked at, from its master file entry (flags bits 12-15)." : "Not in this master file entry: retail's level for every world.") );
+			a.AppendLine( "# shots for 1-6).  " + (Detail > 0 ? "The level the world was baked at, from its entry in the mst (flags bits 12-15)." : "Not in this mst entry: retail's level for every world.") );
 			a.AppendLine( "# (Until 11/26 unpasm wrote 3 here, a guess: ten indirect shots where retail fired one.)" );
 			a.AppendLine( "# Not recoverable (no trace in the compiled data): the subsampling (left at pasm's default, none) and the sky light." );
 			a.AppendLine( "light_map_detail=" + (Detail > 0 ? Detail : 2) );

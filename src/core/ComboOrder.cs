@@ -1159,7 +1159,7 @@ namespace Unpasm {
 			_ComboNote( "{0}: segments off {1}; materials off {2}", Mesh.Name, string.Join( " ", SegOff ), string.Join( " ", MtlOff ) );
 			_ChgKnown.Clear(); _ClimbedFrom.Clear();
 			s_CutsOff = Ctxs.ToDictionary( x => x.Seg, x => _CutsOff( Mesh, x ) );
-			if( s_CutsOff.Any( q => q.Value.Count > 0 ) ) _ComboNote( "{0}: collision nodes not divided as the master's before the pass: {1}", Mesh.Name, string.Join( " ", s_CutsOff.Where( q => q.Value.Count > 0 ).Select( q => "s" + q.Key + ":" + q.Value.Count ) ) );
+			if( s_CutsOff.Any( q => q.Value.Count > 0 ) ) _ComboNote( "{0}: collision nodes not divided as the mst's before the pass: {1}", Mesh.Name, string.Join( " ", s_CutsOff.Where( q => q.Value.Count > 0 ).Select( q => "s" + q.Key + ":" + q.Value.Count ) ) );
 			Vec3[][] Fitted = f.Segments.Select( g => g.Verts.Select( v => v.Pos ).ToArray() ).ToArray();
 			uint[][] aIdx = f.Segments.Select( g => g.Indices.ToArray() ).ToArray();
 			Dictionary<XbCluster, List<int[]>> WasFinal = new Dictionary<XbCluster, List<int[]>>( _FinalOrder );

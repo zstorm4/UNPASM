@@ -85,18 +85,18 @@ namespace Unpasm {
 		}
 
 		static void _Usage() {
-			_Console.WriteLine( "unpasm: Metal Arms' master file (Xbox or GameCube) back into the source files pasm compiles it from." );
+			_Console.WriteLine( "unpasm: Metal Arms' mst file (Xbox or GameCube) back into the files pasm compiles it from." );
 			_Console.WriteLine();
-			_Console.WriteLine( "  Drag a .mst onto unpasm.exe, or:  unpasm [<master .mst>] [<output folder>] [options]" );
-			_Console.WriteLine( "  Without a master or an output folder it asks for them." );
+			_Console.WriteLine( "  Drag a .mst onto unpasm.exe, or:  unpasm [<.mst file>] [<output folder>] [options]" );
+			_Console.WriteLine( "  Without an mst or an output folder it asks for them." );
 			_Console.WriteLine();
 			_Console.WriteLine( "  --art <folder>     the designers' art folder, when you have it: textures go to the art's folders, take the" );
 			_Console.WriteLine( "                     art's top-left texel and the art's bump height maps; worlds without stored colours take" );
 			_Console.WriteLine( "                     them from the art's .max scenes. Whatever that changes for pasm's lightmapper is listed," );
 			_Console.WriteLine( "                     file by file, on screen and in " + ART_WARNINGS_FILE + "." );
-			_Console.WriteLine( "  --anims <kind>     auto (default): checks this CPU and builds each animation for it, as a 30 fps source where" );
-			_Console.WriteLine( "                     that gives the master's own bytes back; search: the same with the full search (hours) for" );
-			_Console.WriteLine( "                     the animations without a saved result; keys: only sources with frames at the key times;" );
+			_Console.WriteLine( "  --anims <kind>     auto (default): checks this CPU and builds each animation for it, as 30 fps output where" );
+			_Console.WriteLine( "                     that gives the mst's own bytes back; search: the same with the full search (hours) for" );
+			_Console.WriteLine( "                     the animations without a saved result; keys: only output with frames at the key times;" );
 			_Console.WriteLine( "                     exact: those for a CPU that does Intel's arithmetic; functional: those that play right" );
 			_Console.WriteLine( "                     whatever the CPU." );
 			_Console.WriteLine( "  --steps <list>     only these steps, e.g. textures,meshes,worlds,assets (leaves out the hour of animations)." );
@@ -112,7 +112,7 @@ namespace Unpasm {
 			_Console.WriteLine( "  --yes              no questions: the default output folder, an output folder that is not empty accepted." );
 			_Console.WriteLine( "  --cpucheck         only says whether this CPU does the arithmetic retail's build PC did (see README)." );
 			_Console.WriteLine();
-			_Console.WriteLine( "  unpasm build --pasm <pasm.exe> [--out <output folder>]: your own pasm compiles the output into the whole master." );
+			_Console.WriteLine( "  unpasm build --pasm <pasm.exe> [--out <output folder>]: your own pasm compiles the output into the whole mst." );
 			_Console.WriteLine( "                     unpasm build --help says how." );
 		}
 
@@ -229,7 +229,7 @@ namespace Unpasm {
 			bool bInteractive = !Console.IsInputRedirected;
 			_bPause = sOut == null && !bYes && bInteractive;
 
-			_Console.WriteLine( "unpasm: Metal Arms' master file back into pasm's local folder." );
+			_Console.WriteLine( "unpasm: Metal Arms' mst file back into pasm's local folder." );
 			_Console.WriteLine();
 			// The master file: the argument (drag and drop passes it), else asked for...
 			while( sMst == null || !File.Exists( sMst ) ) {
@@ -242,7 +242,7 @@ namespace Unpasm {
 					}
 					return 1;
 				}
-				sMst = _Ask( "Master file (.mst; drag it into this window and press Enter): " );
+				sMst = _Ask( "Mst file (.mst; drag it into this window and press Enter): " );
 				if( sMst == "" ) {
 					sMst = null;
 				}
@@ -303,11 +303,11 @@ namespace Unpasm {
 			_Log = new StreamWriter( Path.Combine( sOut, LOG_FILE ), false );
 			OutLayout.Load( sLayoutFile );
 			_Say( "" );
-			_Say( "Master:         {0}", sMst );
+			_Say( "Mst:            {0}", sMst );
 			_Say( "                {0}", sBuild );
 			_Say( "Output folder:  {0}", sOut );
 			_Say( "Recovered data: {0} ({1})", DataFiles.Root, sDataNote );
-			_Say( "Art folder:     {0}", sArt ?? "none (the master and the recovered data alone)" );
+			_Say( "Art folder:     {0}", sArt ?? "none (the mst and the recovered data alone)" );
 			if( sLayout != "pasm" ) {
 				_Say( "Layout:         {0} ({1} rows; files it does not name go where no layout puts them). For a Blender project, not for pasm.", sLayoutFile, OutLayout.Rows );
 			}
@@ -381,8 +381,8 @@ namespace Unpasm {
 				if( ArtWarnings.Count == 0 ) {
 					_Say( "Art folder: nothing taken from it changes what pasm's lightmapper reads from a transparency mask." );
 				} else {
-					_Say( "ART FOLDER: {0} files now differ from the master-only output in what pasm's lightmapper reads.", ArtWarnings.Count );
-					_Say( "The recovered lights were fitted to the master-only files, so lightmaps baked from this output can differ" );
+					_Say( "ART FOLDER: {0} files now differ from the mst-only output in what pasm's lightmapper reads.", ArtWarnings.Count );
+					_Say( "The recovered lights were fitted to the mst-only files, so lightmaps baked from this output can differ" );
 					_Say( "from retail's around these (largest change first):" );
 					foreach( string s in ArtWarnings ) {
 						_Say( "  " + s );
@@ -395,8 +395,8 @@ namespace Unpasm {
 				if( ArtWarnings.Count + ArtNotes.Count > 0 ) {
 					File.WriteAllLines( Path.Combine( sOut, ART_WARNINGS_FILE ), new[] {
 						"# Files where a value taken from the art folder (--art) changes what pasm's lightmapper reads, against unpasm's",
-						"# output from the master alone, which is what the recovered lights were fitted to. Lightmaps pasm bakes from this",
-						"# output can differ from retail's around these. Run unpasm without --art for the master-only files.",
+						"# output from the mst alone, which is what the recovered lights were fitted to. Lightmaps pasm bakes from this",
+						"# output can differ from retail's around these. Run unpasm without --art for the mst-only files.",
 						"#", "# WARNINGS (" + ArtWarnings.Count + "): transparency masks of compiled materials, texture folders, world colours" }.Concat( ArtWarnings )
 						.Concat( new[] { "#", "# NOTES (" + ArtNotes.Count + "): textures with opacity that no compiled material uses as a mask (most likely never read by the bake)" } ).Concat( ArtNotes ) );
 				}
@@ -430,20 +430,20 @@ namespace Unpasm {
 			string sCpu = bIntel ? "This CPU does the arithmetic retail's build PC did (Intel's rcpss / rsqrtss)"
 				: "This CPU's rcpss / rsqrtss differ from Intel's, which retail's build PC had";
 			switch( sAnims ) {
-			case "exact":		return sCpu + ". --anims exact: sources that give retail's own keys when pasm runs on an Intel CPU.";
+			case "exact":		return sCpu + ". --anims exact: output that gives retail's own keys when pasm runs on an Intel CPU.";
 			case "search":		return sCpu + (bIntel ? ". --anims search: the full search for every animation without a saved result."
 									: ": no 30 fps rebuild on this CPU, so --anims search is as auto.");
-			case "keys":		return sCpu + ". --anims keys: sources with frames at retail's key times only (no 30 fps rebuild).";
-			case "functional":	return sCpu + ". --anims functional: sources that play as retail on this PC's pasm, not retail's keys.";
+			case "keys":		return sCpu + ". --anims keys: output with frames at retail's key times only (no 30 fps rebuild).";
+			case "functional":	return sCpu + ". --anims functional: output that plays as retail on this PC's pasm, not retail's keys.";
 			}
-			return sCpu + (bIntel ? ": animations are written so pasm on this PC stores retail's own keys where it can, as 30 fps sources where that works."
+			return sCpu + (bIntel ? ": animations are written so pasm on this PC stores retail's own keys where it can, as 30 fps output where that works."
 				: ": animations are written to play as retail when pasm runs on this PC (not byte for byte retail's).");
 		}
 
 		static int _CpuCheck() {
 			_Console.WriteLine( "{0}", Environment.GetEnvironmentVariable( "PROCESSOR_IDENTIFIER" ) );
 			_Console.WriteLine( _CpuLine( "auto" ) );
-			_Console.WriteLine( "Run unpasm on the PC that will run pasm: the animation and camera sources are made for that PC's CPU." );
+			_Console.WriteLine( "Run unpasm on the PC that will run pasm: the animation and camera output is made for that PC's CPU." );
 			return 0;
 		}
 

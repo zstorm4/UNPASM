@@ -93,12 +93,12 @@ namespace Unpasm {
 					}
 					// (only where the master shows the bake had the mesh: a placeholder pasm skipped stays skipped)
 					if( !BakedInRetail.Contains( sPlaced ) && !Recipe.Cast ) {
-						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the master, drawn as {1}) has no baked lighting in any placement: no stand-in", sPlaced, Recipe );
+						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the mst, drawn as {1}) has no baked lighting in any placement: no stand-in", sPlaced, Recipe );
 						continue;
 					}
 					string sMissing = Recipe.Meshes.FirstOrDefault( m => Master.Find( m + ".ape" ) == null );
 					if( sMissing != null ) {
-						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the master) is drawn as {1}, but {2} isn't in the master either: no stand-in", sPlaced, Recipe, sMissing );
+						if( sClaimDir == null ) Console.WriteLine( "unpasm: {0} (placed, not in the mst) is drawn as {1}, but {2} isn't in the mst either: no stand-in", sPlaced, Recipe, sMissing );
 						continue;
 					}
 					Copies.Add( new KeyValuePair<string, MstEntry>( sPlaced, Master.Find( Recipe.Base + ".ape" ) ) );
@@ -150,7 +150,7 @@ namespace Unpasm {
 							Console.WriteLine( "unpasm: {0}.ape: {1} texture slots {2} -> {3} (lmpass.csv)", Job.Key, nSet, p[1], p[2] );
 						}
 						if( bStandIn ) {
-							sAid += "# stand-in for the bake: " + Job.Key + " is placed but not in the master; the game draws " + (Recipe != null ? Recipe.ToString() : Entry.Base) + " in its place (unpasm, standins.csv / mesh= game data)\r\n";
+							sAid += "# stand-in for the bake: " + Job.Key + " is placed but not in the mst; the game draws " + (Recipe != null ? Recipe.ToString() : Entry.Base) + " in its place (unpasm, standins.csv / mesh= game data)\r\n";
 						}
 						// Lightmap UVs pasm made for this mesh (the master file entry's APE_ENTRY_FLAGS_LIGHTMAPUV): the
 						// .aid asks for them again, so a level can lightmap its instances...
@@ -161,7 +161,7 @@ namespace Unpasm {
 						// mesh's directory entry when it compiles a world that places the mesh vertex-lit (ApeToWorldFile.cpp 719,
 						// CompileDlg.cpp 1476-1482) and keeps it from then on, so a note...
 						if( (Entry.Flags & 0x1) != 0 ) {
-							sAid += "# vertex radiosity: the master's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
+							sAid += "# vertex radiosity: the mst's entry has this flag (APE_ENTRY_FLAGS_VERTRAD); pasm sets it itself when it compiles a world that places this mesh vertex-lit\r\n";
 							// (pasm refuses an .aid of only comments; this line is its default)
 							if( !bLmUvs && sAid.Split( '\n' ).All( l => l.Trim() == "" || l.Contains( "#" ) ) ) {
 								sAid += "generate_lightmap_uvs=0\r\n";
@@ -182,7 +182,7 @@ namespace Unpasm {
 						nWritten++;
 						if( bStandIn ) {
 							nStandIns++;
-							Console.WriteLine( "unpasm: {0}.ape written as {1} (placed by {2}, not in the master; the game draws that)", Job.Key, Recipe != null ? Recipe.ToString() : "a copy of " + Entry.Base, string.Join( ", ", PlacedBy[Job.Key] ) );
+							Console.WriteLine( "unpasm: {0}.ape written as {1} (placed by {2}, not in the mst; the game draws that)", Job.Key, Recipe != null ? Recipe.ToString() : "a copy of " + Entry.Base, string.Join( ", ", PlacedBy[Job.Key] ) );
 						}
 					} catch( Exception e ) {
 						Console.Error.WriteLine( "unpasm: {0}: {1}", Entry.Name, e.Message );
@@ -200,13 +200,13 @@ namespace Unpasm {
 				}
 
 				StandIn.WriteBakeOnly( Master, sOut, StandIns, PlacedBy, Decompiled );
-				Console.WriteLine( "unpasm: the worlds place {0} distinct meshes ({1} placed but not in the master file).", PlacedBy.Count, PlacedBy.Keys.Count( k => Master.Find( k + ".ape" ) == null ) );
+				Console.WriteLine( "unpasm: the worlds place {0} distinct meshes ({1} placed but not in the mst).", PlacedBy.Count, PlacedBy.Keys.Count( k => Master.Find( k + ".ape" ) == null ) );
 			}
-			Console.WriteLine( "unpasm: {0} stand-ins for placed meshes the master lacks (standins.csv, mesh= game data)", nStandIns );
+			Console.WriteLine( "unpasm: {0} stand-ins for placed meshes the mst lacks (standins.csv, mesh= game data)", nStandIns );
 			Console.WriteLine( "unpasm: {0} meshes written ({1} with an .aid) where {2} puts them; {3} failed.", nWritten, nAids, OutLayout.Describe(), nFailed );
-			Program.Summary = string.Format( "{0} meshes ({1} stand-ins for placed meshes the master lacks){2}", nWritten, nStandIns, nFailed > 0 ? ", " + nFailed + " failed" : "" );
+			Program.Summary = string.Format( "{0} meshes ({1} stand-ins for placed meshes the mst lacks){2}", nWritten, nStandIns, nFailed > 0 ? ", " + nFailed + " failed" : "" );
 			if( bGameCube ) {
-				Console.WriteLine( "unpasm: a GameCube master keeps positions, normals and texture coordinates rounded (a position to 1/2 down to 1/4096 as the mesh's size needs, a UV to 1/256, a normal to about a degree), and not the order of a mesh's triangles: the meshes are as near the art as that allows" );
+				Console.WriteLine( "unpasm: a GameCube mst keeps positions, normals and texture coordinates rounded (a position to 1/2 down to 1/4096 as the mesh's size needs, a UV to 1/256, a normal to about a degree), and not the order of a mesh's triangles: the meshes are as near the art as that allows" );
 			} else {
 				Console.WriteLine( "unpasm: {0} rigid-segment vertices without an exact model-space position ({1} found by the wider search)", Decompile.ExactMisses, Decompile.ExactWide );
 			}

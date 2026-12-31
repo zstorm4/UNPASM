@@ -222,7 +222,7 @@ namespace Unpasm {
 			Lighting.AppendLine( "; Each placed object's baked lighting from the shipped " + sName + ", by its index in the .wld's objects." );
 			Lighting.AppendLine( "; object <index> <mesh>: lightmaps <name>/<motif> ...; colors <VB index> <count> <ARGB hex ...>" );
 			if( w.Meshes.Any( m => m.GameCube ) ) {
-				Lighting.AppendLine( "; (a GameCube master: one list of colors an object, in the order of its GameCube mesh's own color array, not of a vertex buffer)" );
+				Lighting.AppendLine( "; (a GameCube mst: one list of colors an object, in the order of its GameCube mesh's own color array, not of a vertex buffer)" );
 			}
 			foreach( int i in Order ) {
 				XbShapeInit s = w.Shapes[i];

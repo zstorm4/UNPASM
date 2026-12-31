@@ -305,7 +305,7 @@ namespace Unpasm {
 						_bMtxIntelCpu = PasmMath.NativeIntel;
 						PasmMath.Intel = _bMtxIntelCpu;			// (Intel's tables where this CPU gives the same: the same numbers without the calls)
 						_MtxRebuildSetup( Master );
-						Console.WriteLine( "unpasm: mtx  this CPU's rcpss / rsqrtss are {0}", _bMtxIntelCpu ? "Intel's (retail's): exact sources where they come back as retail" : "not Intel's: functional sources for this CPU" );
+						Console.WriteLine( "unpasm: mtx  this CPU's rcpss / rsqrtss are {0}", _bMtxIntelCpu ? "Intel's (retail's): exact output where it comes back as retail" : "not Intel's: functional output for this CPU" );
 						try {
 							// (the biggest first, one at a time to each core as it comes free: a long one started last ran
 							// alone for a quarter of an hour; 12/11)...
@@ -382,28 +382,28 @@ namespace Unpasm {
 #endif
 					if( sType == "rdg" ) {
 						Console.WriteLine( "unpasm: rdg  {0} of them the levels' load orders, written as the Xbox's .rdx too; {1} sound banks, written as .wvb too (their sounds decoded from MusyX's "
-							+ "ADPCM, at the GameCube's rates); the rest MusyX's own data and the memory card's pictures.  The streamed music and speech are files of the disc's, not in a master", Entries.Count( e => GcSound.IsLoadOrder( Master, e ) ), Entries.Count( e => GcSound.IsBank( Master, e ) ) );
+							+ "ADPCM, at the GameCube's rates); the rest MusyX's own data and the memory card's pictures.  The streamed music and speech are files of the disc's, not in an mst", Entries.Count( e => GcSound.IsLoadOrder( Master, e ) ), Entries.Count( e => GcSound.IsBank( Master, e ) ) );
 						if( _Sounds != null && _Sounds.Missing.Count > 0 ) {
-							Console.WriteLine( "unpasm: rdg  sounds whose samples the master does not have, written as silence: " + string.Join( " ", _Sounds.Missing ) );
+							Console.WriteLine( "unpasm: rdg  sounds whose samples the mst does not have, written as silence: " + string.Join( " ", _Sounds.Missing ) );
 						}
 					}
 					if( sType == "mtx" && AnimReport.Count > 0 ) {
 						int nSame = AnimReport.Count( s => s.EndsWith( "same as retail" ) );
 						int nRebuilt = AnimReport.Count( s => s.Contains( " rebuilt at 30 fps" ) ), nSaved = AnimReport.Count( s => s.Contains( " rebuilt at 30 fps (saved result)" ) );
-						AnimReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss){2}\r\n", nSame, AnimReport.Count,
-							_bMtxRebuild ? string.Format( "; {0} of them rebuilt as 30 fps sources of true rotations ({1} from saved search results, {2} searched now), {3} with frames at retail's key times only",
+						AnimReport.Insert( 0, string.Format( "{0} of {1} compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss){2}\r\n", nSame, AnimReport.Count,
+							_bMtxRebuild ? string.Format( "; {0} of them rebuilt as 30 fps output of true rotations ({1} from saved search results, {2} searched now), {3} with frames at retail's key times only",
 								nRebuilt, nSaved, nRebuilt - nSaved, nSame - nRebuilt ) : "" ) );
 						File.WriteAllLines( Path.Combine( sOut, "_anims.txt" ), AnimReport );
 						Console.WriteLine( "unpasm: mtx  " + AnimReport[0].Trim() );
 #if !LMTOOLS
-						Counts.Add( nSame + " of them retail's own keys in unpasm's port of pasm" + (_bMtxRebuild ? " (" + nRebuilt + " rebuilt as 30 fps sources)" : "") );
+						Counts.Add( nSame + " of them retail's own keys in unpasm's port of pasm" + (_bMtxRebuild ? " (" + nRebuilt + " rebuilt as 30 fps output)" : "") );
 #endif
 						AnimReport.Clear();
 					}
 					if( sType == "cam" && CamReport.Count > 0 ) {
 						int nSame = CamReport.Count( s => s.EndsWith( "same as retail" ) || s.Contains( ": same as retail (" ) );
 						CamReport.Sort( StringComparer.OrdinalIgnoreCase );
-						CamReport.Insert( 0, string.Format( "{0} of {1} sources compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss); {2} of them rebuilt as sources of true rotations\r\n", nSame, CamReport.Count,
+						CamReport.Insert( 0, string.Format( "{0} of {1} compile back to retail in unpasm's port of pasm (Intel rcpss/rsqrtss); {2} of them rebuilt as output of true rotations\r\n", nSame, CamReport.Count,
 							CamReport.Count( s => s.Contains( " rebuilt as true rotations" ) ) ) );
 						File.WriteAllLines( Path.Combine( sOut, "_cams.txt" ), CamReport );
 						Console.WriteLine( "unpasm: cam  " + CamReport[0].Trim() );
@@ -461,7 +461,7 @@ namespace Unpasm {
 			_MtxHints = AnimHints.Load( DataFiles.Animations );
 			Rev30.Effort = _bMtxFullSearch ? MTX_FULL_EFFORT : 1;
 			Rev30.MaxWork = _bMtxFullSearch ? 0 : MTX_SEARCH_WORK;
-			Console.WriteLine( "unpasm: mtx  rebuilt as 30 fps sources where that compiles back to the master's bytes; {0} saved search results in {1}{2}", _MtxHints.Count, DataFiles.Animations,
+			Console.WriteLine( "unpasm: mtx  rebuilt as 30 fps output where that compiles back to the mst's bytes; {0} saved search results in {1}{2}", _MtxHints.Count, DataFiles.Animations,
 				_bMtxFullSearch ? "; the full search for the rest" : "" );
 		}
 		const double _MTX_EXACT_ENOUGH = 0.1;		// An exact source this close to retail (degrees, the port's playback) is kept without building the other kind
@@ -707,7 +707,7 @@ namespace Unpasm {
 								sEntry, I.Keys, I.Between, I.Moved, I.Wide, I.Worst ) );
 							return PasmCam.WriteSource( sName, Frames );
 						}
-						sWhy = "the port does not compile the rebuilt source back to the master's bytes";
+						sWhy = "the port does not compile the rebuilt file back to the mst's bytes";
 					} else {
 						sWhy = I.Why;
 					}
@@ -1100,7 +1100,7 @@ namespace Unpasm {
 
 		static byte[] _Fpr7To8( byte[] a ) {
 			if( a.Length != _FPR_7_BYTES || Bin.U32( a, 0 ) != 7 ) {
-				throw new InvalidDataException( "not a version 7 particle file, though the master's header says so" );
+				throw new InvalidDataException( "not a version 7 particle file, though the mst's header says so" );
 			}
 			BinWriter W = new BinWriter();
 			W.U32( 8 );
@@ -1213,7 +1213,7 @@ namespace Unpasm {
 				nAt += Bin.Str( a, nAt, 64 ).Length + 1;
 			}
 			if( nAt != a.Length ) {
-				throw new InvalidDataException( "its size isn't what the master's .gt version gives" );
+				throw new InvalidDataException( "its size isn't what the mst's .gt version gives" );
 			}
 		}
 
@@ -1255,7 +1255,7 @@ namespace Unpasm {
 					if( PageW[p] == 0 || PageH[p] == 0 ) {
 						throw new InvalidDataException( "no page " + sFont + p + ".tga, and its letters don't give its size" );
 					}
-					Console.Error.WriteLine( "unpasm: {0}.fnt: its page {0}{1}.tga ({2}x{3}) is not in the master: the font is written without it", sFont, p, PageW[p], PageH[p] );
+					Console.Error.WriteLine( "unpasm: {0}.fnt: its page {0}{1}.tga ({2}x{3}) is not in the mst: the font is written without it", sFont, p, PageW[p], PageH[p] );
 					continue;
 				}
 				XbTex Tex = XbTex.Decode( Master.Read( Page ) );
@@ -1274,7 +1274,7 @@ namespace Unpasm {
 
 			StringBuilder sb = new StringBuilder();
 			sb.Append( "#################################################################\n" );
-			sb.AppendFormat( "#  {0} (unpasm, from the master file)\n", sFont );
+			sb.AppendFormat( "#  {0} (unpasm, from the mst)\n", sFont );
 			sb.AppendFormat( "#  {0,3} LETTERS EXPORTED ON {1} TGA(S)\n", nLetters, nPages );
 			sb.Append( "#################################################################\n\n" );
 			sb.Append( "###################\n# USER DEFINED AREA\n###################\n\n" );
@@ -1402,7 +1402,7 @@ namespace Unpasm {
 			}
 			Console.WriteLine( "{0}", Environment.GetEnvironmentVariable( "PROCESSOR_IDENTIFIER" ) );
 			Console.WriteLine( "{0} values tried: rcpss differs from Intel's table on {1}, rsqrtss on {2}{3}", nTried, nRcp, nRsq, sFirst != null ? "; the first: " + sFirst : "" );
-			Console.WriteLine( nRcp + nRsq == 0 ? "this CPU's pasm does Intel's arithmetic, as retail's did" : "this CPU's pasm does not do Intel's arithmetic: build sources for it (UNPASM_AMD)" );
+			Console.WriteLine( nRcp + nRsq == 0 ? "this CPU's pasm does Intel's arithmetic, as retail's did" : "this CPU's pasm does not do Intel's arithmetic: build output for it (UNPASM_AMD)" );
 			return 0;
 		}
 #endif

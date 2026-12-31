@@ -53,7 +53,7 @@ namespace Unpasm {
 		// Why the compiled texture would not stay as it is, or null...
 		static string _WhyNot( byte[] aData, XbTex Tex, int nAlpha ) {
 			if( Tex.Format != XbTex.Fmt.DXT3 ) {
-				return "the master's texture is " + Tex.Format + ", neither DXT3 nor DXT1";
+				return "the mst's texture is " + Tex.Format + ", neither DXT3 nor DXT1";
 			}
 			if( !Tex.HasAlpha ) {
 				return "the texture has no alpha (its TGA is 24-bit)";
@@ -61,16 +61,16 @@ namespace Unpasm {
 			int nW, nH;
 			uint[] anTop = XbTex.DecodeLevel( aData, Tex, 0, out nW, out nH );
 			if( anTop == null || anTop.Length != Tex.ARGB.Length ) {
-				return "the master's texture could not be read again";
+				return "the mst's texture could not be read again";
 			}
 			for( int i = 1; i < anTop.Length; i++ ) {
 				if( anTop[i] >> 24 != Tex.ARGB[i] >> 24 ) {
-					return "its alpha is not written as the master has it (a detail map)";
+					return "its alpha is not written as the mst has it (a detail map)";
 				}
 			}
 			int nStep = (int)(anTop[0] >> 24) / 17;
 			if( Step( nAlpha ) != nStep ) {
-				return string.Format( "outside the master's step of {0} ({1} to {2})", nStep * 17, Math.Max( 0, nStep * 17 - 8 ), Math.Min( 255, nStep * 17 + 8 ) );
+				return string.Format( "outside the mst's step of {0} ({1} to {2})", nStep * 17, Math.Max( 0, nStep * 17 - 8 ), Math.Min( 255, nStep * 17 + 8 ) );
 			}
 			// (the lower levels: pasm makes each from the TGA itself, a box average cut to a whole number, and where the alpha is
 			// all 0 and 255 then 0 or 255 again, which one other alpha in the picture ends: GenMipMaps.cpp.  None may get further
@@ -82,7 +82,7 @@ namespace Unpasm {
 				}
 				int nWas = _Off( Tex, (int)(Tex.ARGB[0] >> 24), anMip, nW, nH ), nNow = _Off( Tex, nAlpha, anMip, nW, nH );
 				if( nNow > nWas ) {
-					return string.Format( "its {0}x{1} level would no longer compile to the master's ({2} texels off, {3} without it)", nW, nH, nNow, nWas );
+					return string.Format( "its {0}x{1} level would no longer compile to the mst's ({2} texels off, {3} without it)", nW, nH, nNow, nWas );
 				}
 			}
 			return null;
@@ -97,11 +97,11 @@ namespace Unpasm {
 			int nW, nH;
 			uint[] anTop = XbTex.DecodeLevel( aData, Tex, 0, out nW, out nH );
 			if( anTop == null || anTop.Length != Tex.ARGB.Length ) {
-				return "the master's texture could not be read again";
+				return "the mst's texture could not be read again";
 			}
 			for( int i = 0; i < anTop.Length; i++ ) {
 				if( anTop[i] >> 24 != Tex.ARGB[i] >> 24 || (anTop[i] >> 24 != 0 && anTop[i] >> 24 != 255) ) {
-					return "its alpha is not written as the master has it";
+					return "its alpha is not written as the mst has it";
 				}
 			}
 			string sKeys = sAid.Replace( " ", "" ).ToLowerInvariant();
@@ -119,7 +119,7 @@ namespace Unpasm {
 				}
 				int nBefore = (nSum + nWas) / (nDX * nDY), nNow = (nSum + nAlpha) / (nDX * nDY);
 				if( nBefore < nCut != nNow < nCut ) {
-					return string.Format( "its {0}x{1} level's corner would be {2} for the master's {3} (pasm cuts at {4}: {5} there, {6} without it)", nW, nH, nNow < nCut ? "clear" : "solid", nBefore < nCut ? "clear" : "solid", nCut, nNow, nBefore );
+					return string.Format( "its {0}x{1} level's corner would be {2} for the mst's {3} (pasm cuts at {4}: {5} there, {6} without it)", nW, nH, nNow < nCut ? "clear" : "solid", nBefore < nCut ? "clear" : "solid", nCut, nNow, nBefore );
 				}
 			}
 			return null;

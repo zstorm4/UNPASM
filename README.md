@@ -39,13 +39,13 @@ Double-click `run_unpasm.bat` (beside `unpasm.exe`) and pick one:
 | 2 Unpasm and rebuild | the same, then your pasm compiles that folder into a new mst (`unpasm build`), and `unpasm verify` checks it against the mst you started from | about 3.5 hours more |
 | 3 Rebuild only | pasm compiles a folder unpasm already wrote, then the check | about 3.5 hours |
 
-It then asks for each of these, with a default that Enter takes. Every default is in `run_unpasm.bat`'s own folder, or the `retail\`
-and `pasm\` folders beside it, so you can keep your files there and press Enter four times:
+It then asks for each of these, with a default that Enter takes. Every default is in `run_unpasm.bat`'s own folder, so with your
+msts there under the game's own names you can press Enter four times:
 
 | It asks for | Default |
 |---|---|
-| The Xbox mst | an `.mst` there without "gc" in its name |
-| A GameCube mst (optional; type `none` to skip) | an `.mst` there with "gc" in its name, else none. A European, German or French disc's `mettlearms_gc.mst` adds we16multi16, the level only those discs have, rebuilt for the Xbox (see "we16multi16") |
+| The Xbox mst | `mettlearms_xb.mst` |
+| A GameCube mst (optional; type `none` to skip) | `mettlearms_gc.mst` if it is there, else none. A European, German or French disc's mst adds we16multi16, the level only those discs have, rebuilt for the Xbox (see "we16multi16") |
 | The output folder | `unpasm_output` |
 | `pasm.exe` (options 2 and 3) | `pasm\pasm.exe` or `pasm.exe` |
 

@@ -6,8 +6,8 @@
 # output folder and pasm, each with a default that Enter takes.
 # Without the menu: run_unpasm.bat -Mode unpasm|rebuild|repasm [-Mst <xbox mst>] [-GcMst <gc mst>|none] [-Out <folder>]
 #                   [-Pasm <pasm.exe>] [-AsGiven] [-Yes]
-# Every default is in this folder (or its retail\ and pasm\ folders). A rebuild needs pasm set up once first (README.md,
-# "pasm's settings"), and closed.
+# Every default is in this folder: mettlearms_xb.mst, mettlearms_gc.mst, unpasm_output, pasm.exe (or pasm\pasm.exe).
+# A rebuild needs pasm set up once first (README.md, "pasm's settings"), and closed.
 
 param(
 	[ValidateSet( '', 'unpasm', 'rebuild', 'repasm' )][string]$Mode = '',
@@ -84,20 +84,20 @@ $doUnpasm = $Mode -ne 'repasm'
 $doBuild = $Mode -ne 'unpasm'
 
 # ---- The msts, the output folder, pasm ----
-# The msts in this folder or its retail\ folder: a name with "gc" in it is taken for the GameCube's...
-$Msts = @( $Root, ( Join-Path $Root 'retail' ) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.mst' -File } | ForEach-Object { $_.FullName } )
-$defMst = Find-First @( $Msts | Where-Object { ( Split-Path -Leaf $_ ) -notmatch 'gc' } )
+# The msts by the game's own names, in this folder: mettlearms_xb.mst (Xbox) and mettlearms_gc.mst (GameCube)...
+$defMst = Join-Path $Root 'mettlearms_xb.mst'
+if( -not $doUnpasm -and -not ( Test-Path -LiteralPath $defMst ) ) { $defMst = 'none' }
 $q = if( $doUnpasm ) { 'Xbox mst to unpasm' } else { 'Xbox mst to check the rebuild against (type none for no check)' }
 $Mst = if( $Mst ) { $Mst } else { Read-Answer $q $defMst }
 if( $Mst -eq 'none' ) { $Mst = '' }
 if( $doUnpasm -and -not $Mst ) { Stop-Run 'no Xbox mst given' }
-if( $Mst -and -not ( Test-Path -LiteralPath $Mst -PathType Leaf ) ) { Stop-Run "no file $Mst" }
+if( $Mst -and -not ( Test-Path -LiteralPath $Mst -PathType Leaf ) ) { Stop-Run "no file $Mst (put the Xbox mst beside run_unpasm.bat as mettlearms_xb.mst, or type its path)" }
 if( $Mst ) { $Mst = ( Resolve-Path -LiteralPath $Mst ).Path }
 
 # A GameCube mst adds the worlds only it has (we16multi16 on the EUR / GER / FR discs), with their recovered data...
 if( $doUnpasm ) {
-	$defGc = Find-First @( $Msts | Where-Object { ( Split-Path -Leaf $_ ) -match 'gc' } )
-	if( -not $defGc ) { $defGc = 'none' }
+	$defGc = Join-Path $Root 'mettlearms_gc.mst'
+	if( -not ( Test-Path -LiteralPath $defGc ) ) { $defGc = 'none' }
 	$GcMst = if( $GcMst ) { $GcMst } else { Read-Answer 'GameCube mst (adds we16multi16; type none to skip)' $defGc }
 	if( $GcMst -eq 'none' ) { $GcMst = '' }
 	if( $GcMst -and -not ( Test-Path -LiteralPath $GcMst -PathType Leaf ) ) { Stop-Run "no file $GcMst" }

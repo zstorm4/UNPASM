@@ -33,32 +33,38 @@ It needs the internet once, on its first run, to download the recovered lightmap
 
 Double-click `run_unpasm.bat` (beside `unpasm.exe`) and pick one:
 
-| | Does | Time |
+```
+1. UNPASM an MST:      Process an MST into PASM compatible files
+2. UNPASM AND REBUILD: Process an MST into PASM compatible files, then recompile them back into an MST
+3. Rebuild Only:       Run PASM and compile files into an MST without an UNPASM extraction
+                       (requires a prior UNPASM run or local folder contents)
+```
+
+Option 1 takes about 7 minutes (the five steps below); a rebuild about 3.5 hours more (`unpasm build`), after which
+`unpasm verify` checks the new MST against the Xbox MST you started from.
+
+It then asks where each file is. Each answer can be a folder (it looks there for the game's own file name) or a file's full path,
+and a blank answer uses the folder `run_unpasm.bat` is in, so with your files there you can press Enter through it:
+
+| It asks | A blank answer uses | Options |
 |---|---|---|
-| 1 Unpasm only | your Xbox mst into a folder of pasm's input files (the five steps below) | about 7 minutes |
-| 2 Unpasm and rebuild | the same, then your pasm compiles that folder into a new mst (`unpasm build`), and `unpasm verify` checks it against the mst you started from | about 3.5 hours more |
-| 3 Rebuild only | pasm compiles a folder unpasm already wrote, then the check | about 3.5 hours |
-
-It then asks for each of these, with a default that Enter takes. Every default is in `run_unpasm.bat`'s own folder, so with your
-msts there under the game's own names you can press Enter four times:
-
-| It asks for | Default |
-|---|---|
-| The Xbox mst | `mettlearms_xb.mst` |
-| A GameCube mst (optional; type `none` to skip) | `mettlearms_gc.mst` if it is there, else none. A European, German or French disc's mst adds we16multi16, the level only those discs have, rebuilt for the Xbox (see "we16multi16") |
-| The output folder | `unpasm_output` |
-| `pasm.exe` (options 2 and 3) | `pasm\pasm.exe` or `pasm.exe` |
+| Directory to Xbox MST | `mettlearms_xb.mst` there | 1, 2; and 3, to check the new MST against (`none`: no check) |
+| Directory to GameCube MST (optional) | `mettlearms_gc.mst` there, or none if it is not there (`none`: skip it). A European, German or French disc's MST adds we16multi16, the level only those discs have, rebuilt for the Xbox (see "we16multi16") | 1, 2 |
+| Directory for UNPASM output | `unpasm_output` there | 1, 2 |
+| Directory of the files to compile | `unpasm_output` there; `local` compiles what is already in PASM's local folder | 3 |
+| Directory to PASM | `pasm.exe` there, or `pasm\pasm.exe` | 2, 3 |
 
 - The build uses the patched copy of your pasm, `pasm_intel.exe`, beside it (made by `unpasm intelpasm` the first time, if it is not
-  there): it compiles as an Intel CPU does, so the new mst is the same on an Intel or AMD PC ("A pasm that compiles the same on any
+  there): it compiles as an Intel CPU does, so the new MST is the same on an Intel or AMD PC ("A pasm that compiles the same on any
   CPU"). Your `pasm.exe` is not changed.
-- Before a build it checks pasm's settings and folders (`unpasm build --check`) and stops with the reason if something is not ready.
-  Set pasm up once first ("pasm's settings"), and close it. A build shows pasm's window while it works: leave it alone.
-- The new mst is left in pasm's Xbox master folder, and the check's report is `<output folder>_verify.txt`. Move the mst out
-  before the next build. A rebuild with we16multi16 lists that level's entries as only in the rebuilt mst: retail's Xbox mst has
+- Before a build it checks PASM's settings and folders (`unpasm build --check`) and stops with the reason if something is not ready.
+  Set PASM up once first ("pasm's settings"), and close it. A build shows PASM's window while it works: leave it alone.
+- The new MST is left in PASM's Xbox master folder, and the check's report is `<output folder>_verify.txt`. Move the MST out
+  before the next build. A rebuild with we16multi16 lists that level's entries as only in the rebuilt MST: retail's Xbox MST has
   no such level.
-- Without the menu: `run_unpasm.bat -Mode unpasm|rebuild|repasm -Mst <xbox .mst> -GcMst <gc .mst>|none -Out <folder>
-  -Pasm <pasm.exe> -Yes` (`-Yes` asks nothing; `-AsGiven` compiles with `-Pasm` itself instead of its patched copy).
+- Without the menu: `run_unpasm.bat -Mode unpasm|rebuild|repasm -Mst <xbox .mst> -GcMst <gc .mst>|none -Out <folder>|local
+  -Pasm <pasm.exe> -Yes` (`-Yes` asks nothing and takes every blank answer; `-AsGiven` compiles with `-Pasm` itself instead of its
+  patched copy).
 
 ### unpasm.exe on its own
 

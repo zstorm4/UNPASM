@@ -15,7 +15,7 @@ msts"). It says at the start which one it was given. Any other build is tried, w
 Download it from the repository's **Releases** page (https://github.com/zstorm4/UNPASM/releases):
 
 ```
-unpasm-<date>.zip          unpasm.exe, lmtools.exe, Recovered Data\ and this README in one folder: unzip and run
+unpasm-<date>.zip          unpasm.exe, lmtools.exe, run_unpasm.bat, Recovered Data\ and this README in one folder: unzip and run
 unpasm.exe                 the tool on its own (it needs the Recovered Data\ folder from the zip beside it)
 lmtools.exe                the project's own workbench (see "Two programs" below); you do not need it
 ```
@@ -28,6 +28,39 @@ Nothing needs installing. unpasm is a .NET Framework 4 program; every Windows 10
 It needs the internet once, on its first run, to download the recovered lightmap data (below).
 
 ## Using it
+
+### The menu: `run_unpasm.bat`
+
+Double-click `run_unpasm.bat` (beside `unpasm.exe`) and pick one:
+
+| | Does | Time |
+|---|---|---|
+| 1 Unpasm only | your Xbox mst into a folder of pasm's input files (the five steps below) | about 7 minutes |
+| 2 Unpasm and rebuild | the same, then your pasm compiles that folder into a new mst (`unpasm build`), and `unpasm verify` checks it against the mst you started from | about 3.5 hours more |
+| 3 Rebuild only | pasm compiles a folder unpasm already wrote, then the check | about 3.5 hours |
+
+It then asks for each of these, with a default that Enter takes. Every default is in `run_unpasm.bat`'s own folder, or the `retail\`
+and `pasm\` folders beside it, so you can keep your files there and press Enter four times:
+
+| It asks for | Default |
+|---|---|
+| The Xbox mst | an `.mst` there without "gc" in its name |
+| A GameCube mst (optional; type `none` to skip) | an `.mst` there with "gc" in its name, else none. A European, German or French disc's `mettlearms_gc.mst` adds we16multi16, the level only those discs have, rebuilt for the Xbox (see "we16multi16") |
+| The output folder | `unpasm_output` |
+| `pasm.exe` (options 2 and 3) | `pasm\pasm.exe` or `pasm.exe` |
+
+- The build uses the patched copy of your pasm, `pasm_intel.exe`, beside it (made by `unpasm intelpasm` the first time, if it is not
+  there): it compiles as an Intel CPU does, so the new mst is the same on an Intel or AMD PC ("A pasm that compiles the same on any
+  CPU"). Your `pasm.exe` is not changed.
+- Before a build it checks pasm's settings and folders (`unpasm build --check`) and stops with the reason if something is not ready.
+  Set pasm up once first ("pasm's settings"), and close it. A build shows pasm's window while it works: leave it alone.
+- The new mst is left in pasm's Xbox master folder, and the check's report is `<output folder>_verify.txt`. Move the mst out
+  before the next build. A rebuild with we16multi16 lists that level's entries as only in the rebuilt mst: retail's Xbox mst has
+  no such level.
+- Without the menu: `run_unpasm.bat -Mode unpasm|rebuild|repasm -Mst <xbox .mst> -GcMst <gc .mst>|none -Out <folder>
+  -Pasm <pasm.exe> -Yes` (`-Yes` asks nothing; `-AsGiven` compiles with `-Pasm` itself instead of its patched copy).
+
+### unpasm.exe on its own
 
 1. Drag your `.mst` file onto `unpasm.exe`. (Or double-click `unpasm.exe` and type or drag the path
    in when it asks.)
@@ -504,6 +537,6 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1 [-OutDir <folder>]
 ```
 
 uses the C# compiler that comes with Windows and builds both programs in one run: `dist\unpasm.exe`,
-`dist\lmtools.exe`, `dist\README.md` (this file) and `dist\Recovered Data\` (its README and the script include library; the
+`dist\lmtools.exe`, `dist\README.md` (this file), `dist\run_unpasm.bat` and `.ps1` (the menu, from `src\`) and `dist\Recovered Data\` (its README and the script include library; the
 world files and tables are downloaded at runtime). `-OutDir <folder>` writes them there instead of `dist\` (for a test build).
 `CUTS.md` lists what lmtools has that unpasm leaves out.

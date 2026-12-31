@@ -20,6 +20,7 @@
 // unpasm --cpucheck
 // unpasm build --pasm <pasm.exe> [--out <output folder>]: has the user's pasm compile the output (core\PasmBuild.cs)
 // unpasm verify <retail .mst> <rebuilt .mst>: the rebuilt mst against retail's, pasm's memory bytes left out (core\Verify.cs)
+// unpasm intelpasm <pasm.exe> [<copy>]: a copy of pasm whose CPU-dependent math gives Intel's results (core\PasmPatch.cs)
 //
 // The same tree builds lmtools.exe (core\ + lmtools\, LMTOOLS defined): every command of the development
 // unpasm, the simulator and fitter among them (build.ps1).
@@ -68,7 +69,7 @@ namespace Unpasm {
 			_Console = Console.Out;
 			int nResult;
 			try {
-				nResult = asArgs.Length > 0 && asArgs[0] == "build" ? PasmBuild.Run( asArgs ) : asArgs.Length > 0 && asArgs[0] == "verify" ? MstVerify.Run( asArgs ) : _Run( asArgs );
+				nResult = asArgs.Length > 0 && asArgs[0] == "build" ? PasmBuild.Run( asArgs ) : asArgs.Length > 0 && asArgs[0] == "verify" ? MstVerify.Run( asArgs ) : asArgs.Length > 0 && asArgs[0] == "intelpasm" ? PasmPatch.Run( asArgs ) : _Run( asArgs );
 			} catch( Exception e ) {
 				Console.SetOut( _Console );
 				_Say( "unpasm: " + e.Message );
@@ -112,11 +113,14 @@ namespace Unpasm {
 			_Console.WriteLine( "  --update-data      downloads the recovered data again even when the copy here is the newest." );
 			_Console.WriteLine( "  --yes              no questions: the default output folder, an output folder that is not empty accepted." );
 			_Console.WriteLine( "  --cpucheck         only says whether this CPU does the arithmetic retail's build PC did (see README)." );
+			_Console.WriteLine( "  --own-cpu          animations and cameras for the stock pasm on this PC's CPU (default: for Intel's arithmetic, retail's:" );
+			_Console.WriteLine( "                     pasm on an Intel CPU, or pasm_intel.exe from unpasm intelpasm on any CPU)." );
 			_Console.WriteLine();
 			_Console.WriteLine( "  unpasm build --pasm <pasm.exe> [--out <output folder>]: your own pasm compiles the output into the whole mst." );
 			_Console.WriteLine( "                     unpasm build --help says how." );
 			_Console.WriteLine( "  unpasm verify <retail .mst> <rebuilt .mst>: the rebuilt mst against retail's, entry by entry, with only" );
 			_Console.WriteLine( "                     pasm's memory bytes left out. unpasm verify --help says more." );
+			_Console.WriteLine( "  unpasm intelpasm <pasm.exe>: a copy of pasm (pasm_intel.exe) that compiles on any CPU as on an Intel one." );
 		}
 
 		// A line on the console and in the log...
@@ -191,6 +195,8 @@ namespace Unpasm {
 					return 0;
 				} else if( s == "--cpucheck" ) {
 					return _CpuCheck();
+				} else if( s == "--own-cpu" ) {
+					PasmMath.OwnCpu = true;
 				} else if( s == "--yes" ) {
 					bYes = true;
 				} else if( s == "--retail-lightmaps" ) {
@@ -430,8 +436,9 @@ namespace Unpasm {
 		// instructions over every mantissa and compares with Intel's tables (IntelSse.cs)...
 		static string _CpuLine( string sAnims ) {
 			bool bIntel = PasmMath.NativeIntel;
-			string sCpu = bIntel ? "This CPU does the arithmetic retail's build PC did (Intel's rcpss / rsqrtss)"
-				: "This CPU's rcpss / rsqrtss differ from Intel's, which retail's build PC had";
+			string sCpu = PasmMath.CpuIsIntel ? "This CPU does the arithmetic retail's build PC did (Intel's rcpss / rsqrtss)"
+				: !PasmMath.OwnCpu ? "This CPU's rcpss / rsqrtss differ from Intel's; the output is written for Intel's arithmetic all the same: compile it with pasm_intel.exe (unpasm intelpasm)"
+				: "This CPU's rcpss / rsqrtss differ from Intel's, which retail's build PC had; --own-cpu: written for the stock pasm on this PC";
 			switch( sAnims ) {
 			case "exact":		return sCpu + ". --anims exact: output that gives retail's own keys when pasm runs on an Intel CPU.";
 			case "search":		return sCpu + (bIntel ? ". --anims search: the full search for every animation without a saved result."
@@ -439,14 +446,15 @@ namespace Unpasm {
 			case "keys":		return sCpu + ". --anims keys: output with frames at retail's key times only (no 30 fps rebuild).";
 			case "functional":	return sCpu + ". --anims functional: output that plays as retail on this PC's pasm, not retail's keys.";
 			}
-			return sCpu + (bIntel ? ": animations are written so pasm on this PC stores retail's own keys where it can, as 30 fps output where that works."
+			return sCpu + (bIntel ? ": animations are written so a pasm doing Intel's arithmetic stores retail's own keys where it can, as 30 fps output where that works."
 				: ": animations are written to play as retail when pasm runs on this PC (not byte for byte retail's).");
 		}
 
 		static int _CpuCheck() {
 			_Console.WriteLine( "{0}", Environment.GetEnvironmentVariable( "PROCESSOR_IDENTIFIER" ) );
 			_Console.WriteLine( _CpuLine( "auto" ) );
-			_Console.WriteLine( "Run unpasm on the PC that will run pasm: the animation and camera output is made for that PC's CPU." );
+			_Console.WriteLine( PasmMath.CpuIsIntel ? "pasm on this PC does Intel's arithmetic: pasm.exe or pasm_intel.exe both compile retail's bytes."
+				: "pasm on this PC needs pasm_intel.exe (unpasm intelpasm) for retail's bytes; --own-cpu writes for the stock pasm here instead." );
 			return 0;
 		}
 

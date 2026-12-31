@@ -122,6 +122,7 @@ namespace Unpasm {
 				case "a6":			return A6Lab.Run( asArgs );
 				case "build":		return PasmBuild.Run( asArgs );
 				case "verify":		return MstVerify.Run( asArgs );
+				case "intelpasm":	return PasmPatch.Run( asArgs );
 				case "list":		return _List( asArgs );
 				case "a2":			return A2Lab.Run( asArgs );
 				case "mtx30":		return Rev30Cmd.Run( asArgs );
@@ -3753,6 +3754,7 @@ namespace Unpasm {
 			Console.Error.WriteLine( "lmtools comparetga <our folder> <originals tree>" );
 			Console.Error.WriteLine( "lmtools build --pasm <pasm.exe> [--out <output folder>]  (build --help)" );
 			Console.Error.WriteLine( "lmtools verify <retail .mst> <rebuilt .mst> [--all]  (verify --help)" );
+			Console.Error.WriteLine( "lmtools intelpasm <pasm.exe> [<copy .exe>]  (intelpasm --help)" );
 			Console.Error.WriteLine( "lmtools raw <mst> <out folder> [<ext>]" );
 			Console.Error.WriteLine( "lmtools meshes <mst> <out folder> [--flat] [--jobs <n>] [<name> ...]" );
 			Console.Error.WriteLine( "lmtools assets <mst> <out folder> [mtx cam csv fpr rdx wvb sfb gt fnt]" );

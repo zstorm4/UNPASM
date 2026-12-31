@@ -305,7 +305,7 @@ namespace Unpasm {
 						_bMtxIntelCpu = PasmMath.NativeIntel;
 						PasmMath.Intel = _bMtxIntelCpu;			// (Intel's tables where this CPU gives the same: the same numbers without the calls)
 						_MtxRebuildSetup( Master );
-						Console.WriteLine( "unpasm: mtx  this CPU's rcpss / rsqrtss are {0}", _bMtxIntelCpu ? "Intel's (retail's): exact output where it comes back as retail" : "not Intel's: functional output for this CPU" );
+						Console.WriteLine( "unpasm: mtx  {0}", _bMtxIntelCpu ? "for Intel's rcpss / rsqrtss (retail's): exact output where it comes back as retail" + (PasmMath.CpuIsIntel ? "" : " (this CPU's differ: compile with pasm_intel.exe)") : "--own-cpu, this CPU's rcpss / rsqrtss are not Intel's: functional output for the stock pasm here" );
 						try {
 							// (the biggest first, one at a time to each core as it comes free: a long one started last ran
 							// alone for a quarter of an hour; 12/11)...
@@ -721,7 +721,7 @@ namespace Unpasm {
 #if LMTOOLS
 			PasmMath.Intel = Environment.GetEnvironmentVariable( "UNPASM_CAM_INTEL" ) != null;
 #else
-			PasmMath.Intel = false;			// (this PC's own rcpss / rsqrtss: the camera is steered for the pasm that runs here)
+			PasmMath.Intel = !PasmMath.OwnCpu;		// (--own-cpu: this PC's own rcpss / rsqrtss, the camera steered for the stock pasm that runs here)
 #endif
 			try {
 				PasmCam.SteerOrientation( Frames, CamAnim.Read( a ), bCompress );

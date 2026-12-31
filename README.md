@@ -67,6 +67,7 @@ unpasm [<mst .mst>] [<output folder>] [options]
   --update-data      download the recovered data again even when the copy here is the newest
   --yes              ask nothing: the default output folder; a folder that is not empty is accepted
   --cpucheck         only say whether this CPU does the arithmetic retail's build PC did
+  --own-cpu          animations and cameras for the stock pasm on this PC's CPU (default: for Intel's arithmetic)
 ```
 
 If you name the output folder on the command line, unpasm asks nothing and does not wait at the end.
@@ -317,35 +318,55 @@ before it fills it.
 
 ## Animations and your CPU
 
-On a PC whose CPU does the arithmetic retail's build PC did (unpasm checks this before the animation step), all 588 of retail's animations and all 20
-cameras compile back to retail's exact bytes. On another CPU they play like retail's but are not its bytes. Why:
+Compiled by a pasm that does the arithmetic retail's build PC did, all 588 of retail's animations and all 20 cameras come back
+as retail's exact bytes. That is pasm on an Intel CPU, or `pasm_intel.exe` (below) on any CPU. The stock pasm on another CPU
+compiles them to keys that play like retail's but are not its bytes. Why:
 
 pasm compresses animations with two CPU instructions (`rcpss`, `rsqrtss`) whose results differ
 between CPU makes. Retail was built on an Intel CPU. So the same `.mtx` file compiles to
 slightly different keys on an AMD CPU than on an Intel one.
 
-Before the animation step unpasm runs both instructions over every possible mantissa and compares
-them with Intel's tables. Then it writes each animation's `.mtx` in one of three kinds. All three are unpasm's output, written for pasm to compile;
+unpasm writes its output for Intel's arithmetic on any CPU: its own copy of pasm's math uses Intel's tables, whatever CPU it runs
+on. Only with `--own-cpu` does it write for the stock pasm on the PC it runs on, using that CPU's own instructions (`unpasm --cpucheck`
+says whether they are Intel's). It writes each animation's `.mtx` in one of three kinds. All three are unpasm's output, written for pasm to compile;
 none is the studio's original animation file.
 
 | Kind | What the file holds | When unpasm writes it (`--anims auto`, the default) |
 |---|---|---|
-| **30 fps output** | A frame every 1/30 s, each a clean rotation, like an export from Max. The frames between keys are rebuilt so that pasm drops exactly the frames retail's pasm dropped and keeps exactly the keys retail kept (next section). | on a CPU that does Intel's arithmetic, for an Xbox mst, when unpasm's port of pasm compiles it back to the mst's own bytes: all 588 of retail's |
-| **Exact output** | Only retail's keys, one frame each, nothing between. Some values are adjusted so that a pasm doing Intel's arithmetic lands on retail's numbers, so they are not clean rotations. Built to compile to retail's bytes, but not a natural animation file. | on such a CPU, for an animation the 30 fps rebuild does not give back (and for every animation of a GameCube mst), when the port brings it back as retail's keys or plays within 0.1 degrees of them |
-| **Functional output** | Only retail's keys, adjusted so that pasm on this PC plays the animation like retail's, though not byte for byte. | every animation on a CPU that does not do Intel's arithmetic; on one that does, where it plays closer to retail than the exact output |
+| **30 fps output** | A frame every 1/30 s, each a clean rotation, like an export from Max. The frames between keys are rebuilt so that pasm drops exactly the frames retail's pasm dropped and keeps exactly the keys retail kept (next section). | for an Xbox mst, when unpasm's port of pasm compiles it back to the mst's own bytes: all 588 of retail's |
+| **Exact output** | Only retail's keys, one frame each, nothing between. Some values are adjusted so that a pasm doing Intel's arithmetic lands on retail's numbers, so they are not clean rotations. Built to compile to retail's bytes, but not a natural animation file. | for an animation the 30 fps rebuild does not give back (and for every animation of a GameCube mst), when the port brings it back as retail's keys or plays within 0.1 degrees of them |
+| **Functional output** | Only retail's keys, adjusted so that the pasm it is written for plays the animation like retail's, though not byte for byte. | where it plays closer to retail than the exact output; with `--own-cpu` on a CPU that does not do Intel's arithmetic, every animation (for the stock pasm there) |
 
 `--anims` chooses otherwise: `search` runs the full search (next section) for every animation without a saved result,
 `keys` skips the 30 fps rebuild (exact or functional output, as above), and `exact` or `functional` force that kind.
 
-Camera paths work the same way. Where the CPU does Intel's arithmetic, each camera is first rebuilt
+Camera paths work the same way. Each camera is first rebuilt
 as a file of true rotations at every frame (its orientation keys recovered as rotations from the
 keys themselves, the frames between them put on the played path) and kept when unpasm's port of pasm
 compiles it back to the mst's own bytes: all 20 of retail's cameras do, and real pasm agrees.
-Otherwise (another CPU, a camera that does not come back, `--anims keys | exact | functional`) the
-camera's rotations are steered for the pasm of the PC unpasm runs on. `CAM\_cams.txt`
-lists every camera and how it was made. So **run unpasm on the PC that will
-run pasm.** `--anims exact` prepares output for an Intel PC's pasm on another PC. `unpasm --cpucheck` only prints the check's result.
+Otherwise (a camera that does not come back, `--anims keys | exact | functional`) the camera's rotations
+are steered for Intel's arithmetic, or with `--own-cpu` for the stock pasm of the PC unpasm runs on. `CAM\_cams.txt`
+lists every camera and how it was made. **On a PC whose CPU is not an Intel, compile with `pasm_intel.exe`** (below);
+with the stock pasm there, `--own-cpu` gives animations that play like retail's. `unpasm --cpucheck` only prints the check's result.
 `MTX\_anims.txt` in the output lists every animation, how it was made and how close it comes.
+
+### A pasm that compiles the same on any CPU: `unpasm intelpasm`
+
+The two instructions are not only in pasm's animation code. Fang, the engine library pasm is built on, uses them (and `rsqrtps`)
+for its square roots, reciprocals, divisions and vector normalizing, and pasm calls those while it compiles meshes and worlds and
+bakes lightmaps too. pasm.exe holds 288 of them, and nothing else in it depends on which company made the CPU.
+
+```
+unpasm intelpasm <pasm.exe>
+```
+
+writes `pasm_intel.exe` beside your pasm.exe (which it does not change). In the copy each of the 288 instructions jumps to a few lines
+in a new section that give Intel's result from Intel's tables and jump back, so the copy computes on any CPU what pasm computes on an
+Intel one. It accepts only the 2003 pasm.exe (checked by its code's bytes). Use it in place of pasm.exe: `unpasm build --pasm pasm_intel.exe`.
+
+Checked on an Intel CPU: Intel's tables against the CPU's own instructions for every one of the 4,294,967,296 inputs, and each of the
+288 replacements against the instruction it replaces on 2,000 random states of registers and memory; no difference. Not yet tried on an
+AMD CPU.
 
 ### 30 fps animation output
 

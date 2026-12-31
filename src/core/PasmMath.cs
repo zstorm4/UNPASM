@@ -124,7 +124,13 @@ namespace Unpasm {
 		}
 		// (the same, asked once: the check is 16 million calls)
 		static int _nNativeIntel;		// 0: not asked yet, 1: Intel's, 2: not
-		public static bool NativeIntel {
+		// OwnCpu (unpasm --own-cpu): the output is for the stock pasm on this PC, with this CPU's own rcpss / rsqrtss.  Otherwise (the
+		// default) it is for a pasm that does Intel's arithmetic, retail's: pasm on an Intel CPU, or pasm_intel.exe (unpasm intelpasm)
+		// on any CPU; then everything is written as on an Intel CPU, with Intel's tables, whatever this CPU is...
+		public static bool OwnCpu;
+		public static bool NativeIntel { get { return !OwnCpu || CpuIsIntel; } }
+		// Does this CPU's own rcpss / rsqrtss give Intel's results?
+		public static bool CpuIsIntel {
 			get {
 				if( _nNativeIntel == 0 ) _nNativeIntel = NativeIsIntel() ? 1 : 2;
 				return _nNativeIntel == 1;

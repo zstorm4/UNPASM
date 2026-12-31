@@ -80,8 +80,8 @@ pasm's lightmapper: lights that existed only for the bake, the sky and ambient s
 surfaces did not cast shadows, the art's colours under vertex lighting, the order of triangles.
 `Recovered Data` holds that for the retail Xbox mst, one file per world, plus a few small tables,
 the saved orders of some meshes' triangles (`Meshes\`), the animations' saved search results (`Animations\`, see
-"30 fps animation output") and the script include library. `Recovered Data\README.txt` describes every part and the file format,
-with an example of every kind of line.
+"30 fps animation output") and the script include library. The data repository's `FORMAT.txt` describes every part and the
+file format, with an example of every kind of line.
 
 The world files (`Worlds\`), the tables (`Tables\`), the mesh orders and the animation results live in their own repository, shared with other
 projects: [Metal-Arms-Light-Map-Recovery-Data-Files](https://github.com/zstorm4/Metal-Arms-Light-Map-Recovery-Data-Files).
@@ -479,7 +479,8 @@ file is missing. `--layout pasm` (the default) is the layout described everywher
 - Seven assets the worlds use are not in the retail mst at all (three textures, four meshes). unpasm writes stand-ins
   for the four meshes, built from what the game draws there, so the worlds bake as retail's did.
 - Retail's exact bytes need the four compiles in "What pasm needs" (`unpasm build` does them).
-- On a CPU that does not do Intel's arithmetic, animations and cameras play like retail's but are not its bytes.
+- On a CPU that does not do Intel's arithmetic, the stock `pasm.exe` compiles animations and cameras that play like retail's but are
+  not its bytes. `pasm_intel.exe` (`unpasm intelpasm`) compiles retail's bytes there too (see "Animations and your CPU").
 - The rebuilt msts have not been tried in the games.
 
 ## Two programs, one source
@@ -507,3 +508,8 @@ uses the C# compiler that comes with Windows and builds both programs in one run
 `dist\lmtools.exe`, `dist\README.md` (this file) and `dist\Recovered Data\` (its README and the script include library; the
 world files and tables are downloaded at runtime). `-OutDir <folder>` writes them there instead of `dist\` (for a test build).
 `CUTS.md` lists what lmtools has that unpasm leaves out.
+
+The project's working scripts (the lightmap simulators and fitters, the cloud fitter's tuning scripts, the byte-match agents' one-off
+scripts and the earlier world checks) are kept, as they were, on the branch
+[`archive/tools`](https://github.com/zstorm4/UNPASM/tree/archive/tools/tools): not finished tools, and nothing unpasm or lmtools
+builds or needs.

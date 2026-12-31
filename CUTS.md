@@ -5,7 +5,7 @@ Since 12/11/2026 one source tree (`src\`) builds two programs (`src\build.ps1`):
 | Program | Sources | What it is |
 |---|---|---|
 | `unpasm.exe` | `src\core\` + `src\unpasm\`, `LMTOOLS` not defined | the shipping tool: the master back into pasm's local folder, the five steps as one job |
-| `lmtools.exe` | `src\core\` (with `LMTOOLS` defined) + `src\lmtools\` | the development unpasm (`D:\unpasm-source\Code\unpasm` as of 12/11 11:47): every command it has, the extraction steps, the simulator and the fitter included |
+| `lmtools.exe` | `src\core\` (with `LMTOOLS` defined) + `src\lmtools\` | the project's development tool: every command it has, the extraction steps, the simulator and the fitter included |
 
 So what the shipping tool "leaves out" is now in the same tree, in one of two places:
 
@@ -16,7 +16,8 @@ So what the shipping tool "leaves out" is now in the same tree, in one of two pl
   shipping code) `#endif`, so each program keeps its own behaviour exactly.
 
 Only in `src\unpasm\` (compiled into unpasm only): `Program.cs` (`Main`, the prompts, the five steps, `--layout`), `Textures.cs`, `Meshes.cs`,
-`Worlds.cs` (the steps' front ends, cut from the development `Program.cs` commands of the same names; `DUPLICATES.md`) and `DataDownload.cs`.
+`Worlds.cs` (the steps' front ends, cut from the development `Program.cs` commands of the same names; `DUPLICATES.md`), `DataDownload.cs`
+and `GcAdd.cs` (`--gc`: the GameCube-only worlds added to an Xbox output).
 
 Shared by both, one copy in `src\core\` (12/11): `ApeTris.cs` (the development `Program.ApeTris`), `DataFiles.cs` (the table loaders `_LmPass`,
 `_LmTexel`, `_StandIns` and the data paths: under `LMTOOLS` the development tool's, beside the exe and its environment variables), `Recovery.cs`
@@ -25,32 +26,17 @@ lights-file parser and writer that were `LmApply.ParseLights` / `Orient` / `_New
 keeps the fitter's half of the partial class `LmRecovery`: `Run`, `Store`), and `LmUncut.ApplyFrom` (`Uncut.cs`), which lmtools'
 `worlds --recover` calls in place of its inline copy.
 
-Since 12/30 also `PasmBuild.cs`: the `build` command of both programs (the user's pasm driven through the steps in README.md).
+Since 12/30 also `PasmBuild.cs`: the `build` command of both programs (the user's pasm driven through the steps in README.md). Since
+12/31 `Verify.cs` (`verify`: a rebuilt mst against retail, with pasm's memory bytes masked), `PasmPatch.cs` (`intelpasm`: the pasm copy
+that computes as an Intel CPU does) and `GcGeo.cs` (a GameCube-only world's source geometry from its data file's `#! gc...` lines).
 
-How it was checked: `work\split\cstok.py` preprocesses each source for both programs and compares it as code (comments and layout aside)
-with the development and the shipping source of 12/11: everything is the same but the de-duplication above and the usage text (lmtools
-says lmtools). Then both programs' outputs were compared byte for byte with the two exes they replace (NOTES.md, 12/11).
+How it was checked: each source was preprocessed for both programs and compared as code (comments and layout aside) with the
+development and the shipping source of 12/11: everything was the same but the de-duplication above and the usage text (lmtools says
+lmtools). Then both programs' outputs were compared byte for byte with the two exes they replaced.
 
-## History of the cut (12/01 - 12/10)
-
-The shipping tool was a trimmed copy of the development unpasm (`D:\unpasm-source\Code\unpasm`,
-copied 12/01/2026 22:17, then fix8's `Decompile.cs` and `XbMesh.cs` taken at 22:30). 45 source files / 27,547 lines became 32 files /
-about 16,400 lines.
-
-**Brought up to the development tool of 12/09 18:26 on 12/10** (see NOTES.md, 12/10): what the five steps reach of the changes to
-`Decompile.cs`, `NvStrip.cs`, `LightData.cs`, `LightFit.cs` (the data-file reader), `Program.cs` (worlds --recover) and the new
-`Uncut.cs`, by the same method (three-way merge of each changed file against the 12/01 copy, then `work\ilscan\` until no method is
-unreached). Then 36 files / about 17,100 lines (38 with the 12/11 `Dxt1Enc.cs`, `DataDownload.cs`).
-
-What unpasm keeps is exactly what `Code\tools\fresh_unpasm.sh` runs (textures; meshes --flat; worlds --recover;
-assets cam csv fpr rdx wvb sfb gt fnt sma; assets mtx), as one job, plus the art options.
-
-How the cuts were found: (1) the command switch and the simulator files removed by hand; (2) `work\prune.py`,
-which removes methods whose name nothing else mentions; (3) `work\ilscan\` (IL reachability from `Main` over
-the compiled exe), run until it reports no unreached method; (4) `work\undiag.py` / `undiag2.py` for the
-diagnostic blocks behind environment variables. The edit scripts are `work\carve.py`, `edit2.py` - `edit4.py`.
-On 12/11 the cut code went back in (`work\split\automerge.py`: the development file as the base, each shipping difference as an
-`#if LMTOOLS` block), so the tables below now say what is only in lmtools.
+The shipping tool began on 12/01 as a trimmed copy of the development tool (45 source files became 32), cut to exactly what the five
+steps run, by removing the command switch and the simulator by hand and then every method nothing reached from `Main`. On 12/11 the
+cut code went back in, as `#if LMTOOLS` blocks, so the tables below now say what is only in lmtools.
 
 ## Whole files only in lmtools (`src\lmtools\`)
 
@@ -93,7 +79,7 @@ use `-turn`, `-flip`, `-drop`, `-nolmblockbox`, `-vertrad`, `-split`, `-normalsu
 | `meshes` without `--flat` | meshes grouped into `Worlds\<world>\`, `_Shared`, `meshes.txt` | gone: the layout places every `.ape` |
 | `meshes`: deleting its own earlier `.ape` / `.aid` in the output | so a mesh was never in two folders | gone: unpasm deletes nothing in the output folder |
 | `worlds` without `--recover`, `--refit` | no data file / fit anyway | data files always used; a world with no matching data file is written from the master alone, with a warning (the development tool fitted lights there with the simulator, for hours) |
-| `textures`: retail's own lightmaps decoded into `LightMaps\` | as `fresh_unpasm.sh` did | not written (the 2003 pasm crashed on a whole build with them there, 12/02); `--retail-lightmaps` writes them to `<output>_retail_lightmaps`, outside the output |
+| `textures`: retail's own lightmaps decoded into `LightMaps\` | as the development tool does | not written (the 2003 pasm crashed on a whole build with them there, 12/02); `--retail-lightmaps` writes them to `<output>_retail_lightmaps`, outside the output |
 | `--layoutcsv <file>`, `--nolayout` | another layout / the built-in folders | `Recovered Data\Tables\pasmlayout.csv`; since 12/11 `--layout blender` reads `Tables\blenderlayout.csv` instead, with `--layoutcsv`'s rules for the files it does not name (README) |
 | `-skycap`, `-clearance`, `-skydetail`, `-floorbound`, `-tint`, `-satfloor`, `-vertsamples`, `-smallsamples`, `-forbid`, `-allow` | fitter options read for every command | gone with the fitter. The .aid's sky detail line is 1, as it was without `-skydetail`; data files carry their own `#! aid` lines over it |
 
@@ -134,7 +120,7 @@ unpasm reads none (`PROCESSOR_IDENTIFIER` aside, printed by `--cpucheck`). lmtoo
 - `NvStrip.cs` (12/10): the first-use counters `FUSolved` / `FULeft` are kept (the order report that printed them is cut)
 - `LightFit.cs` -> `Recovery.cs` (12/10; one copy for both since 12/11): the data-file lines `#! fold`, `#! nofold`, `#! orderwind`, `#! u1tag`, `#! backs`, `#! uncut...` are
   read as the development tool reads them; the fitter changes of 12/03 (`_Score`, `LmLight.Dedup`, `AmbientFloor`) are not taken
-- `Uncut.cs` (12/10, `#! uncut`, the worker 1 prototype of 12/08): kept whole but for the two switches above; `LmUncut.ApplyFrom` (12/10)
+- `Uncut.cs` (12/10, `#! uncut`): kept whole but for the two switches above; `LmUncut.ApplyFrom` (12/10)
   holds what the development tool's `Program.cs` did with the data file's `#! uncut...` lines; lmtools calls it too since 12/11. No shipped data file uses `#! uncut` today
 - `MaxFile.cs`: `MaxChunks.Dump`, `_Printable`
 - `NvStrip.cs`: `Generate`

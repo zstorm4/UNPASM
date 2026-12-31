@@ -4,9 +4,8 @@
 // links, uses them in fmath_Sqrt / InvSqrt / Inv / Div, Unitize, InvMag and matrix inverses, so pasm's animation, mesh and lightmap
 // code compiles other bytes on an AMD CPU than on the Intel one retail was built on.  pasm.exe holds 288 of them (found in its
 // disassembly; none of its code asks which maker the CPU is).  Each is replaced by a jump to a stub in a new section that does the
-// same work with Intel's tables and jumps back: the stub saves the flags and eax, keeps the destination's other lanes, looks each
-// lane up (the tables hold every result: 2^20 for rcpss by sign, exponent and 11 mantissa bits, 2^19 for rsqrtss; NaNs are quieted
-// as the instruction does), and then runs the instruction that followed the site where a jump needed its bytes too (a movss or mulps,
+// same work with Intel's tables and jumps back: the stub keeps every register and flag, looks each lane up (Intel's two
+// 2,048-entry tables and the exponent worked out as IntelSse.cs does; NaNs are quieted as the instruction does) and puts it in its lane, and then runs the instruction that followed the site where a jump needed its bytes too (a movss or mulps,
 // never a branch, never a branch target: checked against the disassembly).  Only that code section's bytes are accepted (its SHA-1),
 // the image never relocates (its relocations are stripped), and nothing else in the file changes...
 using System;
@@ -20,8 +19,8 @@ namespace Unpasm {
 		// The 2003 pasm.exe's code section (.text, 1 MB at file offset 0x1000); worker copies differ only in data strings...
 		public const string TEXT_SHA1 = "00cf84217ca30d599bcdcb65da2b773e3c2b2fca";
 		const uint _IMAGE_BASE = 0x400000;
-		public const int RCP_ENTRIES = 1 << 20, RSQ_ENTRIES = 1 << 19;
-		public const int RUNTIME_RCP = 0, RUNTIME_RSQ = RCP_ENTRIES * 4, RUNTIME_CODE = RUNTIME_RSQ + RSQ_ENTRIES * 4;
+		public const int TABLE_ENTRIES = 2048;
+		public const int RUNTIME_RCP = 0, RUNTIME_RSQ = TABLE_ENTRIES * 4, RUNTIME_CODE = RUNTIME_RSQ + TABLE_ENTRIES * 4;
 
 		// Each site: "<address>:<site bytes>[,<bytes of the instruction moved with it>]"...
 		const string _BLOCKS =
@@ -65,36 +64,99 @@ namespace Unpasm {
 			} ).ToList();
 		}
 
-		// ---- The runtime: both tables, then the two lookups ----
+		// ---- The runtime: Intel's two 2,048-entry tables (16 KB, they stay in the CPU's cache), then the two lookups ----
 
-		// rcp / rsqrt of eax's bits into eax, Intel's result; keeps every other register (flags excepted)...
-		static void _Lookup( List<byte> c, uint nTable, int nShift ) {
-			c.Add( 0x52 );											// push edx
-			c.AddRange( new byte[] { 0x8B, 0xD0 } );				// mov edx, eax
-			c.AddRange( new byte[] { 0x81, 0xE2, 0xFF, 0xFF, 0xFF, 0x7F } );	// and edx, 7FFFFFFFh
-			c.AddRange( new byte[] { 0x81, 0xFA, 0x00, 0x00, 0x80, 0x7F } );	// cmp edx, 7F800000h
-			c.AddRange( new byte[] { 0x77, 0x0E } );				// ja nan
-			c.AddRange( new byte[] { 0x8B, 0xD0 } );				// mov edx, eax
-			c.AddRange( new byte[] { 0xC1, 0xEA, (byte)nShift } );	// shr edx, nShift
-			c.AddRange( new byte[] { 0x8B, 0x04, 0x95 } );			// mov eax, [edx*4 + table]
-			c.AddRange( BitConverter.GetBytes( nTable ) );
-			c.Add( 0x5A );											// pop edx
-			c.Add( 0xC3 );											// ret
-			c.AddRange( new byte[] { 0x0D, 0x00, 0x00, 0x40, 0x00 } );	// nan: or eax, 400000h (quieted)
-			c.Add( 0x5A );
-			c.Add( 0xC3 );
+		// (a few lines of x86 with short jumps to labels)...
+		class _Asm {
+			public List<byte> C = new List<byte>();
+			readonly Dictionary<string, int> _Labels = new Dictionary<string, int>();
+			readonly List<Tuple<int, string>> _Jumps = new List<Tuple<int, string>>();
+			public _Asm B( params int[] a ) { foreach( int x in a ) C.Add( (byte)x ); return this; }
+			public _Asm D( uint n ) { C.AddRange( BitConverter.GetBytes( n ) ); return this; }
+			public _Asm J( int nOp, string sTo ) { C.Add( (byte)nOp ); _Jumps.Add( Tuple.Create( C.Count, sTo ) ); C.Add( 0 ); return this; }
+			public _Asm L( string s ) { _Labels[s] = C.Count; return this; }
+			public byte[] Done() {
+				foreach( var j in _Jumps ) {
+					int d = _Labels[j.Item2] - (j.Item1 + 1);
+					if( d < -128 || d > 127 ) throw new InvalidOperationException( "short jump out of reach" );
+					C[j.Item1] = (byte)(sbyte)d;
+				}
+				return C.ToArray();
+			}
+		}
+
+		// rcpss of eax's bits into eax, as IntelSse.RcpBits: keeps ebx, ecx and the rest (edx and the flags are not kept)...
+		static byte[] _RcpLookup( uint nTable ) {
+			return new _Asm()
+				.B( 0x53 )									// push ebx
+				.B( 0x8B, 0xD0 )							// mov edx, eax
+				.B( 0x81, 0xE2 ).D( 0x7FFFFFFF )			// and edx, 7FFFFFFFh
+				.B( 0x81, 0xFA ).D( 0x7F800000 )			// cmp edx, 7F800000h
+				.J( 0x77, "nan" )							// ja nan
+				.B( 0x8B, 0xD8 )							// mov ebx, eax
+				.B( 0x81, 0xE3 ).D( 0x80000000 )			// and ebx, 80000000h (the sign)
+				.B( 0xC1, 0xEA, 23 )						// shr edx, 23 (the exponent)
+				.J( 0x74, "zero" )							// jz zero
+				.B( 0x81, 0xFA ).D( 255 )					// cmp edx, 255
+				.J( 0x74, "sign" )							// je sign (infinity)
+				.B( 0xF7, 0xDA )							// neg edx
+				.B( 0x81, 0xC2 ).D( 253 )					// add edx, 253
+				.J( 0x7E, "sign" )							// jle sign (too small)
+				.B( 0xC1, 0xE2, 23 )						// shl edx, 23
+				.B( 0x0B, 0xDA )							// or ebx, edx
+				.B( 0xC1, 0xE8, 12 )						// shr eax, 12
+				.B( 0x25 ).D( 0x7FF )						// and eax, 7FFh
+				.B( 0x8B, 0x04, 0x85 ).D( nTable )			// mov eax, [eax*4 + table]
+				.B( 0x0B, 0xC3, 0x5B, 0xC3 )				// or eax, ebx; pop ebx; ret
+				.L( "zero" ).B( 0x8B, 0xC3 ).B( 0x0D ).D( 0x7F800000 ).B( 0x5B, 0xC3 )	// signed infinity
+				.L( "sign" ).B( 0x8B, 0xC3, 0x5B, 0xC3 )	// signed zero
+				.L( "nan" ).B( 0x0D ).D( 0x400000 ).B( 0x5B, 0xC3 )	// quieted
+				.Done();
+		}
+
+		// rsqrtss of eax's bits into eax, as IntelSse.RsqBits: keeps every register but edx (and the flags)...
+		static byte[] _RsqLookup( uint nTable ) {
+			return new _Asm()
+				.B( 0x8B, 0xD0 )							// mov edx, eax
+				.B( 0x81, 0xE2 ).D( 0x7FFFFFFF )			// and edx, 7FFFFFFFh
+				.B( 0x81, 0xFA ).D( 0x7F800000 )			// cmp edx, 7F800000h
+				.J( 0x77, "nan" )							// ja nan
+				.B( 0x85, 0xC0 )							// test eax, eax
+				.J( 0x78, "neg" )							// js neg
+				.B( 0xC1, 0xEA, 23 )						// shr edx, 23
+				.J( 0x74, "pzero" )							// jz pzero
+				.B( 0x81, 0xFA ).D( 255 )					// cmp edx, 255
+				.J( 0x74, "pinf" )							// je pinf
+				.B( 0x83, 0xE2, 0xFE )						// and edx, -2
+				.B( 0x83, 0xEA, 126 )						// sub edx, 126
+				.B( 0xD1, 0xFA )							// sar edx, 1
+				.B( 0xC1, 0xE2, 23 )						// shl edx, 23
+				.B( 0xC1, 0xE8, 13 )						// shr eax, 13
+				.B( 0x25 ).D( 0x7FF )						// and eax, 7FFh
+				.B( 0x8B, 0x04, 0x85 ).D( nTable )			// mov eax, [eax*4 + table]
+				.B( 0x2B, 0xC2, 0xC3 )						// sub eax, edx; ret
+				.L( "pzero" ).B( 0xB8 ).D( 0x7F800000 ).B( 0xC3 )
+				.L( "pinf" ).B( 0x33, 0xC0, 0xC3 )
+				.L( "neg" ).B( 0xC1, 0xEA, 23 ).J( 0x74, "nzero" ).B( 0xB8 ).D( 0xFFC00000 ).B( 0xC3 )
+				.L( "nzero" ).B( 0xB8 ).D( 0xFF800000 ).B( 0xC3 )
+				.L( "nan" ).B( 0x0D ).D( 0x400000 ).B( 0xC3 )
+				.Done();
 		}
 
 		// The tables and lookups to sit at address nBase; nRcp / nRsq: where each lookup starts...
 		public static byte[] Runtime( uint nBase, out uint nRcp, out uint nRsq ) {
 			byte[] a = new byte[RUNTIME_CODE];
-			for( uint i = 0; i < RCP_ENTRIES; i++ ) Array.Copy( BitConverter.GetBytes( IntelSse.RcpBits( i << 12 ) ), 0, a, RUNTIME_RCP + i * 4, 4 );
-			for( uint i = 0; i < RSQ_ENTRIES; i++ ) Array.Copy( BitConverter.GetBytes( IntelSse.RsqBits( i << 13 ) ), 0, a, RUNTIME_RSQ + i * 4, 4 );
+			for( uint i = 0; i < TABLE_ENTRIES; i++ ) {
+				Array.Copy( BitConverter.GetBytes( IntelSse.RcpBits( 0x3F800000u | i << 12 ) & 0x7FFFFFu ), 0, a, RUNTIME_RCP + i * 4, 4 );	// (Intel's mantissas)
+				Array.Copy( BitConverter.GetBytes( IntelSse.RsqBits( 0x3F000000u + (i << 13) ) ), 0, a, RUNTIME_RSQ + i * 4, 4 );
+			}
 			List<byte> c = new List<byte>( a );
 			nRcp = nBase + (uint)c.Count;
-			_Lookup( c, nBase + RUNTIME_RCP, 12 );
+			c.AddRange( _RcpLookup( nBase + RUNTIME_RCP ) );
+			while( c.Count % 16 != 0 ) c.Add( 0xCC );
 			nRsq = nBase + (uint)c.Count;
-			_Lookup( c, nBase + RUNTIME_RSQ, 13 );
+			c.AddRange( _RsqLookup( nBase + RUNTIME_RSQ ) );
+			while( c.Count % 16 != 0 ) c.Add( 0xCC );
 			return c.ToArray();
 		}
 
@@ -134,19 +196,22 @@ namespace Unpasm {
 			return s;
 		}
 
-		// The site's work, done with the lookups, for code that starts at nAt...
+		// The site's work, done with the lookups, for code that starts at nAt.  Keeps every register and flag but the destination's
+		// lanes the instruction writes: the flags through lahf / seto and back (sahf, and OF from add al, 7Fh), each result put in
+		// its lane with pinsrw (the other lanes untouched, no store and reload)...
 		public static byte[] Emulate( byte[] aSite, uint nAt, uint nRcp, uint nRsq ) {
 			Site s = _Decode( aSite );
-			const int ADJ = 40;										// pushfd, push eax, 32 bytes of lanes
+			const int ADJ = 12;										// push eax, ecx, edx
+			bool bStack = s.RegSrc && !s.Scalar;					// (a packed register source: its lanes kept on the stack while they are read)
 			List<byte> c = new List<byte>();
-			c.Add( 0x9C );											// pushfd
-			c.Add( 0x50 );											// push eax
-			c.AddRange( new byte[] { 0x83, 0xEC, 0x20 } );			// sub esp, 32
-			c.AddRange( new byte[] { 0x0F, 0x11, (byte)(s.Dst << 3 | 4), 0x24 } );			// movups [esp], xmmDst
-			if( s.RegSrc ) c.AddRange( new byte[] { 0x0F, 0x11, (byte)(0x40 | s.Src << 3 | 4), 0x24, 0x10 } );	// movups [esp+16], xmmSrc
+			c.AddRange( new byte[] { 0x50, 0x51, 0x52 } );			// push eax; push ecx; push edx
+			c.AddRange( new byte[] { 0x9F, 0x0F, 0x90, 0xC0, 0x8B, 0xC8 } );		// lahf; seto al; mov ecx, eax (the flags)
+			if( bStack ) c.AddRange( new byte[] { 0x83, 0xEC, 0x10, 0x0F, 0x11, (byte)(s.Src << 3 | 4), 0x24 } );	// sub esp, 16; movups [esp], xmmSrc
 			for( int k = 0; k < (s.Scalar ? 1 : 4); k++ ) {
-				if( s.RegSrc ) {
-					c.AddRange( new byte[] { 0x8B, 0x44, 0x24, (byte)(16 + 4 * k) } );		// mov eax, [esp+16+4k]
+				if( bStack ) {
+					c.AddRange( new byte[] { 0x8B, 0x44, 0x24, (byte)(4 * k) } );			// mov eax, [esp+4k]
+				} else if( s.RegSrc ) {
+					c.AddRange( new byte[] { 0x66, 0x0F, 0x7E, (byte)(0xC0 | s.Src << 3) } );	// movd eax, xmmSrc
 				} else {
 					c.Add( 0x8B );															// mov eax, <the site's operand> + 4k
 					c.Add( (byte)(0x80 | s.Rm) );
@@ -156,12 +221,13 @@ namespace Unpasm {
 				uint nTo = s.Rcp ? nRcp : nRsq;
 				c.Add( 0xE8 );																// call lookup
 				c.AddRange( BitConverter.GetBytes( (int)(nTo - (nAt + (uint)c.Count + 4)) ) );
-				c.AddRange( new byte[] { 0x89, 0x44, 0x24, (byte)(4 * k) } );				// mov [esp+4k], eax
+				c.AddRange( new byte[] { 0x66, 0x0F, 0xC4, (byte)(0xC0 | s.Dst << 3), (byte)(2 * k) } );		// pinsrw xmmDst, eax, 2k
+				c.AddRange( new byte[] { 0xC1, 0xE8, 0x10 } );							// shr eax, 16
+				c.AddRange( new byte[] { 0x66, 0x0F, 0xC4, (byte)(0xC0 | s.Dst << 3), (byte)(2 * k + 1) } );	// pinsrw xmmDst, eax, 2k+1
 			}
-			c.AddRange( new byte[] { 0x0F, 0x10, (byte)(s.Dst << 3 | 4), 0x24 } );			// movups xmmDst, [esp]
-			c.AddRange( new byte[] { 0x83, 0xC4, 0x20 } );			// add esp, 32
-			c.Add( 0x58 );											// pop eax
-			c.Add( 0x9D );											// popfd
+			if( bStack ) c.AddRange( new byte[] { 0x83, 0xC4, 0x10 } );				// add esp, 16
+			c.AddRange( new byte[] { 0x8B, 0xC1, 0x04, 0x7F, 0x9E } );					// mov eax, ecx; add al, 7Fh; sahf
+			c.AddRange( new byte[] { 0x5A, 0x59, 0x58 } );								// pop edx; pop ecx; pop eax
 			return c.ToArray();
 		}
 

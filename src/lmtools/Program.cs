@@ -4795,7 +4795,7 @@ namespace Unpasm {
 						XbWorld w = XbWorld.Read( Master, Entry );
 						if( SecondCompile.Needs( w ) ) Twice.Add( sWorld );
 						// (--recover: the lightmap-only lights, sky, ambient floor and non-blocking occluders, from the lightmaps)
-						LmRecovery Rec = !bRecover ? null : (bRefit ? null : LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) )) ?? LmRecovery.Run( Master, w, 300000 );
+						LmRecovery Rec = !bRecover ? null : (bRefit ? null : LmRecovery.FromStore( w, Entry.Base, LmRecovery.KeyBytes( Master, Entry ) )) ?? LmRecovery.Run( Master, w, 300000 );
 						DecompileWorld.Result r = LmRecovery.DecompileWith( w, sWorld, Rec );
 						if( Decompile.TurnFoldTris > 0 ) r.Warnings.Insert( 0, string.Format( "turnfold: {0} two-sided triangles in {1} materials kept by their fronts", Decompile.TurnFoldTris, Decompile.TurnFoldCount ) );
 						if( Rec != null ) Console.WriteLine( "{0,-14} recovered: {1}", sWorld, Rec.Report[0] );
@@ -4943,7 +4943,7 @@ namespace Unpasm {
 							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
 							foreach( string sKinds in KindOrder.Step( r.Ape, w, bKinds || bKindsDirect || (Rec != null && Rec.Kinds), bKindsDirect || (Rec != null && Rec.KindsDirect), Rec != null && Rec.ListCorners, Rec != null ? Rec.ListOrder : null ) ) r.Warnings.Insert( 0, sKinds );
 						}
-						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
+						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), Rec != null ? Rec.Finish( r.Ape.Write(), sWorld ) : r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)
 						LightMapSettings Lms = LightMapSettings.Measure( w, Sizes );

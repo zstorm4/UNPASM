@@ -45,6 +45,8 @@ namespace Unpasm {
 
 		// sArt: the art folder (--art), or null.  Its .max scenes give the art's vertex colours to a world whose data file
 		// has none ("#! colors")...
+		public static HashSet<string> Only;		// (these worlds alone, when set: GcAdd.cs)
+
 		public static int Run( string sMst, string sOut, string sArt ) {
 			Dictionary<string, string> MaxScenes = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
 			if( sArt != null ) {
@@ -59,7 +61,7 @@ namespace Unpasm {
 			List<string> NoData = new List<string>();
 			using( Mst Master = new Mst( sMst ) ) {
 				Dictionary<string, int[]> Sizes = LightMapSettings.LightMapSizes( Master );
-				List<MstEntry> Entries = Master.Entries.Where( e => e.Ext == "wld" ).ToList();
+				List<MstEntry> Entries = Master.Entries.Where( e => e.Ext == "wld" && (Only == null || Only.Contains( e.Base )) ).ToList();
 				foreach( MstEntry Entry in Entries ) {
 					try {
 						string sWorld = Entry.Base.ToLowerInvariant();
@@ -74,7 +76,7 @@ namespace Unpasm {
 						if( SecondCompile.Needs( w ) ) Twice.Add( sWorld );
 						// (the world's data file: the lightmap-only lights, sky, ambient floor, non-blocking occluders, art colours,
 						// triangle order.  None for these bytes: the world as the master alone gives it, and the user is told)
-						LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, Master.Read( Entry ) );
+						LmRecovery Rec = LmRecovery.FromStore( w, Entry.Base, LmRecovery.KeyBytes( Master, Entry ) );
 						if( Rec == null ) {
 							NoData.Add( sWorld );
 							Console.Error.WriteLine( "unpasm: {0}: no recovery data for this world's bytes in {1}: written from the mst alone (pasm's bake of it will lack its lightmap-only lights)", sWorld, DataFiles.Worlds );
@@ -198,7 +200,7 @@ namespace Unpasm {
 							if( fMetricBefore < 0 ) { int nTrisKinds; fMetricBefore = LmData.SourceAreaMetric( r.Ape, out nTrisKinds ); }
 							foreach( string sKinds in KindOrder.Step( r.Ape, w, Rec.Kinds, Rec.KindsDirect, Rec.ListCorners, Rec.ListOrder ) ) r.Warnings.Insert( 0, sKinds );
 						}
-						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), r.Ape.Write() );
+						File.WriteAllBytes( Path.Combine( sWldDir, sWorld + ".wld" ), Rec != null ? Rec.Finish( r.Ape.Write(), sWorld ) : r.Ape.Write() );
 						// (the budget for retail's sample size, from this source's own area metric as pasm sums it: the compiled world's
 						// corners are in another order, and its sum gave Rocket 1 13.1 units a lumel where retail has 13.3)
 						LightMapSettings Lms = LightMapSettings.Measure( w, Sizes );

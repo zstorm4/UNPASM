@@ -68,6 +68,7 @@ unpasm [<mst .mst>] [<output folder>] [options]
   --yes              ask nothing: the default output folder; a folder that is not empty is accepted
   --cpucheck         only say whether this CPU does the arithmetic retail's build PC did
   --own-cpu          animations and cameras for the stock pasm on this PC's CPU (default: for Intel's arithmetic)
+  --gc <.mst>        a GameCube mst too: worlds only it has are added (see "we16multi16")
 ```
 
 If you name the output folder on the command line, unpasm asks nothing and does not wait at the end.
@@ -150,13 +151,37 @@ What the GameCube's pasm threw away is not in its mst, and unpasm does not make 
   own files as they are (the MusyX banks, the memory card's pictures, the levels' load orders); pasm skips them when it
   compiles for the Xbox, and the load orders are also written as the Xbox's `.rdx`. Streamed music and speech are separate
   files on the disc, not in an mst.
-- **Lightmaps**: no recovered lightmap data exists for these worlds' bytes, so they bake dark (see "The Recovered Data folder").
-  The size of a lumel is worked out from the rounded coordinates.
+- **Lightmaps**: no recovered lightmap data exists for these worlds' bytes, so they bake dark (see "The Recovered Data folder"),
+  except `we16multi16` (below). The size of a lumel is worked out from the rounded coordinates.
 
 The studio's GameCube pasm compiles the American mst's output whole (every file and all 59 worlds), and the three levels only the
 European disc has. The result is not byte for byte the disc's: textures are compressed a second time, and the worlds are dark.
 
 The European msts' level tables have a `$` in their names (`we01mult01$.csv` for `we01multi01.csv`); they are written under those names.
+
+### we16multi16: the multiplayer level only the European discs have
+
+`we16multi16` is on the English, French and German GameCube discs and on no Xbox disc. Its recovered data rebuilds what the disc's
+compile no longer holds whole: the studio's 4,965 source triangles (the disc has them cut at the rooms' walls) in their order, their
+corners' exact places and normals, and the six lights the bake used. Each number is a difference from unpasm's own decompile of the
+world, so the data file rebuilds nothing without the disc's mst. One triangle, a sliver, is known only from a count the compiled
+world keeps; where it stands is a choice.
+
+- **For the GameCube** (`unpasm mettlearms_gc.mst <output>` with one of those discs): the studio's GameCube pasm bakes all seven of
+  its lightmap textures to the disc's bytes. Its room meshes differ only in last bits where triangles are cut at the rooms' walls:
+  the pasmGC.exe that exists rounds those cuts one way, the build that made the disc another.
+- **For the Xbox**, add the GameCube mst to an Xbox run:
+
+```
+unpasm <xbox .mst> <output folder> --gc <mettlearms_gc.mst of the English, French or German disc>
+```
+
+  After the usual steps unpasm extracts the GameCube mst into `<output folder>_gc_temp` and copies from it only `we16multi16`
+  (`.wld`, `.aid` and its reports) and the files it needs that the Xbox mst has none of (`gomp_rok01`, `gomp_16sky`, four terrain
+  textures, its level table and AI graph), then deletes the temporary folder. It never replaces a file of the Xbox output.
+  `_gamecube_worlds.txt` lists what was added. The Xbox `.aid` asks for a finer lightmap than the disc has (about 1.2 units a texel
+  instead of 4.8): the same lights, baked sharper. The pickups it places use unpasm's stand-ins, as the Xbox worlds do.
+  Without `--gc`, or with a disc that has no `we16multi16` (the American one), the output is exactly as before.
 
 ## What pasm needs
 

@@ -110,6 +110,13 @@ namespace Unpasm {
 			List<_Seg> Segs = new List<_Seg>();
 			_Seg Seg = null;
 			int nLine = 0;
+			// (the recipe was made for the Xbox mst's drawn meshes: another mst's, e.g. a GameCube disc's, with other vertex counts,
+			// gets the plain drawn mesh, as before the recipe, and not a failed step)...
+			string sCount = File.ReadLines( sPath ).Select( x => x.Split( new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries ) ).Where( x => x.Length > 2 && x[0] == "standin" ).Select( x => x[2] ).FirstOrDefault();
+			if( sCount != null && _I( sCount ) != Old.Count ) {
+				Console.WriteLine( "unpasm: {0}: {1} is for {2} vertices, the drawn meshes here give {3}: written as the drawn mesh", r.Placed, sPath, sCount, Old.Count );
+				return;
+			}
 			foreach( string sLine in File.ReadLines( sPath ) ) {
 				nLine++;
 				string[] a = sLine.Split( new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries );

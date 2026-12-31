@@ -54,7 +54,7 @@ namespace Unpasm {
 	static class Program {
 		static readonly string[] STEPS = { "textures", "meshes", "worlds", "assets", "anims" };
 		const string LOG_FILE = "_unpasm_log.txt";
-		const string RETAIL_LIGHTMAPS_SUFFIX = "_retail_lightmaps";		// (beside the output folder, never inside it: Textures.cs)
+		public const string RETAIL_LIGHTMAPS_SUFFIX = "_retail_lightmaps";		// (beside the output folder, never inside it: Textures.cs)
 		const string ART_WARNINGS_FILE = "_art_lightmap_warnings.txt";
 
 		static TextWriter _Console;				// the console itself (the steps' own lines go to the log)
@@ -113,6 +113,8 @@ namespace Unpasm {
 			_Console.WriteLine( "  --update-data      downloads the recovered data again even when the copy here is the newest." );
 			_Console.WriteLine( "  --yes              no questions: the default output folder, an output folder that is not empty accepted." );
 			_Console.WriteLine( "  --cpucheck         only says whether this CPU does the arithmetic retail's build PC did (see README)." );
+			_Console.WriteLine( "  --gc <.mst>        a GameCube mst too: worlds only it has (we16multi16 on the EUR / GER / FR discs) are added to" );
+			_Console.WriteLine( "                     the Xbox output, with the files they need, where the recovered data holds them." );
 			_Console.WriteLine( "  --own-cpu          animations and cameras for the stock pasm on this PC's CPU (default: for Intel's arithmetic, retail's:" );
 			_Console.WriteLine( "                     pasm on an Intel CPU, or pasm_intel.exe from unpasm intelpasm on any CPU)." );
 			_Console.WriteLine();
@@ -184,7 +186,7 @@ namespace Unpasm {
 		}
 
 		static int _Run( string[] asArgs ) {
-			string sMst = null, sOut = null, sArt = null, sAnims = "auto", sLayout = "pasm";
+			string sMst = null, sOut = null, sArt = null, sAnims = "auto", sLayout = "pasm", sGcMst = null;
 			bool bYes = false, bRetailLightMaps = false, bOwnData = false, bOffline = false, bUpdateData = false;
 			HashSet<string> Steps = new HashSet<string>( STEPS );
 			for( int i = 0; i < asArgs.Length; i++ ) {
@@ -206,6 +208,8 @@ namespace Unpasm {
 				} else if( s == "--data" && bValue ) {
 					DataFiles.Root = Path.GetFullPath( asArgs[++i] );
 					bOwnData = true;
+				} else if( s == "--gc" && bValue ) {
+					sGcMst = Path.GetFullPath( asArgs[++i] );
 				} else if( s == "--offline" ) {
 					bOffline = true;
 				} else if( s == "--update-data" ) {
@@ -373,6 +377,17 @@ namespace Unpasm {
 				Summary = null;
 				nWorst = Math.Max( nWorst, n );
 				_fWeightBefore += _fWeightStep;
+			}
+			// (worlds only a GameCube mst has, with recovery data for them: GcAdd.cs)...
+			if( sGcMst != null ) {
+				DateTime tStart = DateTime.Now;
+				_Say( "[+] Worlds only the GameCube mst has (--gc {0})...", sGcMst );
+				int n = GcAdd.Run( sGcMst, sMst, sOut );
+				Console.Out.Flush();
+				Progress( "" );
+				_Say( "      {0}{1} ({2:0} s)", Summary ?? "done", n != 0 ? "; SOME FAILED: see the lines above and " + LOG_FILE : "", (DateTime.Now - tStart).TotalSeconds );
+				Summary = null;
+				nWorst = Math.Max( nWorst, n );
 			}
 			OutLayout.MergeAids( sOut );
 			try {

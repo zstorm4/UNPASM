@@ -143,6 +143,24 @@ namespace Unpasm {
 		// "<segment> <first vertex> <rrggbb>[*count] ...")
 		public Dictionary<XbMaterial, bool> VertRad = new Dictionary<XbMaterial, bool>();
 		public List<string> ColorLines = new List<string>();
+		public List<string> GeoLines = new List<string>();		// (#! gc... lines: a GameCube world's recovered source triangles, GcGeo.cs)
+
+		// The world's .wld as written, with this data file's geometry lines put back (GcGeo.cs); as it was, and the user told why,
+		// when they do not fit it...
+		public byte[] Finish( byte[] aWld, string sWorld ) {
+			if( GeoLines.Count == 0 ) return aWld;
+			string sWhy;
+			byte[] r = GcGeo.Apply( aWld, GeoLines, out sWhy );
+			if( r == null ) {
+				Console.Error.WriteLine( "unpasm: {0}: the data file's geometry lines were not used ({1}): the world is written as decompiled", sWorld, sWhy );
+				return aWld;
+			}
+			Console.WriteLine( "{0,-14} geometry: the source triangles of the data file put back", sWorld );
+			return r;
+		}
+
+		// The bytes a world's data file is keyed to: an Xbox mst's entry, a GameCube mst's as the disc holds it...
+		public static byte[] KeyBytes( Mst Master, MstEntry Entry ) { return Master.IsGameCube ? Master.ReadRaw( Entry ) : Master.Read( Entry ); }
 		// (the source's triangle order, as the compiled world's triangles: "<volume>.<material>.<cluster>.<triangle>[+<count>]")
 		public List<string> Order = new List<string>();
 		// (lmdata's kind place of each compiled material, "#! mtlorder <volume>.<material>=<place>"...)
@@ -292,6 +310,7 @@ namespace Unpasm {
 				if( nVol < w.Meshes.Count && nMtl < w.Meshes[nVol].Materials.Count ) R.Fold.Add( w.Meshes[nVol].Materials[nMtl] );
 			}
 			R.ColorLines = asLines.Where( x => x.StartsWith( "#! colors " ) ).Select( x => x.Substring( 10 ).Trim() ).ToList();
+			R.GeoLines = asLines.Where( x => x.StartsWith( "#! gc" ) ).ToList();
 			R.SnapCells = asLines.Where( x => x == "#! snapcells" || x.StartsWith( "#! snapcells " ) ).Select( x => x.Substring( 12 ).Trim() ).FirstOrDefault();
 			foreach( string s in asLines.Where( x => x.StartsWith( "#! viscell " ) ) ) {
 				string[] a = s.Substring( 11 ).Split( new[] { ' ', '\r' }, StringSplitOptions.RemoveEmptyEntries );

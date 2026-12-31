@@ -185,7 +185,9 @@ unpasm <xbox .mst> <output folder> --gc <mettlearms_gc.mst of the English, Frenc
 
 ## What pasm needs
 
-unpasm only writes files. To compile them you need pasm itself, the 2003 `pasm.exe` (it is not part of this folder).
+unpasm only writes files. To compile them you need pasm itself, the 2003 `pasm.exe` (it is not part of this folder). pasm also needs
+the Visual Studio .NET 2002 runtime, `MFC70.DLL` and `MSVCR70.dll`, beside it or on the PATH (the Xbox SDK puts them in its `bin`
+folder), and `binkw32.dll` and `XBADPCM.ACM` beside it, as it was installed with them.
 
 ### pasm's settings
 
@@ -390,8 +392,9 @@ in a new section that give Intel's result from Intel's tables and jump back, so 
 Intel one. It accepts only the 2003 pasm.exe (checked by its code's bytes). Use it in place of pasm.exe: `unpasm build --pasm pasm_intel.exe`.
 
 Checked on an Intel CPU: Intel's tables against the CPU's own instructions for every one of the 4,294,967,296 inputs, and each of the
-288 replacements against the instruction it replaces on 2,000 random states of registers and memory; no difference. Not yet tried on an
-AMD CPU.
+288 replacements against the instruction it replaces on 2,000 random states of registers and memory, flags included; no difference;
+and a whole mst compiled with `pasm_intel.exe` gives `unpasm verify` BYTE-MATCHED, as `pasm.exe` does. It compiles about a third slower
+than `pasm.exe`. Not yet tried on an AMD CPU.
 
 ### 30 fps animation output
 

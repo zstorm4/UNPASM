@@ -185,7 +185,7 @@ if( $doUnpasm ) {
 	Write-Step "UNPASM: $Mst into $Out"
 	$a = @( $Mst, $Out )
 	if( $GcMst ) {
-		if( ( & $Unpasm --help 2>&1 | Out-String ) -notmatch '--gc' ) { Stop-Run "$Unpasm is too old for a GameCube MST (no --gc): use v2026.12.31 or later" }
+		if( ( & $Unpasm --help 2>&1 | Out-String ) -notmatch '--gc' ) { Stop-Run "$Unpasm is too old for a GameCube MST (no --gc): use unpasm 1.0 or later" }
 		$a += '--gc', $GcMst
 	}
 	if( $Yes ) { $a += '--yes' }

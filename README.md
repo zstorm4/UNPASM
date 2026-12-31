@@ -6,7 +6,7 @@ can compile the game's assets again, lightmaps included.
 
 From the retail Xbox mst, the 2003 pasm compiles unpasm's output back to retail's own bytes, file by file, apart from
 the bytes pasm writes from memory it never cleared and the game's textures, which are compressed a second time: see
-"How close it comes to retail".
+"How close it comes to retail". Rebuilt Xbox msts have been played in the game: they load and work as retail's does.
 
 It reads Metal Arms' Xbox msts: the retail game's, the E3 2003 build's (see "The E3 2003 mst" below), and the
 E3 review and demo discs' (see "Other Xbox msts"); and the GameCube's, from the four release discs (see "GameCube
@@ -482,7 +482,6 @@ file is missing. `--layout pasm` (the default) is the layout described everywher
 - Retail's exact bytes need the four compiles in "What pasm needs" (`unpasm build` does them).
 - On a CPU that does not do Intel's arithmetic, the stock `pasm.exe` compiles animations and cameras that play like retail's but are
   not its bytes. `pasm_intel.exe` (`unpasm intelpasm`) compiles retail's bytes there too (see "Animations and your CPU").
-- The rebuilt msts have not been tried in the games.
 
 ## Two programs, one source
 
